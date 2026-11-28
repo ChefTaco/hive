@@ -196,7 +196,7 @@ hive_remove_dependents() { # PRODUCT
 hive_remove_record() { hive_add_record "$@"; }
 
 hive_remove_product() {
-  local product=${1:-} entry name archive before pending host journal phase purge=${HIVE_UNINSTALL_PURGE:-false} dependents answer result request agent=false sudo_needed earlier=false
+  local product=${1:-} entry name archive before pending host journal phase purge=${HIVE_UNINSTALL_PURGE:-false} dependents answer result request agent=false sudo_needed earlier=false stamp
   (($# == 1)) || hive_die "Use: remove PRODUCT [--purge] [--yes]; PRODUCT is one of: $(hive_remove_catalog | jq -r 'keys|join(", ")')"
   entry=$(hive_remove_catalog | jq -ce --arg product "$product" '.[$product] // empty') ||
     hive_die "remove supports $(hive_remove_catalog | jq -r 'keys|join(", ")'). See deployment/FULL.md#removing-a-product"
@@ -263,8 +263,12 @@ hive_remove_product() {
   if [[ "$phase" == none ]]; then
     [[ ! -L "$(dirname -- "$journal")" ]] || hive_die 'Unsafe journal directory'
     install -d -m 700 -- "$(dirname -- "$journal")"
-    # A completed earlier removal's journal is kept beside the new one.
-    [[ "$earlier" != true ]] || mv -T -- "$journal" "$journal.complete-$(date -u +%Y%m%d%H%M%S)"
+    # A completed earlier removal's journal and installation copy are kept beside the new ones, so
+    # each removal's previous file is the one from right before it.
+    stamp=$(date -u +%Y%m%d%H%M%S)
+    [[ "$earlier" != true ]] || mv -T -- "$journal" "$journal.complete-$stamp"
+    before="$(dirname -- "$journal")/$product.installation-before.json"
+    [[ ! -e "$before" ]] || mv -T -- "$before" "$before.complete-$stamp"
     hive_remove_record "$journal" '{schema:1,installation:$id,product:$product,release:$release,purge:$purge,phase:"started",startedAt:$now}' \
       --arg id "$HIVE_ID" --arg product "$product" --arg release "$HIVE_VERSION" --argjson purge "$purge" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     phase=started
@@ -288,7 +292,7 @@ hive_remove_product() {
     phase=stopped
   fi
   if [[ "$phase" == stopped ]]; then
-    result=$(hive_remove_action "$host" remove-product-configure "$request") ||
+    result=$(hive_remove_action "$host" remove-product-configure "$(jq -c --arg removal "$(jq -r .backup "$journal")" '.removal=$removal' <<< "$request")") ||
       hive_die "The other products' configuration for $name could not be changed on $host; see above. Repeat the command to continue"
     jq -e '.configured==true' <<< "$result" >/dev/null 2>&1 || hive_die "$host did not confirm the configuration change"
     hive_remove_record "$journal" '.phase="unconfigured" | .changedFiles=$result.changed' --argjson result "$result"

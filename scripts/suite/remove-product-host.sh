@@ -42,9 +42,10 @@ fi
 compose="$directory/compose.json"
 config="$directory/config"
 state="$config/.removals/$product"
+# Owned like the configuration they sit in, also when a step runs as root (sudo).
 for path in "$config/.removals" "$state"; do
   [[ ! -L "$path" ]] || die 'Unsafe removal directory'
-  install -d -m 700 -- "$path"
+  if [[ ! -d "$path" ]]; then install -d -m 700 -- "$path"; chown --reference="$config" -- "$path"; fi
 done
 changed=()
 placed() { jq -e --arg name "$1" '.placements[$name]!=null' <<< "$input" >/dev/null; }
@@ -56,10 +57,16 @@ machine_clients() {
 
 case "$action" in
   remove-product-configure)
-    # A copy of FILE before remove first changed it, for review; never overwritten.
+    # A copy of FILE before this removal first changed it, for review; never overwritten. Each
+    # removal (named by the backup it took) keeps its own copies.
+    removal=$(jq -r '.removal // empty' <<< "$request")
+    [[ "$removal" =~ ^pre-remove-[a-z0-9-]{1,128}$ ]] || die 'Invalid removal name'
+    copies="$state/$removal"
+    [[ ! -L "$copies" ]] || die 'Unsafe removal directory'
+    if [[ ! -d "$copies" ]]; then install -d -m 700 -- "$copies"; chown --reference="$config" -- "$copies"; fi
     keep_copy() {
       local copy
-      copy="$state/$(basename -- "$1").before"
+      copy="$copies/$(basename -- "$1").before"
       [[ -e "$copy" || -L "$copy" ]] || { cp -p -- "$1" "$copy.pending"; chmod 600 -- "$copy.pending"; mv -T -- "$copy.pending" "$copy"; }
     }
     edit() { # FILE JSON-OBJECT
@@ -124,8 +131,11 @@ case "$action" in
   remove-product-identity)
     placed oathweave || die 'Oathweave is not placed on this host'
     [[ -f "$compose" ]] && jq -e '.services.oathweave!=null' "$compose" >/dev/null || die 'Oathweave does not run on this host'
-    identity=$(jq -c --argjson machine "$(machine_clients)" '{browserClients:[.browserClient.id // empty],machineClients:$machine,permissions:(.permissions // [])}' <<< "$request")
-    jq -e 'all(.browserClients[]; test("^hivexui-[a-z][a-z0-9-]{0,47}$")) and all(.machineClients[]; test("^[a-z][a-z0-9-]{0,63}$")) and all(.permissions[]; test("^[a-z][a-z0-9-]*:[a-z][a-z0-9:-]*$"))' <<< "$identity" >/dev/null || die 'Invalid identity request'
+    # Hive's own console client only: public, with the description console-clients add and
+    # Oathweave's seed give it, and this console's callback.
+    identity=$(jq -c --argjson machine "$(machine_clients)" --arg callback "$(jq -er .origin <<< "$input")/auth/callback" \
+      '{browserClients:(if .browserClient then [{id:.browserClient.id,description:("HiveXUI "+.browserClient.audience+" browser client"),callback:$callback}] else [] end),machineClients:$machine,permissions:(.permissions // [])}' <<< "$request")
+    jq -e 'all(.browserClients[]; .id|test("^hivexui-[a-z][a-z0-9-]{0,47}$")) and all(.machineClients[]; test("^[a-z][a-z0-9-]{0,63}$")) and all(.permissions[]; test("^[a-z][a-z0-9-]*:[a-z][a-z0-9:-]*$"))' <<< "$identity" >/dev/null || die 'Invalid identity request'
     # shellcheck disable=SC2016
     code='import {prisma} from "/app/apps/iam-core/dist/db/client.js";
 const request=JSON.parse(process.argv[1]);
@@ -136,7 +146,8 @@ await prisma.$transaction(async(tx)=>{
   if(!owned(client)){keptClients.push({id,reason:why});return;}
   if(await tx.serviceAccount.count({where:{clientId:id}})){keptClients.push({id,reason:"service accounts use it"});return;}
   await tx.client.delete({where:{id}});removedClients.push(id);};
- for(const id of request.browserClients)await remove(id,c=>c.clientType==="public","it is not the public console client Hive creates");
+ const callbacks=c=>{try{return JSON.parse(c.redirectUris)}catch{return []}};
+ for(const b of request.browserClients)await remove(b.id,c=>c.clientType==="public"&&c.description===b.description&&callbacks(c).includes(b.callback),"it is not the console client Hive creates (public, described as \""+b.description+"\", with this console\u0027s callback)");
  for(const id of request.machineClients)await remove(id,c=>c.description===managed,"it is not managed by IAM_MACHINE_CLIENT_SECRETS");
  const role=await tx.role.findUnique({where:{name:"SUITE_ADMIN"}});
  if(role){const current=JSON.parse(role.permissions);droppedPermissions=current.filter(p=>request.permissions.includes(p));
@@ -179,7 +190,9 @@ console.log(JSON.stringify({removedClients,keptClients,droppedPermissions}));awa
       chown --reference="$formats" -- "$temporary"; chmod --reference="$formats" -- "$temporary"; sync -f "$temporary"; mv -T -- "$temporary" "$formats"
       deleted+=('data-formats.json entries')
     fi
-    rm -f -- "$state/kept.json"
+    # The copies the removal kept for review hold the product's secrets (and their neighbours'):
+    # they go with it. The backups stay.
+    delete "$state"
     jq -nc --arg product "$product" '{product:$product,purged:true,deleted:$ARGS.positional}' --args "${deleted[@]}"
     ;;
   *) die 'Unknown remove action';;

@@ -770,12 +770,16 @@ installation file like `add`:
    settings in `config/magnus.env` (back to `RESOURCE_ENROLLMENT_DASHBOARD_PARTICIPANT=absent`, and
    `magnus:terminal` out of the `hivexui-magnus` policy), its ingress routes, the Magnus agent port
    and its `runtime.json` entry. Each file is copied once, before its first change, to
-   `config/.removals/PRODUCT/`.
-4. **Deletes its clients in Oathweave**: the console client and the machine clients it manages, and
-   the product's permissions in `SUITE_ADMIN`. A client a person created, or one a service account
-   uses, is kept and named.
+   `config/.removals/PRODUCT/ARCHIVE/` (named by that removal's backup), so every removal keeps the
+   files as they were right before it.
+4. **Deletes its clients in Oathweave**: the console client Hive created (public, described as
+   `HiveXUI AUDIENCE browser client` and with this console's callback, as `console-clients add` and
+   fresh setup create it), the machine clients `IAM_MACHINE_CLIENT_SECRETS` manages, and the
+   product's permissions in `SUITE_ADMIN`. Any other client of the same ID, such as one a person
+   created, and a client a service account uses, is kept and named.
 5. **Removes the components from the installation file** (the previous file is kept as
-   `removals/PRODUCT.installation-before.json`; a `full` or `core` profile that names a removed
+   `removals/PRODUCT.installation-before.json`, and an earlier removal's copy is set aside as
+   `.complete-TIMESTAMP`, as `add` does with its own; a `full` or `core` profile that names a removed
    component becomes `custom`; Magnus takes its `console.nativeListeners` entry along, the gateway its
    `bootstrap.magnusGateway`) and applies that as an upgrade to the installed release. The Hive
    Registry drops the product from the installed list.
@@ -783,7 +787,8 @@ installation file like `add`:
 The product's data, its configuration and secrets, and every backup stay. The pre-remove archive
 brings the product back with `hive.sh restore`; `add` refuses to adopt the data left behind.
 `--purge` also deletes the product's data (`data/COMPONENT`), configuration (`config/COMPONENT.env`,
-`config/COMPONENT/`) and generated secrets, keys and certificates, after the upgrade, and only after
+`config/COMPONENT/`), generated secrets, keys and certificates, and the copies in
+`config/.removals/PRODUCT/` (they hold its secrets too), after the upgrade, and only after
 you type the product name (`--yes` never stands in for it); the backups stay. A later `add` then
 starts afresh. Sign out of the console and in again afterwards. With an external Magnus, remove
 Studio's link or Embermend's grant from that Magnus yourself; `remove` names it.

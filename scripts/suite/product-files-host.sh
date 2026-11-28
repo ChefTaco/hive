@@ -10,19 +10,26 @@ get() {
 }
 
 # Fresh setup's record of FILE follows its new bytes, so tls-refresh and the console certificate
-# refresh keep accepting it. unrecord drops the record of a file that is deleted.
+# refresh keep accepting it. unrecord drops the record of a file that is deleted. The receipt keeps
+# its owner when this runs as root (sudo): the initializer and tls-refresh accept only a receipt
+# owned by the account that runs them.
+receipt_rewrite() { # JQ-FILTER [JQ ARGUMENTS...]
+  local receipt="$config/.initializer/receipt.json" filter=$1 pending
+  shift
+  pending=$(mktemp "$config/.initializer/.receipt.XXXXXX")
+  jq "$@" "$filter" "$receipt" > "$pending"
+  chown --reference="$receipt" -- "$pending"; chmod 600 -- "$pending"; sync -f "$pending"; mv -T -- "$pending" "$receipt"
+}
 rerecord() {
   local receipt="$config/.initializer/receipt.json"
   if [[ -f "$receipt" && ! -L "$receipt" ]] && jq -e --arg path "$1" '.files[$path]!=null' "$receipt" >/dev/null; then
-    jq --arg path "$1" --arg sha "$(sha256sum -- "$1" | cut -d ' ' -f1)" '.files[$path]=$sha' "$receipt" > "$receipt.new"
-    chmod 600 -- "$receipt.new"; mv -T -- "$receipt.new" "$receipt"
+    receipt_rewrite '.files[$path]=$sha' --arg path "$1" --arg sha "$(sha256sum -- "$1" | cut -d ' ' -f1)"
   fi
 }
 unrecord() {
   local receipt="$config/.initializer/receipt.json"
   if [[ -f "$receipt" && ! -L "$receipt" ]] && jq -e --arg path "$1" '.files[$path]!=null' "$receipt" >/dev/null; then
-    jq --arg path "$1" 'del(.files[$path])' "$receipt" > "$receipt.new"
-    chmod 600 -- "$receipt.new"; mv -T -- "$receipt.new" "$receipt"
+    receipt_rewrite 'del(.files[$path])' --arg path "$1"
   fi
 }
 

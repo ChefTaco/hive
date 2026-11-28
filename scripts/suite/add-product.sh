@@ -170,6 +170,9 @@ hive_add_product() {
   if [[ "$phase" == none ]]; then
     [[ ! -L "$(dirname -- "$journal")" ]] || hive_die 'Unsafe journal directory'
     install -d -m 700 -- "$(dirname -- "$journal")"
+    # An earlier add's installation copy is kept beside the new one, which this add takes afresh.
+    [[ ! -e "$(dirname -- "$journal")/$product.installation-before.json" ]] ||
+      mv -T -- "$(dirname -- "$journal")/$product.installation-before.json" "$(dirname -- "$journal")/$product.installation-before.json.complete-$(date -u +%Y%m%d%H%M%S)"
     hive_add_record "$journal" '{schema:1,installation:$id,product:$product,release:$release,phase:"started",startedAt:$now} + (if $options=={} then {} else {options:$options} end)' \
       --arg id "$HIVE_ID" --arg product "$product" --arg release "$HIVE_VERSION" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson options "$options"
     phase=started

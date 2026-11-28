@@ -466,7 +466,7 @@ remove_step() { # ACTION REQUEST
    HIVE_ROOT=$ROOT HIVE_CONFIG=$temporary/config.json HIVE_ID=$(jq -r .installation "$temporary/config.json") HIVE_VERSION=0.1.0
    hive_remove_action control "$1" "$2")
 }
-magnus_request=$(source "$ROOT/scripts/suite/add-product.sh"; hive_add_catalog | jq -c '.magnus|{product:"magnus",components,browserClient,runtime}')
+magnus_request=$(source "$ROOT/scripts/suite/add-product.sh"; hive_add_catalog | jq -c '.magnus|{product:"magnus",components,browserClient,runtime,removal:"pre-remove-magnus-example"}')
 before_oathweave=$(cat "$install_config/oathweave.env")
 remove_step remove-product-configure "$magnus_request" > "$temporary/remove-configure.json" || fail 'remove could not take Magnus out of a fresh installation'
 sed -n 's/^IAM_BROWSER_CLIENT_POLICIES=//p' "$install_config/oathweave.env" | tr -d "'" | jq -e '.["hivexui-magnus"]==null and .["hivexui-chattermost"]!=null' >/dev/null || fail 'The Magnus browser policy stayed'

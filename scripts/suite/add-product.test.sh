@@ -85,7 +85,7 @@ case "$1" in
     # remove's Oathweave step: one JSON argument after the code.
     if [[ "${@: -1}" == '{'* ]]; then
       printf '%s\n' "${@: -1}" > "$HIVE_TEST_IDENTITY"
-      jq -c '{removedClients:(.browserClients+.machineClients),keptClients:[],droppedPermissions:.permissions}' <<< "${@: -1}"; exit 0
+      jq -c '{removedClients:((.browserClients|map(.id))+.machineClients),keptClients:[],droppedPermissions:.permissions}' <<< "${@: -1}"; exit 0
     fi
     # The last four arguments are the client list, the mode, the owned clients and the console
     # callback: add applies, it never only checks.
@@ -412,12 +412,12 @@ hive remove embermend --yes > "$temporary/remove-embermend.log" 2>&1 || { cat "$
 mapfile -t calls < "$HIVE_TEST_LIFECYCLE"
 [[ "${calls[0]}" == 'backup backup false pre-remove-embermend-'* && "${calls[1]}" == 'upgrade upgrade false none '* && "${calls[1]}" != *embermend* ]] || fail "The removal was not backed up and applied: ${calls[*]}"
 [[ $(sort "$HIVE_TEST_REMOVED" | paste -sd ' ') == 'embermend embermend-postgres embermend-worker' ]] || fail 'The Embermend containers were not removed'
-jq -e '.browserClients==["hivexui-embermend"] and .machineClients==["embermend-coordinator","embermend-verifier"] and (.permissions|index("embermend:policy"))' "$HIVE_TEST_IDENTITY" >/dev/null || fail 'Oathweave was not asked to delete the Embermend clients'
+jq -e '.browserClients==[{id:"hivexui-embermend",description:"HiveXUI embermend browser client",callback:"https://hive.example.com/auth/callback"}] and .machineClients==["embermend-coordinator","embermend-verifier"] and (.permissions|index("embermend:policy"))' "$HIVE_TEST_IDENTITY" >/dev/null || fail 'Oathweave was not asked to delete the Embermend clients'
 env_value "$oath" IAM_BROWSER_CLIENT_POLICIES | jq -e '.["hivexui-embermend"]==null and .["hivexui-magnus"]!=null' >/dev/null || fail 'The Embermend browser policy stayed'
 env_value "$oath" IAM_MACHINE_CLIENT_POLICIES | jq -e '(keys|sort)==["ardentstudio-hivemem","ardentstudio-magnus","magnus-hivemem"]' >/dev/null && env_value "$oath" IAM_MACHINE_CLIENT_SECRETS | jq -e '(keys|sort)==["ardentstudio-hivemem","ardentstudio-magnus","magnus-hivemem"]' >/dev/null || fail 'The Embermend machine clients stayed'
 ! grep -q '^MAGNUS_EMBERMEND_GRANTS_JSON=' "$magnus_env" && ! grep -q '^EMBERMEND_ENDPOINT=' "$ingress" && jq -e '.products.embermend==null and .identity.clients.embermend==null' "$install/config/runtime.json" >/dev/null || fail 'Embermend left its grant, route or console entry'
 jq -e '.components.embermend==null and .components["embermend-worker"]==null and .components["embermend-postgres"]==null and .components.magnus!=null' "$configuration" >/dev/null || fail 'The installation file still names Embermend'
-[[ -f "$install/config/embermend.env" && -d "$(astate embermend)" ]] && cmp -s "$install/config/.removals/embermend/oathweave.env.before" <(printf '%s\n' "$oath_before") || fail 'remove without --purge did not keep the data and a copy of what it changed'
+[[ -f "$install/config/embermend.env" && -d "$(astate embermend)" ]] && cmp -s "$(printf '%s\n' "$install/config/.removals/embermend"/pre-remove-embermend-*/oathweave.env.before)" <(printf '%s\n' "$oath_before") || fail 'remove without --purge did not keep the data and a copy of what it changed'
 jq -e '.phase=="complete" and .purge==false and (.backup|startswith("pre-remove-embermend-"))' "$removals/embermend.json" >/dev/null && cmp -s "$removals/embermend.installation-before.json" <(jq . "$removals/embermend.installation-before.json") || fail 'The removal journal is incomplete'
 for secret in embermend-coordinator embermend-verifier; do ! grep -qF -- "$(cat "$es/$secret")" "$temporary/remove-embermend.log" "$removals/embermend.json" "$HIVE_TEST_DOCKER" || fail "remove printed $secret"; done
 refused 'Embermend is not in this installation' hive remove embermend --yes
@@ -429,10 +429,16 @@ refused 'remove --purge' hive add embermend --yes
 refused 'The product name was not typed' hive remove embermend --purge --yes < /dev/null
 [[ -d "$install/data/embermend-postgres" ]] || fail 'An unconfirmed purge deleted data'
 hive remove embermend --purge --yes <<< embermend > "$temporary/purge-kept.log" 2>&1 || { cat "$temporary/purge-kept.log" >&2; fail 'remove --purge after a kept removal failed'; }
-[[ ! -e "$install/data/embermend-postgres" && ! -e "$install/config/embermend.env" && ! -e "$install/config/embermend-worker.env" && ! -e "$(astate embermend)" && ! -e "$install/config/.removals/embermend/kept.json" ]] || fail 'The kept Embermend data was not deleted'
+[[ ! -e "$install/data/embermend-postgres" && ! -e "$install/config/embermend.env" && ! -e "$install/config/embermend-worker.env" && ! -e "$(astate embermend)" && ! -e "$install/config/.removals/embermend" ]] || fail 'The kept Embermend data, or the copies its removal kept, were not deleted'
 jq -e '.purge==true and .phase=="complete"' "$removals/embermend.json" >/dev/null || fail 'The purge is not journaled'
+pre_add=$(cat "$configuration")
 hive add embermend --yes > "$temporary/readd-embermend.log" 2>&1 || { cat "$temporary/readd-embermend.log" >&2; fail 'Embermend could not be added again after the purge'; }
+# Each add and each removal keeps the file from right before it; the earlier copies are kept aside.
+cmp -s "$additions/embermend.installation-before.json" <(printf '%s\n' "$pre_add") && compgen -G "$additions/embermend.installation-before.json.complete-*" >/dev/null || fail 'The second add did not take its own previous file'
+pre_remove=$(cat "$configuration") pre_remove_oath=$(cat "$oath")
 hive remove embermend --yes > /dev/null 2>&1 || fail 'remove embermend failed again'
+cmp -s "$removals/embermend.installation-before.json" <(printf '%s\n' "$pre_remove") && compgen -G "$removals/embermend.installation-before.json.complete-*" >/dev/null || fail 'The second removal did not take its own previous file'
+[[ $(compgen -G "$install/config/.removals/embermend/pre-remove-embermend-*" | wc -l) == 1 ]] && cmp -s "$(printf '%s\n' "$install/config/.removals/embermend"/pre-remove-embermend-*/oathweave.env.before)" <(printf '%s\n' "$pre_remove_oath") || fail 'The second removal did not copy the files as they were right before it'
 
 # --purge deletes only after the typed product name; --yes is not enough.
 refused 'The product name was not typed' hive remove ardentstudio --purge --yes < /dev/null
