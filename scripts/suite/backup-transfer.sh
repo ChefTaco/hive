@@ -20,9 +20,59 @@ hive_backup_exports_file() { printf '%s/hive/%s/exports.jsonl\n' "${XDG_STATE_HO
 
 hive_backup_recipient_valid() { [[ $1 =~ ^age1[0-9a-z]{58}$ || $1 =~ ^ssh-(ed25519|rsa)\ [A-Za-z0-9+/=]{20,}$ ]]; }
 
+# SSH to a backup destination: the controller account's own keys and known hosts, no prompt, and
+# bounded waits, so a destination that stops answering fails the copy instead of hanging the run.
+hive_backup_ssh_options=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
+# Paths a fixed remote command may name: plain characters only, never quoted or expanded.
+hive_backup_path_pattern='^/[A-Za-z0-9._/-]+$'
+
+# Directories an export never goes into: the system's own trees, and this installation's own
+# directories (a copy beside what it protects is lost with it). Both sides are canonical.
+hive_backup_destination_unsafe() { # PATH [local]
+  local path system directory
+  path=$(realpath -m -- "$1")
+  [[ "$path" != / ]] || return 0
+  for system in /proc /sys /dev /run /boot /etc /usr /bin /sbin /lib /lib32 /lib64 /libx32 /var/lib/docker; do
+    [[ "$path" != "$system" && "$path" != "$system"/* ]] || return 0
+  done
+  [[ "${2:-}" == local ]] || return 1
+  while IFS= read -r directory; do
+    [[ -n "$directory" ]] || continue
+    directory=$(realpath -m -- "$directory")
+    [[ "$path" != "$directory" && "$path" != "$directory"/* ]] || return 0
+  done < <(jq -r '.hosts[]|select(.target=="local")|.directory' "$HIVE_CONFIG")
+  return 1
+}
+
+# The checked destination of an export: "REMOTE<TAB>PATH" (REMOTE empty for a local directory).
+# A local destination must be an existing directory, not a symbolic link, owned by this account
+# and writable by no other account (the sticky bit is not enough), outside the system's trees and
+# this installation's directories, at a canonical path of plain characters. Over SSH only the
+# syntax and the same trees can be checked here; the controller's own SSH keys and known hosts are
+# used, with no prompt and no other credential.
+hive_backup_destination() { # DESTINATION
+  local destination=$1 remote path mode
+  if [[ "$destination" =~ ^([a-zA-Z_][a-zA-Z0-9_-]*@[a-zA-Z0-9][a-zA-Z0-9.-]*):(/[A-Za-z0-9._/-]+)$ ]]; then
+    remote=${BASH_REMATCH[1]} path=${BASH_REMATCH[2]}
+    [[ "/$path/" != *'/../'* && "/$path/" != *'/./'* && "$path" != *//* ]] || { printf 'Hive: the export path must be a plain absolute path, without . or ..\n' >&2; return 1; }
+    path=${path%/}; [[ -n "$path" ]] || path=/
+    ! hive_backup_destination_unsafe "$path" || { printf 'Hive: %s is a system directory; export to a dedicated backup directory\n' "$path" >&2; return 1; }
+    printf '%s\t%s\n' "$remote" "$path"; return 0
+  fi
+  [[ "$destination" == /* ]] || { printf 'Hive: the export destination is an absolute directory or USER@HOST:/PATH\n' >&2; return 1; }
+  [[ ! -L "${destination%/}" ]] || { printf 'Hive: %s is a symbolic link; name the directory it points to\n' "$destination" >&2; return 1; }
+  [[ -d "$destination" && -w "$destination" ]] || { printf 'Hive: %s is not a writable directory\n' "$destination" >&2; return 1; }
+  path=$(realpath -e -- "$destination") || return 1
+  [[ "$path" =~ $hive_backup_path_pattern ]] || { printf 'Hive: %s has characters an export path cannot use; use letters, digits and ._/-\n' "$path" >&2; return 1; }
+  ! hive_backup_destination_unsafe "$path" local || { printf 'Hive: %s is a system directory or inside this installation; export to a dedicated backup directory off this installation\n' "$path" >&2; return 1; }
+  [[ $(stat -c %u -- "$path") == "$(id -u)" ]] || { printf 'Hive: %s belongs to another account; export into a directory this account owns\n' "$path" >&2; return 1; }
+  mode=$(stat -c %a -- "$path")
+  (( (8#$mode & 8#002) == 0 )) || { printf 'Hive: %s is writable by every account; export into an owner-only directory there\n' "$path" >&2; return 1; }
+  printf '\t%s\n' "$path"
+}
+
 hive_backups_export() ( # ARCHIVE
-  local archive=${1:-} destination=${HIVE_BACKUP_TO:-} recipient=${HIVE_BACKUP_ENCRYPT:-} work name host file remote='' path files='{}' target stamp record
-  local -a ssh_options=(-o BatchMode=yes -o StrictHostKeyChecking=yes)
+  local archive=${1:-} destination=${HIVE_BACKUP_TO:-} recipient=${HIVE_BACKUP_ENCRYPT:-} work name host file remote='' path files='{}' target stamp record checked expected actual partial names made=false
   [[ -n "$archive" && -n "$destination" ]] || hive_die 'Use: backups export ARCHIVE --to DIRECTORY|USER@HOST:/PATH [--encrypt AGE_RECIPIENT]'
   [[ "$archive" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,95}$ ]] || hive_die 'Archive IDs use letters, digits, dots and hyphens; ./hive.sh backups list shows them'
   if [[ -n "$recipient" ]]; then
@@ -30,23 +80,27 @@ hive_backups_export() ( # ARCHIVE
     command -v age >/dev/null || hive_die '--encrypt needs the age tool on this machine (https://age-encryption.org); nothing was exported'
   fi
   name="hive-backup-$HIVE_ID-$archive"
-  if [[ "$destination" =~ ^([a-zA-Z_][a-zA-Z0-9_-]*@[a-zA-Z0-9][a-zA-Z0-9.-]*):(/[A-Za-z0-9._/-]+)$ ]]; then
-    remote=${BASH_REMATCH[1]} path=${BASH_REMATCH[2]}
-    [[ "/$path/" != *'/../'* ]] || hive_die 'The export path must not contain ..'
-    path=${path%/}/$name
-  else
-    [[ -d "$destination" && -w "$destination" ]] || hive_die "$destination is not a writable directory"
-    path=$(realpath -e -- "$destination")/$name
-    [[ ! -e "$path" && ! -L "$path" ]] || hive_die "$path already exists; nothing was exported"
-  fi
+  checked=$(hive_backup_destination "$destination") || hive_die 'Nothing was exported'
+  remote=${checked%%$'\t'*} path=${checked#*$'\t'}
+  partial=${path%/}/$name.partial path=${path%/}/$name
+  [[ "$partial" =~ $hive_backup_path_pattern ]] || hive_die 'The export path is invalid; nothing was exported'
+  [[ -n "$remote" || ( ! -e "$path" && ! -L "$path" ) ]] || hive_die "$path already exists; nothing was exported"
   work=$(mktemp -d)
-  trap 'rm -rf -- "$work"' EXIT
+  # The copy is written as NAME.partial and becomes NAME only once it reads back as sent. A failed
+  # export removes its partial copy, so it is never taken for a finished one.
+  hive_backup_partial_cleanup() {
+    [[ "$made" == true ]] || return 0
+    if [[ -n "$remote" ]]; then
+      ssh "${hive_backup_ssh_options[@]}" -- "$remote" "rm -rf -- '${partial:?}'" < /dev/null || printf 'Hive: remove the partial copy %s on %s by hand\n' "$partial" "$remote" >&2
+    else rm -rf -- "${partial:?}"; fi
+  }
+  trap 'hive_backup_partial_cleanup; rm -rf -- "${work:?}"' EXIT
   while IFS= read -r host; do
     file="$host.tar"
     hive_backup_transfer_action "$host" backup-export "$archive" > "$work/$file" || hive_die "Backup $archive could not be read on host $host; nothing was exported. See above"
     if [[ -n "$recipient" ]]; then
       age -r "$recipient" -o "$work/$file.age" -- "$work/$file" || hive_die 'age could not encrypt the export; nothing was exported'
-      rm -f -- "$work/$file"; file+=.age
+      rm -f -- "${work:?}/${file:?}"; file+=.age
     fi
     files=$(jq -c --arg host "$host" --arg file "$file" --arg sha "$(sha256sum -- "$work/$file" | cut -d ' ' -f1)" --argjson bytes "$(stat -c %s -- "$work/$file")" \
       '.[$host]={file:$file,sha256:$sha,bytes:$bytes}' <<< "$files")
@@ -57,23 +111,41 @@ hive_backups_export() ( # ARCHIVE
     '{schema:1,kind:"hive-backup-export",installation:$installation,archive:$archive,exportedAt:$at,installationRelease:$release,
       encrypted:($recipient!=""),recipient:(if $recipient=="" then null else $recipient end),hosts:$hosts}' > "$work/manifest.json"
   chmod 600 "$work"/*
+  names=$(cd -- "$work" && printf "'%s' " *)
+  expected=$(cd -- "$work" && sha256sum -- * | LC_ALL=C sort -k2)
   if [[ -n "$remote" ]]; then
     target=$remote
-    # The remote command is fixed apart from the checked path; every file travels on stdin.
-    ssh "${ssh_options[@]}" -- "$target" "umask 077 && test ! -e '$path' && mkdir -p -- '${path%/*}' && mkdir -- '$path'" || hive_die "$path could not be created on $target (or it exists); nothing was exported"
+    # The remote commands are fixed apart from the checked paths and file names; every file
+    # travels on stdin.
+    ssh "${hive_backup_ssh_options[@]}" -- "$target" "umask 077 && test ! -e '$path' && test ! -e '$partial' && mkdir -p -- '${path%/*}' && mkdir -m 700 -- '$partial'" < /dev/null ||
+      hive_die "$partial could not be created on $target (or it or $path exists); nothing was exported"
+    made=true
     for file in "$work"/*; do
-      ssh "${ssh_options[@]}" -- "$target" "umask 077 && cat > '$path/${file##*/}'" < "$file" || hive_die "Copying ${file##*/} to $target failed; the partial export is in $path there"
+      ssh "${hive_backup_ssh_options[@]}" -- "$target" "umask 077 && cat > '$partial/${file##*/}'" < "$file" || hive_die "Copying ${file##*/} to $target failed; the partial copy was removed"
     done
+    actual=$(ssh "${hive_backup_ssh_options[@]}" -- "$target" "cd -- '$partial' && sha256sum -- $names" < /dev/null | LC_ALL=C sort -k2) || actual=''
   else
-    install -d -m 700 -- "$path"
-    for file in "$work"/*; do install -m 600 -- "$file" "$path/${file##*/}"; done
+    # mkdir fails when the path exists, so nothing another process placed there is written into.
+    mkdir -m 700 -- "$partial" || hive_die "$partial could not be created (or it exists); nothing was exported"
+    made=true
+    for file in "$work"/*; do install -m 600 -- "$file" "$partial/${file##*/}"; done
+    actual=$(cd -- "$partial" && sha256sum -- * | LC_ALL=C sort -k2) || actual=''
   fi
+  # Verified after the copy: every file is read back where it landed and compared with the copy
+  # this controller made, the manifest included.
+  [[ -n "$actual" && "$actual" == "$expected" ]] || hive_die "The copy in ${remote:+$remote:}$partial did not read back as written and was removed; check the destination and export again"
+  if [[ -n "$remote" ]]; then
+    ssh "${hive_backup_ssh_options[@]}" -- "$target" "test ! -e '$path' && mv -T -- '$partial' '$path'" < /dev/null || hive_die "The verified copy could not be renamed to $path on $target (does it exist?); it was removed"
+  else
+    { [[ ! -e "$path" && ! -L "$path" ]] && mv -T --no-clobber -- "$partial" "$path" && [[ ! -e "$partial" ]]; } || hive_die "The verified copy could not be renamed to $path (does it exist?); it was removed"
+  fi
+  made=false
   record=$(hive_backup_exports_file)
   install -d -m 700 -- "$(dirname -- "$record")"
   jq -nc --arg archive "$archive" --arg destination "${remote:+$remote:}$path" --arg at "$stamp" --argjson encrypted "$([[ -n "$recipient" ]] && printf true || printf false)" --argjson hosts "$files" \
-    '{archive:$archive,destination:$destination,at:$at,encrypted:$encrypted,hosts:$hosts}' >> "$record"
+    '{archive:$archive,destination:$destination,at:$at,encrypted:$encrypted,verified:true,hosts:$hosts}' >> "$record"
   chmod 600 -- "$record"
-  printf 'Exported backup %s of %s host(s) to %s%s.\n' "$archive" "$(jq length <<< "$files")" "${remote:+$remote:}$path" "$([[ -n "$recipient" ]] && printf ', encrypted to %s' "$recipient")"
+  printf 'Exported backup %s of %s host(s) to %s%s, verified after the copy.\n' "$archive" "$(jq length <<< "$files")" "${remote:+$remote:}$path" "$([[ -n "$recipient" ]] && printf ', encrypted to %s' "$recipient")"
   if [[ -z "$recipient" ]]; then
     printf 'Hive: the export is not encrypted and holds product secrets, keys and certificates. Keep it owner-only, or export again with --encrypt AGE_RECIPIENT.\n' >&2
   fi
@@ -117,6 +189,61 @@ hive_backups_import() (
     imported=$((imported + 1))
   done < <(jq -r '.hosts|keys[]' "$HIVE_CONFIG")
   printf 'Imported backup %s on %s host(s). Rehearse it before a restore: ./hive.sh rehearse --archive %s\n' "$archive" "$imported" "$archive"
+)
+
+# The copies of scheduled backups that retention.backup.copy.keep keeps at the destination: the
+# newest KEEP verified exports of this installation's scheduled backups (hive-backup-ID-scheduled-*).
+# A copy counts only when its manifest names this installation and that archive and this
+# controller recorded it as verified after the copy (exports.jsonl); anything else there, a broken
+# or partial copy included, is neither counted nor removed. An older verified copy goes only by the
+# files its manifest lists and then its emptied directory: one holding anything else stays, with a
+# warning. Other exports and files are never touched.
+hive_backup_exports_prune() ( # DESTINATION KEEP
+  local destination=$1 keep=$2 checked remote path listing name manifest count=0 removed=0 record verified
+  local -a files
+  [[ "$keep" =~ ^[1-9][0-9]{0,2}$ ]] || { printf 'Hive: invalid number of copies to keep\n' >&2; exit 1; }
+  checked=$(hive_backup_destination "$destination") || exit 1
+  remote=${checked%%$'\t'*} path=${checked#*$'\t'}
+  [[ "$path" =~ $hive_backup_path_pattern ]] || exit 1
+  record=$(hive_backup_exports_file)
+  verified='[]'
+  if [[ -f "$record" && ! -L "$record" ]]; then
+    verified=$(jq -sc --arg prefix "${remote:+$remote:}$path/" '[.[]|select(.verified==true and (.destination|type=="string") and (.destination|startswith($prefix)))|.destination[($prefix|length):]]' "$record" 2>/dev/null) || verified='[]'
+  fi
+  # Fixed operations on checked paths and names: argument arrays here, fixed commands over SSH.
+  hive_backup_copies_list() {
+    if [[ -n "$remote" ]]; then ssh "${hive_backup_ssh_options[@]}" -- "$remote" "ls -1A -- '$path'" < /dev/null; else ls -1A -- "$path"; fi
+  }
+  hive_backup_copy_manifest() { # NAME
+    if [[ -n "$remote" ]]; then
+      ssh "${hive_backup_ssh_options[@]}" -- "$remote" "test -d '$path/$1' && test ! -L '$path/$1' && test -f '$path/$1/manifest.json' && test ! -L '$path/$1/manifest.json' && cat -- '$path/$1/manifest.json'" < /dev/null
+    else
+      [[ -d "$path/$1" && ! -L "$path/$1" && -f "$path/$1/manifest.json" && ! -L "$path/$1/manifest.json" ]] && cat -- "$path/$1/manifest.json"
+    fi
+  }
+  hive_backup_copy_remove() { # NAME FILE...
+    local directory="${path:?}/${1:?}" file quoted=''
+    local -a targets=()
+    shift
+    for file in "$@" manifest.json; do targets+=("$directory/$file"); quoted+=" '$directory/$file'"; done
+    if [[ -n "$remote" ]]; then ssh "${hive_backup_ssh_options[@]}" -- "$remote" "rm -f --$quoted && rmdir -- '$directory'" < /dev/null
+    else rm -f -- "${targets[@]}" && rmdir -- "$directory"; fi
+  }
+  listing=$(hive_backup_copies_list) || { printf 'Hive: the copies in %s could not be listed; none was removed\n' "$destination" >&2; exit 1; }
+  while IFS= read -r name; do
+    manifest=$(hive_backup_copy_manifest "$name") || { printf 'Hive: %s in %s is not an export directory with a manifest; it is not counted and was kept\n' "$name" "$destination" >&2; continue; }
+    mapfile -t files < <(jq -r --arg installation "$HIVE_ID" --arg archive "${name#"hive-backup-$HIVE_ID-"}" '
+      select(.schema==1 and .kind=="hive-backup-export" and .installation==$installation and .archive==$archive and (.hosts|type=="object" and length>0)) |
+      [.hosts[].file] | select(all(.[]; type=="string" and test("^[a-z][a-z0-9-]{0,47}\\.tar(\\.age)?$"))) | .[]' <<< "$manifest" 2>/dev/null)
+    if ((${#files[@]} == 0)); then printf 'Hive: %s in %s is not a copy of this installation; it is not counted and was kept\n' "$name" "$destination" >&2; continue; fi
+    if ! jq -e --arg name "$name" 'index($name)!=null' <<< "$verified" >/dev/null; then
+      printf 'Hive: %s in %s was not recorded as verified by this controller; it is not counted and was kept\n' "$name" "$destination" >&2; continue
+    fi
+    count=$((count + 1)); ((count > keep)) || continue
+    if hive_backup_copy_remove "$name" "${files[@]}"; then removed=$((removed + 1))
+    else printf 'Hive: %s in %s holds other files and was kept; remove it by hand if it is no longer needed\n' "$name" "$destination" >&2; fi
+  done < <(grep -E "^hive-backup-$HIVE_ID-scheduled-[0-9]{14}-[0-9a-f]{8}\$" <<< "$listing" | LC_ALL=C sort -r || true)
+  printf 'Kept the newest %s verified scheduled copies in %s; removed %s older.\n' "$keep" "$destination" "$removed"
 )
 
 # backups list: what this controller exported, newest last.
