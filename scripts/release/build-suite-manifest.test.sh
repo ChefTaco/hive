@@ -4,6 +4,7 @@
 set -Eeuo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 temporary=$(mktemp -d)
+repository=$root
 trap 'rm -rf -- "$temporary"' EXIT
 # Release builds require committed runtime bytes. Test the current source in a throwaway
 # repository so contributors can run this gate before committing their runtime changes.
@@ -248,9 +249,9 @@ for versions in '2.1.0 1.4.0 emberpath-v1 hiveskills-v1' '2.2.0 1.4.0 emberpath-
 done
 # HiveSkills 1.10.0 moves from managed-format-3 to -5, and Oathweave 2.5.0 from oathweave-v1 to
 # managed-format-2, each with its own migrate; earlier pins keep their formats.
-for versions in '1.9.1 2.4.0 hiveskills-managed-format-3 oathweave-v1' '1.10.0 2.4.0 hiveskills-managed-format-5 oathweave-v1' '1.11.1 2.5.0 hiveskills-managed-format-5 oathweave-managed-format-2' '1.11.1 2.6.0 hiveskills-managed-format-5 oathweave-managed-format-2'; do
+for versions in '1.9.1 2.4.0 hiveskills-managed-format-3 oathweave-v1' '1.10.0 2.4.0 hiveskills-managed-format-5 oathweave-v1' '1.11.1 2.5.0 hiveskills-managed-format-5 oathweave-managed-format-2' '1.11.1 2.6.0 hiveskills-managed-format-5 oathweave-managed-format-2' '1.12.0 2.6.0 hiveskills-managed-format-6 oathweave-managed-format-2' '2.0.0 2.6.0 hiveskills-managed-format-6 oathweave-managed-format-2'; do
   read -r skills identity skills_format identity_format <<< "$versions"
-  skills_from=hiveskills-v1; [[ "$skills_format" != hiveskills-managed-format-5 ]] || skills_from=hiveskills-managed-format-3
+  case "$skills_format" in hiveskills-managed-format-5) skills_from=hiveskills-managed-format-3;; hiveskills-managed-format-6) skills_from=hiveskills-managed-format-5;; *) skills_from=hiveskills-v1;; esac
   jq --arg skills "$skills" --arg identity "$identity" '.products.emberpath.version="2.6.0" | .products.hiveskills.version=$skills | .products.oathweave.version=$identity' "$temporary/inputs.json" > "$temporary/format-inputs.json"
   node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/format-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/format.json" >/dev/null
   jq -e --arg skills "$skills_format" --arg skills_from "$skills_from" --arg identity "$identity_format" '
@@ -260,7 +261,12 @@ for versions in '1.9.1 2.4.0 hiveskills-managed-format-3 oathweave-v1' '1.10.0 2
     (if $identity=="oathweave-v1" then ($o|has("migration") or has("readableFormats")|not)
      else $o.readableFormats==[$identity] and $o.migration=={from:"oathweave-v1",command:["migrate","--backup-dir","/data/migration-backups"]} end)
   ' "$temporary/format.json" >/dev/null || { echo "The HiveSkills or Oathweave data format contract is wrong for $versions" >&2; exit 1; }
+  cp "$temporary/format.json" "$temporary/format-$skills.json"
 done
+# HiveSkills 1.12.0 refuses a downgrade across managed-format-6: a code-only rollback to a release
+# pinning 1.11.1 crosses it, and one between two releases on format-6 does not.
+[[ $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/format-1.11.1.json" "$temporary/format-1.12.0.json") == hiveskills ]] || { echo 'A rollback across HiveSkills managed-format-6 is not refused' >&2; exit 1; }
+[[ -z $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/format-1.12.0.json" "$temporary/format-2.0.0.json") ]] || { echo 'A rollback within HiveSkills managed-format-6 is refused' >&2; exit 1; }
 jq 'del(.products.oathweave.version)' "$temporary/inputs.json" > "$temporary/bad-inputs.json"
 if node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/bad-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/bad.json" >/dev/null 2>&1; then echo 'An Oathweave pin without an exact version skipped its data format review' >&2; exit 1; fi
 jq 'del(.products.emberpath.version)' "$temporary/inputs.json" > "$temporary/bad-inputs.json"
