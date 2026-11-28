@@ -190,12 +190,15 @@ hive_magnus_agent_enroll() (
 # packages, and the native account with its home unless that holds Ardent profiles and
 # DELETE_PROFILES is not true. Prints what was removed and what was kept, with the reason. Fails
 # when something was kept for any reason but its profiles (or another agent's command units), so
-# the operator sees what is left.
+# the operator sees what is left. Status 75: the host stopped the removal before deleting anything
+# (the agent's command units could not be listed or stopped), and repeating it can finish it.
 hive_magnus_agent_remove_owned() { # DELETE_PROFILES
-  local result
+  local result status
   result=$(hive_magnus_agent_action "$HIVE_AGENT_HOST" magnus-agent-remove \
-    "$(jq -nc --arg root "${HIVE_MAGNUS_AGENT_ROOT:-}" --argjson profiles "${1:-false}" '{deleteProfiles:$profiles}+(if $root!="" then {root:$root} else {} end)')" true) ||
-    { printf 'Hive: nothing more was removed on %s; see above.\n' "$HIVE_AGENT_HOST" >&2; return 1; }
+    "$(jq -nc --arg root "${HIVE_MAGNUS_AGENT_ROOT:-}" --argjson profiles "${1:-false}" '{deleteProfiles:$profiles}+(if $root!="" then {root:$root} else {} end)')" true) || {
+    status=$?
+    if ((status == 75)); then printf 'Hive: the Magnus agent on %s was not removed; see above.\n' "$HIVE_AGENT_HOST" >&2; return 75; fi
+    printf 'Hive: nothing more was removed on %s; see above.\n' "$HIVE_AGENT_HOST" >&2; return 1; }
   jq -e '(.removed|type=="array") and (.kept|type=="array")' <<< "$result" >/dev/null 2>&1 || { printf 'Hive: the agent host returned no removal report.\n' >&2; return 1; }
   if jq -e '(.removed|length)==0 and (.kept|length)==0' <<< "$result" >/dev/null; then
     printf 'No Magnus agent, staged packages or native account of this installation is on %s.\n' "$HIVE_AGENT_HOST"

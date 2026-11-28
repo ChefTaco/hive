@@ -27,11 +27,15 @@ stub stat 'if [[ "$1 $2" == "-c %u" && "${@: -1}" == "'"$home"'" ]]; then echo 1
 stub loginctl 'exit 0'
 stub pkill 'exit 0'
 # Loaded transient units are files in $temporary/units holding their Description= and ExecStart= lines.
+# With $temporary/list-fails or show-fails, systemctl cannot list or describe them; with stop-fails,
+# it cannot stop one.
 units="$temporary/units"; mkdir -p "$units"
 stub systemctl 'case "$1" in is-active) [[ -f "'"$temporary"'/active" ]] && echo active || echo inactive;; restart) touch "'"$temporary"'/active";; disable) rm -f "'"$temporary"'/active";;
-  list-units) for file in "'"$units"'"/*; do [[ -f "$file" ]] && printf "%s loaded active exited %s\n" "${file##*/}" "$(sed -n "s/^Description=//p" "$file")"; done;;
-  show) cat -- "'"$units"'/${@: -1}" 2>/dev/null || printf "Description=\nExecStart=\n";;
-  stop) rm -f -- "'"$units"'/${@: -1}";; esac; exit 0'
+  list-units) [[ ! -f "'"$temporary"'/list-fails" ]] || { echo "Failed to connect to bus" >&2; exit 1; }
+    for file in "'"$units"'"/*; do [[ -f "$file" ]] && printf "%s loaded active exited %s\n" "${file##*/}" "$(sed -n "s/^Description=//p" "$file")"; done;;
+  show) [[ ! -f "'"$temporary"'/show-fails" ]] || { echo "Failed to connect to bus" >&2; exit 1; }
+    cat -- "'"$units"'/${@: -1}" 2>/dev/null || printf "Description=\nExecStart=\n";;
+  stop) if [[ -f "'"$temporary"'/stop-fails" && "${@: -1}" == magnus-exec-* ]]; then echo "Job failed" >&2; exit 1; fi; rm -f -- "'"$units"'/${@: -1}";; esac; exit 0'
 stub ss 'exit 0'
 stub crontab 'echo "no crontab" >&2; exit 1'
 stub docker 'case "$*" in *" ps "*) printf "[]\n";; esac; exit 0'
@@ -204,6 +208,64 @@ host magnus-agent-remove "$(jq -nc --arg root "$odd_root" '{root:$root,deletePro
 jq -e 'any(.removed[]; test("1 Magnus command units")) and all(.kept[]; .code!="other-command-units")' "$temporary/out" >/dev/null || { cat "$temporary/out" >&2; fail 'The units of an agent in an unresolved directory were reported as another agent'"'"'s'; }
 rm -f -- "$units"/*
 
+# ---- systemctl that cannot list or stop the agent's command units holds the removal. ----
+# Nothing is deleted: the agent's unit, directory, packages, account and ownership record stay
+# (the record is the proof a retry needs), the host exits 75 and says how to retry, and the
+# controller reports no success. Once systemctl can stop them, the same command finishes it.
+held() { # WHAT
+  [[ -d "$agent" && -f "$agent/.env" && -f "$MAGNUS_AGENT_UNIT" && -d "$agent-artifacts" && -f "$agent.native-owner.json" ]] && account_exists ||
+    fail "$1: the removal deleted something before it stopped"
+  jq -e 'has("agentRemovedAt")|not' "$agent.native-owner.json" >/dev/null || fail "$1: the record says the agent was removed"
+  ! grep -Eq '^(userdel|groupdel|pkill|loginctl disable-linger)' "$log" || fail "$1: the account was stopped or deleted"
+}
+installation held
+command_unit "magnus-exec-$ours_one.service" "Magnus execution nonce-1 $ours_one" "$supervisor/$ours_one"
+command_unit "magnus-exec-$fleet.service" "Magnus execution nonce-3 $fleet" "$temporary/opt/fleet-agent/.magnus/execution-supervisor/$fleet"
+# A listing systemctl could not give is not an empty one.
+touch "$temporary/list-fails"; : > "$log"
+host magnus-agent-remove "$(remove_request true)" && status=0 || status=$?
+((status == 75)) || { cat "$temporary/err" >&2; fail "remove with a failed unit listing exited $status, not 75"; }
+grep -q 'systemctl could not list the Magnus command units' "$temporary/err" && grep -q 'nothing was deleted' "$temporary/err" && grep -q 'repeat the removal' "$temporary/err" ||
+  { cat "$temporary/err" >&2; fail 'A failed unit listing was not explained with how to retry'; }
+[[ ! -s "$temporary/out" ]] || { cat "$temporary/out" >&2; fail 'A held removal printed a removal report'; }
+! grep -q '^systemctl stop -- magnus-exec-' "$log" || fail 'A failed listing still stopped units'
+held 'A failed unit listing'
+rm -f -- "$temporary/list-fails"
+# A unit that could not be described cannot be told apart either.
+touch "$temporary/show-fails"; : > "$log"
+host magnus-agent-remove "$(remove_request true)" && status=0 || status=$?
+((status == 75)) || { cat "$temporary/err" >&2; fail "remove with a failed systemctl show exited $status, not 75"; }
+held 'A failed systemctl show'
+rm -f -- "$temporary/show-fails"
+# A unit of this agent still loaded after stop and reset-failed.
+touch "$temporary/stop-fails"; : > "$log"
+host magnus-agent-remove "$(remove_request true)" && status=0 || status=$?
+((status == 75)) || { cat "$temporary/err" >&2; fail "remove with a unit that would not stop exited $status, not 75"; }
+grep -q "^systemctl stop -- magnus-exec-$ours_one.service$" "$log" || fail 'The unit was not stopped'
+grep -q "1 Magnus command units of this agent are still loaded .*magnus-exec-$ours_one.service" "$temporary/err" && grep -q "systemctl stop magnus-exec-$ours_one.service" "$temporary/err" ||
+  { cat "$temporary/err" >&2; fail 'The unit left loaded was not named with how to stop it'; }
+[[ -f "$units/magnus-exec-$ours_one.service" && -f "$units/magnus-exec-$fleet.service" ]] || fail 'The stub lost a unit'
+held 'A unit that would not stop'
+# uninstall reports no success for the host and says how to retry; a purge stops before any data goes.
+uninstall false true < /dev/null && fail 'uninstall reported success with a command unit still loaded'
+grep -q 'the Magnus host agent was not removed; .*magnus-agent remove --config' "$temporary/uninstall.log" && grep -q 'except for what is reported above' "$temporary/uninstall.log" ||
+  { cat "$temporary/uninstall.log" >&2; fail 'uninstall did not say the agent was left and how to retry'; }
+! grep -q 'Removed the Magnus agent service' "$temporary/uninstall.log" || fail 'uninstall reported the agent removed'
+held 'uninstall with a unit that would not stop'
+if printf 'purge-proof\n' | uninstall true true; then fail 'A purge reported success with a command unit still loaded'; fi
+grep -q 'the purge stopped before deleting any data' "$temporary/uninstall.log" || { cat "$temporary/uninstall.log" >&2; fail 'The purge did not stop at the held removal'; }
+[[ -d "$directory/data/magnus" && -f "$config" ]] || fail 'The purge deleted data or the installation file although the agent removal can still be repeated'
+held 'A purge with a unit that would not stop'
+# Retried once systemctl can stop it: the same purge finishes, and another agent's unit stays without failing it.
+rm -f -- "$temporary/stop-fails"; : > "$log"
+printf 'purge-proof\n' | uninstall true true || { cat "$temporary/uninstall.log" >&2; fail 'The repeated purge failed'; }
+[[ ! -e "$units/magnus-exec-$ours_one.service" && -f "$units/magnus-exec-$fleet.service" ]] || fail 'The retry did not stop exactly the agent'"'"'s unit'
+grep -q 'Removed 1 Magnus command units of this agent' "$temporary/uninstall.log" && grep -q 'Kept 1 other loaded Magnus command units' "$temporary/uninstall.log" ||
+  { cat "$temporary/uninstall.log" >&2; fail 'The retry did not report the units'; }
+! account_exists && [[ ! -e "$agent" && ! -e "$MAGNUS_AGENT_UNIT" && ! -e "$agent-artifacts" && ! -e "$agent.native-owner.json" && ! -e "$directory" && ! -e "$config" ]] ||
+  { cat "$temporary/uninstall.log" >&2; fail 'The retry left something the installation created'; }
+rm -f -- "$units"/*
+
 # ---- What Hive did not create is never touched. ----
 untouched() { # WHAT
   [[ -f "$agent/.env" && -f "$MAGNUS_AGENT_UNIT" && -d "$agent-artifacts" ]] || fail "$1: the agent, its unit or its packages were removed"
@@ -336,4 +398,4 @@ installation foreign-note
 jq -e --arg root "$agent" '(.agentRoot // "") != $root' "$agent.native-owner.json" >/dev/null || fail 'Another installation'"'"'s creation note let the install claim the directory'
 [[ -f "$agent/unrelated.txt" ]] || fail 'A foreign note cost a file'
 
-printf 'Passed: a directory the installer did not make (with files, empty, claimed by an earlier release, noted for another directory or installation, or made again in place of the one created, even on a reused inode) is never deleted, and an interrupted install still claims its own; uninstall --purge removes the agent, its staged packages, the Ardent setup receipts and (with --delete-agent-profiles, or without profiles) the native account and its record that this installation created; reinstall and Ardent setup then succeed; fleet agents, earlier releases'"'"' records, other installations'"'"' accounts and shared accounts are left untouched and reported.\n'
+printf 'Passed: a removal whose command units systemctl cannot list or stop deletes nothing, fails and finishes on retry; a directory the installer did not make (with files, empty, claimed by an earlier release, noted for another directory or installation, or made again in place of the one created, even on a reused inode) is never deleted, and an interrupted install still claims its own; uninstall --purge removes the agent, its staged packages, the Ardent setup receipts and (with --delete-agent-profiles, or without profiles) the native account and its record that this installation created; reinstall and Ardent setup then succeed; fleet agents, earlier releases'"'"' records, other installations'"'"' accounts and shared accounts are left untouched and reported.\n'
