@@ -245,6 +245,9 @@ admin-access setup [USERNAME] guides access for an existing active Oathweave adm
 It uses sudo, creates separate product identities, preserves existing grants and reconnects only
 changed services. admin-access list shows candidates; status USERNAME reads its retained receipt.
 Run setup without a username to choose interactively, or use --yes after reviewing the exact account.
+On an installation moved with migrate-native before its cutover recorded a configuration baseline,
+admin-access adopt-baseline first shows the product environment files and records them as that
+baseline (it changes no file and restarts nothing); setup needs it.
 tls-refresh installs a renewed console certificate into a fresh installation: it checks the files at
 bootstrap.certificateFile and privateKeyFile, copies them into the ingress, records them and
 restarts only the ingress. Without --release it uses this checkout's own release. A migrated

@@ -405,9 +405,11 @@
 				|| {path} == "/api/v1/files/read"
 				|| {path} == "/api/v1/health"
 				|| {path}.matches("^/api/v1/health/[^/]+/forecast$")
+				|| {path} == "/api/v1/heartbeat/stream/stats"
 				|| {path} == "/api/v1/hermes/installations"
 				|| {path}.matches("^/api/v1/hermes/installations/[^/]+/profiles$")
 				|| {path} == "/api/v1/hermes/profiles"
+				|| {path} == "/api/v1/hermes/summary"
 				|| {path} == "/api/v1/hive/events"
 				|| {path} == "/api/v1/library/categories"
 				|| {path} == "/api/v1/library/files"
@@ -480,6 +482,7 @@
 				|| {path} == "/api/v1/commands"
 				|| {path}.matches("^/api/v1/commands/[^/]+/cancel$")
 				|| {path} == "/api/v1/cron"
+				|| {path} == "/api/v1/discovery/scan"
 				|| {path} == "/api/v1/files/update"
 				|| {path} == "/api/v1/library/categories"
 				|| {path} == "/api/v1/library/deploy"

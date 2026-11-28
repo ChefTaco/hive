@@ -26,7 +26,12 @@ stub getent 'case "$1 $2" in "passwd hive-agent") printf "hive-agent:x:1234:1234
 stub stat 'if [[ "$1 $2" == "-c %u" && "${@: -1}" == "'"$home"'" ]]; then echo 1234; else exec /usr/bin/stat "$@"; fi'
 stub loginctl 'exit 0'
 stub pkill 'exit 0'
-stub systemctl 'case "$1" in is-active) [[ -f "'"$temporary"'/active" ]] && echo active || echo inactive;; restart) touch "'"$temporary"'/active";; disable) rm -f "'"$temporary"'/active";; esac; exit 0'
+# Loaded transient units are files in $temporary/units holding their Description= and ExecStart= lines.
+units="$temporary/units"; mkdir -p "$units"
+stub systemctl 'case "$1" in is-active) [[ -f "'"$temporary"'/active" ]] && echo active || echo inactive;; restart) touch "'"$temporary"'/active";; disable) rm -f "'"$temporary"'/active";;
+  list-units) for file in "'"$units"'"/*; do [[ -f "$file" ]] && printf "%s loaded active exited %s\n" "${file##*/}" "$(sed -n "s/^Description=//p" "$file")"; done;;
+  show) cat -- "'"$units"'/${@: -1}" 2>/dev/null || printf "Description=\nExecStart=\n";;
+  stop) rm -f -- "'"$units"'/${@: -1}";; esac; exit 0'
 stub ss 'exit 0'
 stub crontab 'echo "no crontab" >&2; exit 1'
 stub docker 'case "$*" in *" ps "*) printf "[]\n";; esac; exit 0'
@@ -116,9 +121,35 @@ ardent_setup node-1
 if ardent_receipt_check node-2 2> "$temporary/receipt.err"; then fail 'The receipt check accepted another node'; fi
 grep -q 'belongs to a different installation or node' "$temporary/receipt.err" || fail 'The leftover receipt failure changed'
 
+# Magnus command units, as the agent's execution supervisor leaves them loaded after a command:
+# its own (worker in its directory, which may already be gone) and some that are not its own.
+command_unit() { # NAME DESCRIPTION SUPERVISOR_DIRECTORY
+  printf 'Description=%s\nExecStart={ path=/usr/bin/node ; argv[]=/usr/bin/node %s/execution-supervisor-worker.js %s ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=exited ; status=0 }\n' "$2" "$3" "$3" > "$units/$1"
+}
+digest() { printf '%s' "$1" | sha256sum | cut -d ' ' -f1; }
+ours_one=$(digest command-1) ours_two=$(digest command-2) fleet=$(digest command-3) mismatch=$(digest command-4) foreign=$(digest command-5)
+supervisor="$agent/.magnus/execution-supervisor"
+mkdir -p "$supervisor/$ours_one"
+command_unit "magnus-exec-$ours_one.service" "Magnus execution nonce-1 $ours_one" "$supervisor/$ours_one"
+command_unit "magnus-exec-$ours_two.service" "Magnus execution nonce-2 $ours_two" "$supervisor/$ours_two"
+command_unit "magnus-exec-$fleet.service" "Magnus execution nonce-3 $fleet" "$temporary/opt/fleet-agent/.magnus/execution-supervisor/$fleet"
+command_unit "magnus-exec-$mismatch.service" "Magnus execution nonce-4 $mismatch" "$supervisor/$ours_one"
+command_unit "magnus-exec-$foreign.service" 'Another service' "$supervisor/$foreign"
+command_unit unrelated.service 'Unrelated' "$supervisor/$ours_one"
+
 # 2. --purge without --delete-agent-profiles: the agent and its packages go, the account keeps its
 #    profiles (and the record guarding it), and the Ardent setup receipts go.
 printf 'purge-proof\n' | uninstall true false || { cat "$temporary/uninstall.log" >&2; fail 'The purge failed'; }
+# Only this agent's command units were stopped and unloaded, so a reinstall's enrollment drain finds none.
+[[ ! -e "$units/magnus-exec-$ours_one.service" && ! -e "$units/magnus-exec-$ours_two.service" ]] || fail 'The purge left the agent'"'"'s command units loaded'
+grep -q "^systemctl stop -- magnus-exec-$ours_two.service$" "$log" && grep -q "^systemctl reset-failed -- magnus-exec-$ours_one.service$" "$log" || fail 'The command units were not stopped and reset'
+for name in "magnus-exec-$fleet.service" "magnus-exec-$mismatch.service" "magnus-exec-$foreign.service" unrelated.service; do
+  [[ -f "$units/$name" ]] || fail "The purge stopped $name, which is not this agent's"
+  ! grep -q "^systemctl \(stop\|reset-failed\) -- $name$" "$log" || fail "The purge stopped $name, which is not this agent's"
+done
+grep -q 'Removed 2 Magnus command units of this agent' "$temporary/uninstall.log" && grep -q 'Kept 3 other loaded Magnus command units' "$temporary/uninstall.log" ||
+  { cat "$temporary/uninstall.log" >&2; fail 'The command units were not reported'; }
+rm -f -- "$units"/*
 grep -q 'an account that holds Ardent profiles stays with them (--delete-agent-profiles deletes them)' "$temporary/uninstall.log" || { cat "$temporary/uninstall.log" >&2; fail 'The plan does not say the profiles stay'; }
 [[ ! -e "$agent" && ! -e "$MAGNUS_AGENT_UNIT" && ! -e "$agent-artifacts" && ! -e "$directory" ]] || fail 'The purge left the agent, its packages or the directory'
 account_exists && [[ -d "$home/.ardent/profiles/assistant" && -f "$agent.native-owner.json" ]] || fail 'The purge deleted profiles without --delete-agent-profiles'
@@ -162,6 +193,17 @@ account_exists && [[ -d "$home/.ardent/profiles/assistant" && -f "$config_direct
 printf 'purge-proof\n' | uninstall true true || { cat "$temporary/uninstall.log" >&2; fail 'The final purge failed'; }
 ! account_exists && [[ ! -e "$agent.native-owner.json" ]] || fail 'A purge after uninstall left the account'
 
+# The agent resolves its directory, so an agent configured as ROOT/./magnus-agent names the
+# resolved path in its units; they are still its own.
+odd_root="$temporary/opt/./magnus-agent"
+host magnus-agent-install "$(install_request | jq -c --arg root "$odd_root" '.root=$root')" || { cat "$temporary/err" >&2; fail 'The agent could not be installed in an unresolved directory'; }
+command_unit "magnus-exec-$ours_one.service" "Magnus execution nonce-1 $ours_one" "$supervisor/$ours_one"
+: > "$log"
+host magnus-agent-remove "$(jq -nc --arg root "$odd_root" '{root:$root,deleteProfiles:true}')" || { cat "$temporary/err" >&2; fail 'remove of an agent in an unresolved directory failed'; }
+[[ ! -e "$units/magnus-exec-$ours_one.service" ]] && grep -q "^systemctl stop -- magnus-exec-$ours_one.service$" "$log" || { cat "$temporary/out" >&2; fail 'The command units of an agent in an unresolved directory were not stopped'; }
+jq -e 'any(.removed[]; test("1 Magnus command units")) and all(.kept[]; .code!="other-command-units")' "$temporary/out" >/dev/null || { cat "$temporary/out" >&2; fail 'The units of an agent in an unresolved directory were reported as another agent'"'"'s'; }
+rm -f -- "$units"/*
+
 # ---- What Hive did not create is never touched. ----
 untouched() { # WHAT
   [[ -f "$agent/.env" && -f "$MAGNUS_AGENT_UNIT" && -d "$agent-artifacts" ]] || fail "$1: the agent, its unit or its packages were removed"
@@ -172,9 +214,13 @@ foreign_agent() { # OWNER
   printf 'ARDENT_OWNER_USER=%s\nCONTROL_API_URL=https://magnus.example.com:4000\n' "$1" > "$agent/.env"
   printf '[Service]\nWorkingDirectory=%s\n' "$agent" > "$MAGNUS_AGENT_UNIT"; : > "$log"
 }
-# A fleet agent installed by other tooling: no ownership record.
+# A fleet agent installed by other tooling: no ownership record. Even its command units in the
+# same directory stay.
 foreign_agent fleet-owner
+command_unit "magnus-exec-$ours_one.service" "Magnus execution nonce-1 $ours_one" "$supervisor/$ours_one"
 host magnus-agent-remove "$(remove_request true)" || { cat "$temporary/err" >&2; fail 'remove of a fleet agent failed outright'; }
+[[ -f "$units/magnus-exec-$ours_one.service" ]] && ! grep -q '^systemctl stop -- magnus-exec-' "$log" || fail 'remove stopped the command units of a fleet agent'
+rm -f -- "$units"/*
 jq -e '(.removed|length)==0 and any(.kept[]; .code=="agent" and (.reason|test("no ownership record")))' "$temporary/out" >/dev/null || { cat "$temporary/out" >&2; fail 'The fleet agent was not reported as kept'; }
 untouched 'A fleet agent'
 # The controller fails, says what is left and where the manual steps are; a purge still finishes.

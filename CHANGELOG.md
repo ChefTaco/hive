@@ -6,6 +6,32 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- `uninstall`, `uninstall --purge` and `magnus-agent remove` stop and unload the Magnus command
+  units (`magnus-exec-*.service`) of the agent they remove. The agent's execution supervisor leaves
+  one loaded after each Magnus command, and a later install's full-node enrollment then held with
+  `DRAIN_EVIDENCE_UNAVAILABLE` (`supervisor-unverified`) until they were stopped by hand. Only units
+  whose worker runs from that agent's directory go (resolved as the agent resolves it, so
+  `/opt/./magnus-agent` is still its own); other `magnus-exec` units stay and are reported.
+- The console ingress lets three Magnus browser routes through: `GET /api/magnus/hermes/summary`
+  (mission control's Hermes tiles), `GET /api/magnus/heartbeat/stream/stats` and
+  `POST /api/magnus/discovery/scan` (the nodes page), which the Magnus release that publishes
+  their contracts reclassifies from machine to browser. They answered 404 at the ingress. The
+  Caddyfile is part of the controller, so this changes the controller digest, not an image.
+
+### Added
+
+- Guided administrator access (`admin-access setup`) on installations moved with `migrate-native`.
+  Cutover now records a configuration baseline equivalent to a fresh initializer's receipt
+  (`config/.initializer/receipt.json`, `"source": "migrate-native"`) over the product environment
+  files, and `admin-access adopt-baseline` records it, after review, on an installation migrated
+  earlier. The account in `nativeMigration.adminAccount` is the initial operator. Neither records a
+  baseline when the installation's browser issuer is not the console's (guided access could not
+  sign in with it), and setup refuses such an installation before any change. Rollback sets the
+  baseline aside with the suite; Ardent review and the fresh console certificate refresh still
+  refuse it. See `deployment/MIGRATE_NATIVE.md`, "Administrator access".
+
 ## [3.16.0] - 2026-11-28
 
 The products move to HiveCommon 0.11 together: client addresses, rate limits, service tokens,

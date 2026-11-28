@@ -398,6 +398,11 @@ gateway.listen(4310,'0.0.0.0');
     ['/api/magnus/ardent/agent-definitions/install', '/api/v1/ardent/agent-definitions/install', 'POST', '{"synthetic":true}'],
     ['/api/magnus/ardent/installations/node-1/profiles/main/definition', '/api/v1/ardent/installations/node-1/profiles/main/definition'],
     ['/api/magnus/ardent/installations/node-1/profiles/main/artifacts/' + 'a'.repeat(64) + '/content', '/api/v1/ardent/installations/node-1/profiles/main/artifacts/' + 'a'.repeat(64) + '/content'],
+    // Mission control's Hermes tiles and heartbeat statistics, and the nodes page's discovery scan
+    // (browser routes from the Magnus release that publishes their contracts).
+    ['/api/magnus/hermes/summary', '/api/v1/hermes/summary'],
+    ['/api/magnus/heartbeat/stream/stats', '/api/v1/heartbeat/stream/stats'],
+    ['/api/magnus/discovery/scan', '/api/v1/discovery/scan', 'POST', '{"synthetic":true}'],
   ]) {
     const result = await request(input, magnusHeaders, method, payload);
     assert.equal(result.status, 200, input);
@@ -461,8 +466,12 @@ gateway.listen(4310,'0.0.0.0');
     ['/api/magnus/ardent/agent-definitions/validate'],
     ['/api/magnus/ardent/agent-definitions/install'],
     ['/api/magnus/ardent/agent-definitions', 'POST'],
-    ['/api/magnus/heartbeat/stream/stats'],
-    ['/api/magnus/discovery/scan', 'POST'],
+    ['/api/magnus/heartbeat/stream/stats', 'POST'],
+    ['/api/magnus/heartbeat/stream/stats/extra'],
+    ['/api/magnus/discovery/scan'],
+    ['/api/magnus/hermes/summary', 'POST'],
+    ['/api/magnus/hermes/summary/extra'],
+    ['/api/magnus/orchestra/summary'],
     ['/api/magnus/terminal/ticket', 'POST'],
     ['/api/magnus/health/ready', 'POST'],
     ['/api/magnus/nodes/scan-users'],

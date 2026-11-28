@@ -28,6 +28,37 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Guided administrator access on migrated installations (next release)
+
+An installation moved with `migrate-native` can now use `admin-access setup`. It needs a
+configuration baseline, which cutover records from this release on. An installation migrated
+earlier has none: after upgrading, record it once, then run setup:
+
+```bash
+./hive.sh admin-access adopt-baseline --config ~/.config/hive/ID/installation.json --release latest
+./hive.sh admin-access setup --config ~/.config/hive/ID/installation.json --release latest
+```
+
+`adopt-baseline` lists the product environment files with their SHA-256 and asks before it
+records them; it changes no file and restarts nothing. Review the files first if anyone edited them
+by hand since cutover. See [Administrator access](deployment/MIGRATE_NATIVE.md#administrator-access).
+Nothing changes for fresh installations.
+
+## Magnus command units after uninstall (next release)
+
+`uninstall` and `magnus-agent remove` now stop the agent's Magnus command units
+(`magnus-exec-*.service`). A host uninstalled with an earlier release can still have some loaded,
+and a new agent's enrollment there holds with `DRAIN_EVIDENCE_UNAVAILABLE` (`supervisor-unverified`).
+Before installing again on such a host, list them and stop those whose worker ran from the removed
+agent's directory (`/opt/magnus-agent/.magnus/execution-supervisor/` by default):
+
+```bash
+systemctl list-units --all 'magnus-exec-*.service'
+systemctl show -p ExecStart magnus-exec-HASH.service
+sudo systemctl stop magnus-exec-HASH.service
+sudo systemctl reset-failed magnus-exec-HASH.service   # only if it is still listed as failed
+```
+
 ## Emberpath's security exporter issuer setting (from 3.16.0)
 
 Emberpath 2.12.0 reads the native Oathweave issuer names its security exporter

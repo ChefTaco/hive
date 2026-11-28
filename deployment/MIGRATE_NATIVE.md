@@ -150,7 +150,8 @@ the plan digest binds them. A configuration or link change requires `prepare` ag
 5. Checks preservation on the copy, before the suite starts: see [Verification](#verification).
 6. Starts the suite on the native ports, records it in the Hive Registry.
 7. Runs the serving checks while clients reconnect.
-8. Issues the administrator reset token.
+8. Records the configuration baseline: see [Administrator access](#administrator-access).
+9. Issues the administrator reset token.
 
 If either check fails, the installation rolls back automatically. With `--hold-on-failure`, a
 preservation failure leaves the suite unstarted and a serving failure leaves it running, for
@@ -206,7 +207,8 @@ Router and Skills in that order.
 and `rollback-receipt.json` reports what differs: rows per table and vector counts. Reconcile from
 there by hand. This includes a password set after cutover: the native service keeps its previous
 state. Tokens issued by the suite remain valid until they expire, because the signing keys are the
-same. A later `prepare` and `cutover` start from the native stores again.
+same. A later `prepare` and `cutover` start from the native stores again. The configuration
+baseline goes with the suite it described, to `attempts/<time>/configuration-baseline.json`.
 
 ### Certificates
 
@@ -296,6 +298,41 @@ MFA still needs its second factor. Enrol a passkey under Account security after 
 
 A HiveXUI section works only when the account has a reviewed link and a grant for that product;
 otherwise that section reports it needs a link. `plan` lists what is missing.
+
+## Administrator access
+
+After the first sign-in, give your own administrator product access with guided administrator
+access, as on a fresh installation: create the account in Oathweave > Users, then run
+`./hive.sh admin-access setup --config FILE`. The account named in `adminAccount` counts as the
+initial operator, which already has its product access through the reviewed links, so setup asks
+for another administrator.
+
+Guided access changes product environment files only when they are still the reviewed ones. A
+fresh installation's initializer records them in `<directory>/config/.initializer/receipt.json`;
+a migrated installation gets the same record, marked `"source": "migrate-native"`, over the
+product environment files (`config/*.env` and `config/*/*.env`), the **configuration baseline**.
+Cutover records it once the serving checks pass, unless the browser issuer is not the console's
+(`https://<console>/api/oathweave`): guided access cannot sign in with another issuer, so cutover
+then records none and says why. The other configuration writers (memory
+credentials, audit collection, browser sign-in, `add`, `refresh-memory-token`, upgrades) keep it
+current when they change a file it lists. Paths that need a fresh installation, the Ardent node
+review and `tls-refresh` of a fresh console certificate, still refuse it.
+
+An installation migrated with an earlier release has no baseline, and `admin-access setup` stops
+and says so. Record it once:
+
+```bash
+./hive.sh admin-access adopt-baseline --config FILE --release latest
+```
+
+It requires a suite that cutover started and verified (`migration/verification.json` passed), on
+the bound host, with no transaction held. It lists each environment file with its SHA-256 and asks
+for confirmation (`--yes` answers it); review the files first if anyone edited them by hand since
+cutover, because they become the reviewed state. It then records them only if they are still the
+files it showed, and changes nothing else: no file is rewritten and no service restarts. It
+refuses when the installation's browser issuer is not the console's
+(`https://<console>/api/oathweave`), because guided access could not sign in with it, and when the
+host has a fresh initializer's receipt. Running it again reports the existing baseline.
 
 ## Rehearsing
 

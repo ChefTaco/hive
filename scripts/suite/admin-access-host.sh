@@ -116,7 +116,10 @@ case "$mode" in
     load_record_path
     saved=null
     if [[ -e "$coordinator" ]]; then private_file "$coordinator" || die 'Unsafe coordinator receipt'; saved=$(cat "$coordinator"); fi
-    jq -nc --argjson environments "$(environments)" --argjson state "$saved" --arg uuid "$(jq -er .uuid "$directory/installation.json")" '{environments:$environments,state:$state,installationUUID:$uuid}'
+    # Publication checks and moves the initializer's record (or a migrated installation's baseline).
+    receipt=false
+    if [[ -f "$config/.initializer/receipt.json" && ! -L "$config/.initializer/receipt.json" ]] && jq -e '.schema==1 and .phase=="complete"' "$config/.initializer/receipt.json" >/dev/null 2>&1; then receipt=true; fi
+    jq -nc --argjson environments "$(environments)" --argjson state "$saved" --arg uuid "$(jq -er .uuid "$directory/installation.json")" --argjson receipt "$receipt" '{environments:$environments,state:$state,installationUUID:$uuid,initializerReceipt:$receipt}'
     ;;
   init)
     load_state
