@@ -17,7 +17,10 @@ cat > "$temporary/bin/ssh" <<SSH
 set -euo pipefail
 command=\${!#}
 printf '%s\n' "\$command" >> '$temporary/ssh.log'
+[[ "\$*" != *down.example.com* ]] || exit 255
 eval "\$command"
+# A destination that changes what it was given.
+if [[ -n "\${FAKE_CORRUPT:-}" && "\$command" == *"cat > "* ]]; then file=\${command##*cat > \'}; printf x >> "\${file%\'}"; fi
 SSH
 chmod 700 "$temporary/bin/ssh"
 export PATH="$temporary/bin:$PATH"
@@ -160,4 +163,80 @@ jq -nc --arg base "$temporary" '{installation:"example-suite",release:"0.1.0",or
   if FAKE_BACKUP_FAIL=1 hive_retention_schedule_backup "$temporary/scheduled.json" > "$temporary/scheduled.log" 2>&1; then exit 4; fi
   grep -q 'scheduled backup end: failed' "$temporary/scheduled.log" || exit 5
 ) || fail "The scheduled backup step did not run the backup command (status $?)"
-printf 'Passed: exports are owner-only with a manifest, locally and over SSH, only of verified backups; imports check every file and member before any host changes; scheduled backups keep their own count; the daily run backs up first.\n'
+# Copies are read back after they are written, and go only to safe destinations.
+(
+  source "$ROOT/scripts/suite/controller.sh"; source "$ROOT/scripts/suite/retention.sh"; source "$ROOT/scripts/suite/retention-schedule.sh"; source "$ROOT/scripts/suite/backup-transfer.sh"
+  HIVE_CONFIG=$temporary/config.json HIVE_ROOT=$ROOT HIVE_VERSION=0.1.0 HIVE_ID=example-suite
+  setup
+  mkdir -p "$temporary/verify-remote"
+  if (FAKE_CORRUPT=1 HIVE_BACKUP_TO="deploy@backup.example.com:$temporary/verify-remote" hive_backups_export manual-one) > /dev/null 2> "$temporary/corrupt"; then exit 1; fi
+  grep -q 'does not read back as written' "$temporary/corrupt" || { cat "$temporary/corrupt" >&2; exit 2; }
+  grep -q "cd -- '$temporary/verify-remote/hive-backup-example-suite-manual-one' && sha256sum -- 'a.tar' 'b.tar' 'manifest.json'" "$temporary/ssh.log" || exit 3
+  mkdir -p "$temporary/safe"
+  HIVE_BACKUP_TO=$temporary/safe hive_backups_export manual-one > "$temporary/safe.out" 2>/dev/null || exit 4
+  grep -q 'verified after the copy' "$temporary/safe.out" && tail -1 "$XDG_STATE_HOME/hive/example-suite/exports.jsonl" | jq -e '.verified==true' >/dev/null || exit 5
+  mkdir -p "$temporary/open" "$temporary/sticky" "$temporary/target"; chmod 777 "$temporary/open"; chmod 1777 "$temporary/sticky"; ln -s "$temporary/target" "$temporary/link"
+  HIVE_BACKUP_TO=$temporary/sticky hive_backups_export manual-one > /dev/null 2>&1 || exit 6
+  for unsafe in / /etc /usr/local "$temporary/a" "$temporary/a/backups" "$temporary/open" "$temporary/link" relative/path \
+    deploy@backup.example.com:/ deploy@backup.example.com:/etc/hive deploy@backup.example.com:/srv/./hive deploy@backup.example.com:/srv//hive; do
+    if (HIVE_BACKUP_TO=$unsafe hive_backups_export manual-one) > /dev/null 2> "$temporary/unsafe"; then printf 'Exported to %s\n' "$unsafe" >&2; exit 7; fi
+    grep -q 'Nothing was exported\|is not a writable directory' "$temporary/unsafe" || { cat "$temporary/unsafe" >&2; exit 8; }
+  done
+  [[ -z $(ls -A "$temporary/target") && ! -e "$temporary/a/backups/hive-backup-example-suite-manual-one" ]] || exit 9
+) || fail "Exports were not verified or went to an unsafe destination (status $?)"
+
+# Scheduled copies: the daily run exports its backup off the host, and copy.keep keeps the newest there.
+(
+  source "$ROOT/scripts/suite/controller.sh"; source "$ROOT/scripts/suite/retention.sh"; source "$ROOT/scripts/suite/retention-schedule.sh"; source "$ROOT/scripts/suite/backup-transfer.sh"
+  HIVE_CONFIG=$temporary/config.json HIVE_ROOT=$ROOT HIVE_VERSION=0.1.0 HIVE_ID=example-suite
+  setup
+  for valid in '{backup:{copy:{to:"/srv/hive-copies"}}}' '{backup:{keep:3,copy:{to:"deploy@backup.example.com:/srv/hive",keep:14,encrypt:"age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqs3290gq"}}}'; do
+    jq --argjson retention "$(jq -nc "$valid")" '.retention=$retention' "$temporary/config.json" > "$temporary/valid.json"
+    (HIVE_CONFIG=$temporary/valid.json; hive_retention_validate) || { printf 'Refused %s\n' "$valid" >&2; exit 1; }
+  done
+  for invalid in '{backup:{copy:{}}}' '{backup:{copy:{to:"relative"}}}' '{backup:{copy:{to:"/srv/../etc"}}}' '{backup:{copy:{to:"/srv/hive",keep:0}}}' \
+    '{backup:{copy:{to:"/srv/hive",encrypt:"not-a-recipient"}}}' '{backup:{copy:{to:"/srv/hive",password:"x"}}}' '{backup:{copy:{to:"host:/srv"}}}' '{backup:{copy:"/srv/hive"}}'; do
+    jq --argjson retention "$(jq -nc "$invalid")" '.retention=$retention' "$temporary/config.json" > "$temporary/invalid.json"
+    if (HIVE_CONFIG=$temporary/invalid.json; hive_retention_validate) 2>/dev/null; then printf 'Accepted %s\n' "$invalid" >&2; exit 2; fi
+  done
+  # Four scheduled backups exported; keep 2 removes the two oldest copies of this installation only.
+  mkdir -p "$temporary/copies"
+  for name in scheduled-20260101000000-0000000a scheduled-20260102000000-0000000b scheduled-20260103000000-0000000c scheduled-20260104000000-0000000d; do
+    for host in a b; do backup "$host" "$name" 1; done
+    HIVE_BACKUP_TO=$temporary/copies hive_backups_export "$name" > /dev/null 2>&1 || exit 3
+  done
+  HIVE_BACKUP_TO=$temporary/copies hive_backups_export manual-one > /dev/null 2>&1 || exit 4
+  printf 'operator notes\n' > "$temporary/copies/hive-backup-example-suite-scheduled-20260102000000-0000000b/notes.txt"
+  mkdir -p "$temporary/copies/hive-backup-example-suite-scheduled-20251231000000-00000000" "$temporary/copies/hive-backup-other-suite-scheduled-20200101000000-00000000"
+  hive_backup_exports_prune "$temporary/copies" 2 > "$temporary/prune.out" 2> "$temporary/prune.err" || { cat "$temporary/prune.err" >&2; exit 5; }
+  [[ ! -e "$temporary/copies/hive-backup-example-suite-scheduled-20260101000000-0000000a" ]] || exit 6
+  for kept in scheduled-20260103000000-0000000c scheduled-20260104000000-0000000d manual-one scheduled-20251231000000-00000000; do [[ -d "$temporary/copies/hive-backup-example-suite-$kept" ]] || { printf 'Removed %s\n' "$kept" >&2; exit 7; }; done
+  [[ -f "$temporary/copies/hive-backup-example-suite-scheduled-20260102000000-0000000b/notes.txt" && -d "$temporary/copies/hive-backup-other-suite-scheduled-20200101000000-00000000" ]] || exit 8
+  grep -q 'holds other files and was kept' "$temporary/prune.err" && grep -q 'not an export directory with a manifest' "$temporary/prune.err" && grep -q 'removed 1 older' "$temporary/prune.out" || { cat "$temporary/prune.out" "$temporary/prune.err" >&2; exit 9; }
+  # Over SSH with the same fixed commands.
+  mkdir -p "$temporary/remote-copies"
+  for name in scheduled-20260103000000-0000000c scheduled-20260104000000-0000000d; do HIVE_BACKUP_TO="deploy@backup.example.com:$temporary/remote-copies" hive_backups_export "$name" > /dev/null 2>&1 || exit 10; done
+  hive_backup_exports_prune "deploy@backup.example.com:$temporary/remote-copies" 1 > /dev/null 2>&1 || exit 11
+  [[ ! -e "$temporary/remote-copies/hive-backup-example-suite-scheduled-20260103000000-0000000c" && -d "$temporary/remote-copies/hive-backup-example-suite-scheduled-20260104000000-0000000d" ]] || exit 12
+  if hive_backup_exports_prune "$temporary/copies" 0 > /dev/null 2>&1; then exit 13; fi
+  # The daily run's copy step: this controller's own export, then the pruning of older copies.
+  fake=$temporary/fake-copy; mkdir -p "$fake"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\n[[ -z "${FAKE_EXPORT_FAIL:-}" ]]\n' "$temporary/export.calls" > "$fake/hive.sh"; chmod 700 "$fake/hive.sh"
+  jq --arg to "$temporary/copies" '.retention={backup:{keep:3,copy:{to:$to,keep:1,encrypt:"age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqs3290gq"}}}' "$temporary/config.json" > "$temporary/copy.json"
+  HIVE_CONFIG=$temporary/copy.json HIVE_ROOT=$fake
+  hive_retention_schedule_copy "$temporary/copy.json" scheduled-20260104000000-0000000d > "$temporary/copy.log" 2>&1 || { cat "$temporary/copy.log" >&2; exit 14; }
+  [[ $(cat "$temporary/export.calls") == "backups export scheduled-20260104000000-0000000d --to $temporary/copies --encrypt age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqs3290gq --config $temporary/copy.json --non-interactive" ]] || { cat "$temporary/export.calls" >&2; exit 15; }
+  grep -q 'scheduled copy end: scheduled-20260104000000-0000000d verified' "$temporary/copy.log" && [[ ! -e "$temporary/copies/hive-backup-example-suite-scheduled-20260103000000-0000000c" && -d "$temporary/copies/hive-backup-example-suite-scheduled-20260104000000-0000000d" ]] || { cat "$temporary/copy.log" >&2; exit 16; }
+  if FAKE_EXPORT_FAIL=1 hive_retention_schedule_copy "$temporary/copy.json" scheduled-20260104000000-0000000d > "$temporary/copy.log" 2>&1; then exit 17; fi
+  grep -q 'scheduled copy end: failed' "$temporary/copy.log" || exit 18
+  hive_retention_schedule_rules | grep -q "copies it to $temporary/copies, encrypted to age1.*, verified after the copy; the newest 1 scheduled copies are kept there" || exit 19
+  # Enabling checks the destination: an unsafe directory, or a host that does not answer, is refused.
+  jq '.retention={backup:{copy:{to:"deploy@down.example.com:/srv/hive"}}}' "$temporary/config.json" > "$temporary/down.json"
+  if (HIVE_CONFIG=$temporary/down.json; hive_retention_schedule_copy_check) 2> "$temporary/down.err"; then exit 20; fi
+  grep -q "this account's SSH keys and known hosts" "$temporary/down.err" || exit 21
+  jq --arg to "$temporary/a/backups" '.retention={backup:{copy:{to:$to}}}' "$temporary/config.json" > "$temporary/inside.json"
+  if (HIVE_CONFIG=$temporary/inside.json; hive_retention_schedule_copy_check) 2>/dev/null; then exit 22; fi
+  jq --arg to "deploy@backup.example.com:$temporary/remote-copies" '.retention={backup:{copy:{to:$to}}}' "$temporary/config.json" > "$temporary/up.json"
+  (HIVE_CONFIG=$temporary/up.json; hive_retention_schedule_copy_check) || exit 23
+) || fail "Scheduled copies were not made, verified or pruned as configured (status $?)"
+printf 'Passed: exports are owner-only with a manifest, locally and over SSH, only of verified backups, read back after the copy and only to safe destinations; imports check every file and member before any host changes; scheduled backups keep their own count; the daily run backs up first, copies off the host when asked and keeps the newest copies there.\n'

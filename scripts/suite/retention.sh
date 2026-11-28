@@ -20,13 +20,17 @@ hive_retention_validate() {
   jq -e 'has("retention")' "$HIVE_CONFIG" >/dev/null || return 0
   jq -e '
     .retention|type=="object" and (keys-["keep","keepDays","auto","schedule","multiHost","backup"]|length==0) and
-    ((has("backup")|not) or (.backup|type=="object" and (keys-["keep"]|length==0) and ((.keep // 7)|type=="number" and floor==. and .>=1 and .<=365))) and
+    ((has("backup")|not) or (.backup|type=="object" and (keys-["keep","copy"]|length==0) and ((.keep // 7)|type=="number" and floor==. and .>=1 and .<=365) and
+      ((has("copy")|not) or (.copy|type=="object" and (keys-["to","encrypt","keep"]|length==0) and
+        (.to|type=="string" and (test("^/[A-Za-z0-9._/-]+$") or test("^[a-zA-Z_][a-zA-Z0-9_-]*@[a-zA-Z0-9][a-zA-Z0-9.-]*:/[A-Za-z0-9._/-]+$")) and (split("/")|all(.!=".." and .!="."))) and
+        ((has("encrypt")|not) or (.encrypt|type=="string" and (test("^age1[0-9a-z]{58}$") or test("^ssh-(ed25519|rsa) [A-Za-z0-9+/=]{20,}$")))) and
+        ((has("keep")|not) or (.keep|type=="number" and floor==. and .>=1 and .<=365)))))) and
     ((.multiHost // false)|type=="boolean") and
     ((.keep // 5)|type=="number" and floor==. and .>=2 and .<=1000) and
     ((.keepDays // 14)|type=="number" and floor==. and .>=0 and .<=3650) and
     ((.auto // false)|type=="boolean") and
     ((has("schedule")|not) or (.schedule|type=="string" and test("^([01][0-9]|2[0-3]):[0-5][0-9]$")))
-  ' "$HIVE_CONFIG" >/dev/null || hive_die 'retention is {"keep":N,"keepDays":D,"auto":true|false,"schedule":"HH:MM"}: keep the newest N restorable backup and rehearsal pairs (2 to 1000, default 5) and everything newer than D days (0 to 3650, default 14); auto (default false) opts the installation into pruning after each successful upgrade; schedule (24-hour local time, for example "03:40") has install set up a daily prune; multiHost (default false) lets auto and schedule remove pairs on an installation with several hosts; backup ({"keep":N}, 1 to 365, default 7) has the daily schedule take an online backup first and keep the newest N of them. See deployment/BACKUPS.md#retention'
+  ' "$HIVE_CONFIG" >/dev/null || hive_die 'retention is {"keep":N,"keepDays":D,"auto":true|false,"schedule":"HH:MM"}: keep the newest N restorable backup and rehearsal pairs (2 to 1000, default 5) and everything newer than D days (0 to 3650, default 14); auto (default false) opts the installation into pruning after each successful upgrade; schedule (24-hour local time, for example "03:40") has install set up a daily prune; multiHost (default false) lets auto and schedule remove pairs on an installation with several hosts; backup ({"keep":N}, 1 to 365, default 7) has the daily schedule take an online backup first and keep the newest N of them, and backup.copy ({"to":"/DIRECTORY"|"USER@HOST:/PATH","encrypt":"age1...","keep":N}) copies each one off the host, verified, keeping the newest N copies there when keep is set. See deployment/BACKUPS.md#retention'
 }
 
 # Automatic pair removal (retention.auto, the daily prune) on an installation with several hosts

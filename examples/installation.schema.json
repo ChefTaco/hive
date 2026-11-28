@@ -224,6 +224,32 @@
               "minimum": 1,
               "maximum": 365,
               "default": 7
+            },
+            "copy": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "to"
+              ],
+              "description": "Copy each scheduled backup off the host after it is taken, verified after the copy (deployment/BACKUPS.md#scheduled-off-host-copies). Requires the release after 3.16.0: older controllers refuse the key.",
+              "properties": {
+                "to": {
+                  "type": "string",
+                  "pattern": "^(/[A-Za-z0-9._/-]+|[a-zA-Z_][a-zA-Z0-9_-]*@[a-zA-Z0-9][a-zA-Z0-9.-]*:/[A-Za-z0-9._/-]+)$",
+                  "description": "A directory on the controller machine, such as a mounted share, or USER@HOST:/PATH over SSH with the controller account's own keys and known hosts."
+                },
+                "encrypt": {
+                  "type": "string",
+                  "pattern": "^(age1[0-9a-z]{58}|ssh-(ed25519|rsa) [A-Za-z0-9+/=]{20,})$",
+                  "description": "An age recipient or SSH public key to encrypt each host's file to; needs age on the controller machine."
+                },
+                "keep": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 365,
+                  "description": "Keep the newest keep scheduled copies of this installation at the destination; without it copies are never removed."
+                }
+              }
             }
           }
         }
