@@ -62,3 +62,9 @@
 + (if $uninstall!=null then {uninstall:$uninstall} else {} end)
 + (if $magnusNodeKeysOnly==true then {magnusNodeKeysOnly:true} else {} end)
 + (if $emberpathNativeIssuers==true then {emberpathNativeIssuers:true} else {} end)
+# HiveSkills reaches Magnus with its own Oathweave client (hive_skills_executor_oathweave): only
+# when Oathweave can hold the client secret beside the registry, so the secret never leaves it.
++ (if $skillsExecutorOathweave==true and .skillsDeployment!=null and .components.magnus!=null and
+    .components.hiveskills!=null and .components.oathweave!=null and
+    .components.hiveskills.host==.components.oathweave.host
+   then {skillsExecutorOathweave:true} else {} end)

@@ -60,7 +60,7 @@ skills_integration_preflight() {
     def id: type=="string" and test("^[a-z0-9][a-z0-9-]{1,62}$");
     def path: type=="string" and test("^/[A-Za-z0-9_./-]+$") and (split("/")|all(.!=".."));
     .skillsDeployment as $s | ($s.registryId|id) and ($s.clientVersion|type=="string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and
-    ($s.executor.origin|test("^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$")) and ($s.executor.credentialFile|path) and
+    ($s.executor.origin|test("^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$")) and (($s.executor.credentialFile // "/dev/null")|path) and
     all($s.targets[];(.target|id) and (.host|id) and (.agentTarget|id) and (.nodeId|type=="string" and test("^[A-Za-z0-9_-]{1,128}$")) and
       (.owner|test("^[a-z_][a-z0-9_-]{0,31}$")) and all([.home,.hermesHome,.environmentFile,.clientDirectory,.nodeBinary][];path) and ((.caFile // "/dev/null")|path)) and
     ([$s.targets[]|[.nodeId,.agentTarget]]|length==(unique|length)) and ([$s.targets[].target]|length==(unique|length))
@@ -68,7 +68,6 @@ skills_integration_preflight() {
   # Only the registry-owning host reads the raw backend grant. Other hosts may
   # receive its SHA-256 through protected installation coordination.
   if jq -e '.placements.hiveskills!=null or .skillsVerifyExecutor==true' <<< "$input" >/dev/null; then
-    path=$(jq -er .skillsDeployment.executor.credentialFile <<< "$input"); skills_integration_regular "$path" || return 1
     skills_integration_token_digest >/dev/null || return 1
     if jq -e '.skillsDeployment.executor.caFile!=null' <<< "$input" >/dev/null; then skills_integration_regular "$(jq -er .skillsDeployment.executor.caFile <<< "$input")" || return 1; fi
   fi
@@ -102,8 +101,50 @@ skills_integration_preflight() {
     skills_integration_error 'Native Skills client staging is held: prepare the exact signed client as root on this selected host, then rerun preflight. Hive never escalates or changes existing profiles/credentials.'; return 2
   fi
 }
+# The registry's own Oathweave client for the Magnus executor routes (skillsExecutorOathweave, see
+# hive_skills_executor_oathweave): fresh setup wrote its secret beside HiveSkills, which reads it as
+# /config/skills-executor-client-secret. An installation set up before has no such file and keeps
+# the static credential only.
+skills_integration_oathweave_client=hiveskills-magnus-executor
+skills_integration_oathweave_ready() {
+  local path
+  [[ $(jq -r '.skillsExecutorOathweave==true and .placements.hiveskills!=null' <<< "$input") == true && -n "${installation_directory:-}" ]] || return 1
+  path="$installation_directory/config/hiveskills/skills-executor-client-secret"
+  [[ -f "$path" && ! -L "$path" && ! -L "$installation_directory/config/hiveskills" ]]
+}
+# HiveSkills's oathweave executor settings: the token endpoint as Magnus and Studio reach it.
+skills_integration_oathweave_settings() {
+  jq -c --arg client "$skills_integration_oathweave_client" '{tokenUrl:((.bootstrap.productEndpoints.oathweave.origin // "https://oathweave:4200")+"/api/v1/oauth/token"),
+    clientId:$client,clientSecretFile:"/config/skills-executor-client-secret",audience:"magnus",scope:"magnus:hiveskills"}' <<< "$input"
+}
+# A client_credentials token, fetched inside the running HiveSkills container exactly as the
+# registry fetches it: its secret file, its trust and its network. Only the token is printed.
+skills_integration_oathweave_token() {
+  local settings token
+  settings=$(skills_integration_oathweave_settings)
+  # shellcheck disable=SC2016
+  token=$(docker compose -f "$installation_directory/compose.json" exec -T hiveskills node --input-type=module -e '
+    import {readFileSync} from "node:fs";
+    const s=JSON.parse(process.argv[1]),secret=readFileSync(s.clientSecretFile,"utf8").trim();
+    const form=new URLSearchParams({grant_type:"client_credentials",client_id:s.clientId,client_secret:secret,audience:s.audience,scope:s.scope});
+    const reply=await fetch(s.tokenUrl,{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded",accept:"application/json"},body:form,signal:AbortSignal.timeout(20000)});
+    if(!reply.ok)process.exit(1);const body=await reply.json();
+    if(typeof body.access_token!=="string"||!/^[A-Za-z0-9._~-]{32,4096}$/.test(body.access_token))process.exit(1);
+    process.stdout.write(body.access_token);
+  ' "$settings" 2>/dev/null) || return 1
+  [[ "$token" =~ ^[A-Za-z0-9._~-]{32,4096}$ ]] || return 1
+  printf '%s' "$token"
+}
+# The static executor credential's SHA-256, or nothing when the deployment names none: then the
+# registry's Oathweave client is its only credential, which needs that client on this host.
 skills_integration_token_digest() {
   local path token
+  if [[ $(jq -r '.skillsDeployment.executor.credentialFile==null' <<< "$input") == true ]]; then
+    if [[ $(jq -r '.placements.hiveskills!=null' <<< "$input") == true ]] && ! skills_integration_oathweave_ready; then
+      skills_integration_error 'No executor credential: this installation has no Oathweave executor client for HiveSkills (it needs a fresh setup with a release whose Magnus and HiveSkills support it), so set skillsDeployment.executor.credentialFile'; return 1
+    fi
+    return 0
+  fi
   path=$(jq -er .skillsDeployment.executor.credentialFile <<< "$input") || return 1
   skills_integration_regular "$path" || return 1; token=$(cat -- "$path")
   [[ ${#token} -ge 32 && ${#token} -le 4096 && "$token" != *$'\n'* && "$token" != *$'\r'* && "$token" != 'Bearer '* && "$token" =~ ^[A-Za-z0-9._~-]+$ ]] || { skills_integration_error 'Executor credential must be one protected raw token, never an Authorization header or environment file'; return 1; }
@@ -143,13 +184,26 @@ skills_integration_configuration() {
   [[ $(jq -r '.skillsDeployment!=null' <<< "$input") == true ]] || { printf 'null\n'; return 0; }
   local artifact token_sha=${1:-}
   artifact=$(skills_integration_artifact) || return 1
-  [[ -n "$token_sha" ]] || token_sha=$(skills_integration_token_digest) || return 1
-  [[ "$token_sha" =~ ^[a-f0-9]{64}$ ]] || { skills_integration_error 'Explicit executor token digest is required'; return 1; }
-  jq -nc --argjson input "$input" --arg host "$host" --arg sha "$(jq -er .sha256 <<< "$artifact")" --arg token "$token_sha" '
+  local static oathweave=null
+  static=$(jq -r '.skillsDeployment.executor.credentialFile!=null' <<< "$input")
+  if [[ "$static" == true ]]; then
+    [[ -n "$token_sha" ]] || token_sha=$(skills_integration_token_digest) || return 1
+    [[ "$token_sha" =~ ^[a-f0-9]{64}$ ]] || { skills_integration_error 'Explicit executor token digest is required'; return 1; }
+  else
+    [[ -z "$token_sha" ]] || { skills_integration_error 'An executor token digest was given for a deployment without a static credential'; return 1; }
+    [[ $(jq -r '.skillsExecutorOathweave==true' <<< "$input") == true ]] || { skills_integration_error 'skillsDeployment.executor.credentialFile is required: this release does not give HiveSkills an Oathweave executor client'; return 1; }
+  fi
+  # HiveSkills prefers its Oathweave token and falls back to the static credential (HiveSkills 1.12),
+  # so with both the registry keeps working while Magnus is moved to the client link.
+  if skills_integration_oathweave_ready; then oathweave=$(skills_integration_oathweave_settings); fi
+  if [[ "$static" != true && "$oathweave" == null && $(jq -r '.placements.hiveskills!=null' <<< "$input") == true ]]; then
+    skills_integration_error 'No executor credential: the Oathweave executor client secret is missing on the registry host'; return 1
+  fi
+  jq -nc --argjson input "$input" --arg host "$host" --arg sha "$(jq -er .sha256 <<< "$artifact")" --arg token "$token_sha" --argjson oathweave "$oathweave" '
     $input.skillsDeployment as $s |
     {registryId:$s.registryId,clientVersion:$s.clientVersion,artifactSHA256:$sha,
-     skillsExecutor:({url:$s.executor.origin,credentialFile:"/config/skills-executor"}+(if $s.executor.caFile then {caFile:"/config/skills-executor-ca.pem"} else {} end)),
-     magnusGrants:{($s.registryId):{tokenSha256:$token,targets:($s.targets|map({key:.target,value:{nodeId,agentTarget}})|from_entries)}},
+     skillsExecutor:({url:$s.executor.origin}+(if $s.executor.credentialFile then {credentialFile:"/config/skills-executor"} else {} end)+(if $oathweave then {oathweave:$oathweave} else {} end)+(if $s.executor.caFile then {caFile:"/config/skills-executor-ca.pem"} else {} end)),
+     magnusGrants:{($s.registryId):((if $token!="" then {tokenSha256:$token} else {} end)+{targets:($s.targets|map({key:.target,value:{nodeId,agentTarget}})|from_entries)})},
      nativeTargets:($s.targets|map(select(.host==$host)|{key:.agentTarget,value:({registryId:$s.registryId,registryTarget:.target,owner,home,hermesHome,envFile:.environmentFile,syncScript:(.clientDirectory+"/"+$sha+"/hermes-sync.mjs"),nodeBinary}+(if .caFile then {caFile} else {} end))})|from_entries)}'
 }
 
@@ -157,19 +211,45 @@ skills_integration_configuration() {
 # This endpoint reads only current node posture; it never sends a native job.
 skills_integration_verify_executor() {
   [[ $(jq -r '.skillsDeployment!=null' <<< "$input") == true ]] || return 0
-  local artifact item origin token reply config expected client target node agent ca
+  local artifact item origin token='' static='' reply config expected client target node agent ca
   artifact=$(skills_integration_artifact) || return 1
   skills_integration_token_digest >/dev/null || return 1
-  token=$(cat -- "$(jq -er .skillsDeployment.executor.credentialFile <<< "$input")")
+  if [[ $(jq -r '.skillsDeployment.executor.credentialFile!=null' <<< "$input") == true ]]; then static=$(cat -- "$(jq -er .skillsDeployment.executor.credentialFile <<< "$input")"); fi
+  # The registry's Oathweave client first, as HiveSkills uses it; the static credential when no
+  # token can be had or Magnus refuses it (401/403: a Magnus without the client link yet).
+  if skills_integration_oathweave_ready; then
+    token=$(skills_integration_oathweave_token) || { token=''; skills_integration_error "No Oathweave executor token for $skills_integration_oathweave_client: check that HiveSkills runs and Oathweave lists the client$([[ -z "$static" ]] || printf '; checking with the static credential')"; }
+  fi
+  [[ -n "$token" || -n "$static" ]] || return 2
   origin=$(jq -er .skillsDeployment.executor.origin <<< "$input")
   local -a trust=()
   ca=$(jq -r '.skillsDeployment.executor.caFile // empty' <<< "$input")
   if [[ -n "$ca" ]]; then skills_integration_regular "$ca" || return 1; trust=(--cacert "$ca"); fi
+  # One posture read; prints the body and returns 3 for 401/403, 1 for another failure.
+  skills_integration_posture() {
+    local answer code
+    answer=$(printf 'header = "Authorization: Bearer %s"\n' "$1" | curl --disable --config - --silent --show-error --proto '=https' --tlsv1.2 --max-time 20 --max-filesize 16384 --write-out '\n%{http_code}' "${trust[@]}" "$origin/api/v1/hiveskills/targets/$2") || return 1
+    code=${answer##*$'\n'}; answer=${answer%$'\n'*}
+    if [[ "$code" == 401 || "$code" == 403 ]]; then return 3; fi
+    [[ "$code" == 200 ]] || return 1
+    printf '%s' "$answer"
+  }
+  local status refused=false
   while IFS= read -r item; do
     target=$(jq -er .target <<< "$item"); node=$(jq -er .nodeId <<< "$item"); agent=$(jq -er .agentTarget <<< "$item")
     config=$(jq -cS --arg registry "$(jq -er .skillsDeployment.registryId <<< "$input")" --arg sha "$(jq -er .sha256 <<< "$artifact")" '{registryId:$registry,registryTarget:.target,owner,home,hermesHome,envFile:.environmentFile,syncScript:(.clientDirectory+"/"+$sha+"/hermes-sync.mjs"),nodeBinary}+(if .caFile then {caFile} else {} end)' <<< "$item")
     expected=$(printf '%s' "$config" | sha256sum | cut -d ' ' -f1)
-    reply=$(printf 'header = "Authorization: Bearer %s"\n' "$token" | curl --disable --config - --silent --show-error --fail --proto '=https' --tlsv1.2 --max-time 20 --max-filesize 16384 "${trust[@]}" "$origin/api/v1/hiveskills/targets/$target") || { skills_integration_error 'Owning executor posture unavailable: configure the dedicated Magnus grant and explicitly enroll the chosen node before enabling Skills deployment'; return 2; }
+    status=1
+    if [[ -n "$token" ]]; then status=0; reply=$(skills_integration_posture "$token" "$target") || status=$?; fi
+    if ((status==3)); then refused=true; fi
+    if ((status!=0)) && [[ -n "$static" && ( -z "$token" || "$status" == 3 ) ]]; then status=0; reply=$(skills_integration_posture "$static" "$target") || status=$?; fi
+    if ((status!=0)); then
+      if [[ "$refused" == true ]]; then skills_integration_error "Magnus refused the Oathweave executor token: link $skills_integration_oathweave_client to registry $(jq -r .skillsDeployment.registryId <<< "$input") with role HIVESKILLS_SERVICE (deployment/SKILLS_DEPLOYMENT.md)"; fi
+      skills_integration_error 'Owning executor posture unavailable: configure the dedicated Magnus grant and explicitly enroll the chosen node before enabling Skills deployment'; return 2
+    fi
     jq -e --arg registry "$(jq -er .skillsDeployment.registryId <<< "$input")" --arg target "$target" --arg node "$node" --arg agent "$agent" --arg expected "$expected" --arg client "$(jq -er '.files["hermes-sync.mjs"]' <<< "$artifact")" '.ready==true and .registryId==$registry and .target==$target and .nodeId==$node and .agentTarget==$agent and .configurationSha256==$expected and .clientSha256==$client' <<< "$reply" >/dev/null || { skills_integration_error 'Native Skills target is held: exact enrollment, profile mapping and signed client must all match; no deployment was sent'; return 2; }
   done < <(jq -c '.skillsDeployment.targets[]' <<< "$input")
+  if [[ "$refused" == true ]]; then
+    skills_integration_error "Verified with the static credential only: Magnus refused the Oathweave executor token, so HiveSkills falls back on every request. Link $skills_integration_oathweave_client with role HIVESKILLS_SERVICE (deployment/SKILLS_DEPLOYMENT.md)"
+  fi
 }
