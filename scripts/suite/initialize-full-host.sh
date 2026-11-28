@@ -99,9 +99,6 @@ hive_full_configuration() {
   if [[ -z "$magnus_identities" ]] && { has_component magnus || { [[ -n "$external_magnus" ]] && has_component oathweave; }; }; then
     magnus_identities=$(jq -nc --arg issuer "$issuer" --arg subject "$subject" --arg id "$(secret magnus-id)" '[{issuer:$issuer,subject:$subject,localUserId:$id,role:"ADMIN"}]')
     if selected ardentstudio; then magnus_identities=$(jq -c --argjson link "$(hive_full_studio_magnus_link "$issuer")" '. + [$link]' <<< "$magnus_identities"); fi
-    # The HiveSkills registry's executor client is one too: role HIVESKILLS_SERVICE, subject = client
-    # ID, local user = the registry ID (a key of MAGNUS_HIVESKILLS_DEPLOYMENTS_JSON), only for a Magnus
-    # and gateway that know the role (skillsExecutorOathweave): an older one refuses it at startup.
     if [[ "${skills_executor_oathweave:-false}" == true ]]; then
       magnus_identities=$(jq -c --arg issuer "$issuer" --arg subject "${skills_executor_client:-hiveskills-magnus-executor}" --arg registry "$(jq -r '.skillsDeployment.registryId // empty' <<< "$input")" '. + [{issuer:$issuer,subject:$subject,localUserId:$registry,role:"HIVESKILLS_SERVICE"}]' <<< "$magnus_identities")
     fi
