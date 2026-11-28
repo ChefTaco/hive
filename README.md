@@ -32,7 +32,10 @@ Registry with their private Redis and Qdrant stores. The `full` profile adds Mag
 ChatterMost (each with its own private PostgreSQL) and Emberfold. The Magnus web terminal gateway is
 offered by every release but never selected by a profile. Ardent Project Studio is offered from release
 2.1.1 and is never selected by a profile either; interactive setup suggests it with the
-full profile. Inference stays external.
+full profile. Inference stays external. A product left out at setup joins a running installation
+later with `./hive.sh add PRODUCT`, and `./hive.sh remove PRODUCT` takes one out again (see
+[adding](deployment/FULL.md#adding-a-product-to-an-existing-installation) and
+[removing](deployment/FULL.md#removing-a-product) a product).
 
 ## Install the suite
 

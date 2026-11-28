@@ -366,14 +366,12 @@ the prefix kept, no cookies either way and unbuffered event streams; without Stu
 answers 404. Its state is the `ardentstudio-data` volume (`data/ardentstudio`), backed up with the
 rest of the installation ([BACKUPS.md](BACKUPS.md#ardent-project-studio)).
 
-Adding Studio to an existing installation is not automated yet (`hive.sh add` supports Cindertrace,
-its collector and ChatterMost; see [Adding a product to an existing installation](#adding-a-product-to-an-existing-installation)):
-configure the same clients, links and environment by hand, then select the component.
+`./hive.sh add ardentstudio` adds Studio to an existing installation with Magnus (the component or
+an external Magnus) and HiveMem: its clients, links and environment as fresh setup writes them
+([Adding the products that build on Magnus](#adding-the-products-that-build-on-magnus)).
 [Adding an external Magnus and Studio to an existing installation](#adding-an-external-magnus-and-studio-to-an-existing-installation)
-lists every entry; with Magnus as a component, add Studio's link to `MAGNUS_OATHWEAVE_IDENTITIES_JSON`
-in `config/magnus.env` (and `config/magnus-gateway.env` with the gateway) instead of on an external
-Magnus, and use `ARDENT_STUDIO_MAGNUS_URL=https://magnus:4000`. Studio's
-README and `docs/OATHWEAVE.md` list its variables.
+lists every entry, for an installation that is switching to an external Magnus at the same time.
+Studio's README and `docs/OATHWEAVE.md` list its variables.
 
 ## External Magnus
 
@@ -633,10 +631,13 @@ with the three Magnus permissions (step 11, which does that by itself without St
 `hive.sh add PRODUCT` adds a product, with the private datastores it owns, to an installation that
 is already running, configured as fresh setup would have configured it. It supports `cindertrace`
 (with `cindertrace-postgres` and `cindertrace-redis`), described here, `chattermost` (with
-`chattermost-postgres`; [below](#adding-chattermost)) and `cindertrace-collector`
-([Events from a separate logging host](#events-from-a-separate-logging-host)); for other products, follow
-[Adding an external Magnus and Studio](#adding-an-external-magnus-and-studio-to-an-existing-installation)
-by hand. It works on an installation set up fresh and on one moved with `migrate-native`:
+`chattermost-postgres`; [below](#adding-chattermost)), `magnus` (with `magnus-postgres` and
+`magnus-redis`), `magnus-gateway`, `ardentstudio`, `embermend` (with `embermend-worker` and
+`embermend-postgres`) and `emberfold` ([Adding the products that build on
+Magnus](#adding-the-products-that-build-on-magnus)), and `cindertrace-collector`
+([Events from a separate logging host](#events-from-a-separate-logging-host)).
+[`hive.sh remove`](#removing-a-product) takes them out again. It works on an installation set up
+fresh and on one moved with `migrate-native`:
 
 ```bash
 ./hive.sh add cindertrace --config installation.json
@@ -714,11 +715,81 @@ installation file, an installation without Oathweave, HiveXUI, the ingress and t
 on the console host, a [distributed installation](DISTRIBUTED.md), and an installation file that
 names no operator account. The console host then refuses an installation running another
 release, an open transaction, a store that already holds data, and an ingress or Oathweave already
-set up for another Cindertrace; those leave the installation serving. Removing a product is not
-automated; the pre-add archive holds the installation as it was before (restoring it is described in
-[BACKUPS.md](BACKUPS.md)).
+set up for another Cindertrace; those leave the installation serving. The pre-add archive holds the
+installation as it was before (restoring it is described in [BACKUPS.md](BACKUPS.md));
+[`hive.sh remove`](#removing-a-product) takes the product out again.
 
 Next, give Cindertrace its event sources: [Sending security events to Cindertrace](#sending-security-events-to-cindertrace).
+
+### Adding the products that build on Magnus
+
+The same five steps add Magnus and the products around it. Each gives the installed products what
+fresh setup would have given them with it selected, and refuses before anything changes when what
+it needs is missing:
+
+| Command | Needs | Besides its own secrets and configuration |
+|---|---|---|
+| `add magnus [--agent-port PORT]` | no external Magnus | `hivexui-magnus` browser policy and console client; with HiveMem, the `magnus-hivemem` machine client and its HiveMem link ([Magnus and HiveMem](#magnus-and-hivemem)); `MAGNUS_ENDPOINT` in the ingress; Magnus in `runtime.json`. `--agent-port` publishes the [host agent port](#magnus-host-agents) on the console (`console.nativeListeners`, fresh installations only) |
+| `add magnus-gateway --ssh-user NAME --ssh-key FILE [--grant-terminal]` | `magnus`, a fresh installation | The gateway holds the links Magnus holds; `config/magnus.env` gains `FLEET_GATEWAY_URL`, `FLEET_GATEWAY_TOKEN_SHA256` and `RESOURCE_ENROLLMENT_DASHBOARD_SECRET` and loses `RESOURCE_ENROLLMENT_DASHBOARD_PARTICIPANT=absent`; `MAGNUS_GATEWAY_ENDPOINT` in the ingress. The key is copied as fresh setup copies it ([Preparing nodes and the gateway key](#preparing-nodes-and-the-gateway-key)); the installation file records `bootstrap.magnusGateway`. `--grant-terminal` adds `magnus:terminal` to the `hivexui-magnus` policy and to `SUITE_ADMIN` |
+| `add ardentstudio` | `magnus` or an external Magnus, and HiveMem | The `ardentstudio-magnus` and `ardentstudio-hivemem` machine clients; Studio's service link in `config/magnus.env` (and `config/magnus-gateway.env`) and in HiveMem; `hivexui-ardentstudio` policy and console client; `ARDENTSTUDIO_ENDPOINT`; Studio in `runtime.json` |
+| `add embermend` | `magnus` or an external Magnus | The `embermend-coordinator` and `embermend-verifier` machine clients; the `embermend` grant in `MAGNUS_EMBERMEND_GRANTS_JSON`; `hivexui-embermend` policy and console client; `EMBERMEND_ENDPOINT`; Embermend in `runtime.json`; its signed schema migration |
+| `add emberfold` | nothing | Its API token (`EMBERFOLD_API_TOKEN` in `config/emberfold.env`); the ingress already serves `/api/emberfold/` |
+
+Changed Magnus and gateway environments take effect when the upgrade recreates them. With an
+external Magnus, `add ardentstudio` and `add embermend` cannot change it: they write what it needs
+(Studio's link, or the `embermend-INSTALLATION` grant) to the owner-only
+`config/.additions/PRODUCT/external-magnus.env` and name it at the end; merge it into that Magnus's
+environment and restart it ([External Magnus](#external-magnus)). An installation with an external
+Magnus refuses `add magnus`. Magnus added without `--agent-port` publishes no host agent port; remove
+it and add it again with the option to get one. ChatterMost account IDs are 26 characters, as fresh
+setup generates them.
+
+## Removing a product
+
+`hive.sh remove PRODUCT` takes out a product `add` can add, whether fresh setup or `add` set it up:
+
+```bash
+./hive.sh remove ardentstudio --config installation.json
+```
+
+It shows what it will do and asks first; `--yes` applies it unattended. It refuses a product another
+installed product needs (`magnus` while `magnus-gateway`, `ardentstudio` or `embermend` is
+installed; `cindertrace` while its collector is), a [distributed installation](DISTRIBUTED.md), and on
+an installation moved with `migrate-native` a product `add` did not add (Hive does not know what a
+migrated product's configuration touches). Then, journaled in `removals/PRODUCT.json` beside the
+installation file like `add`:
+
+1. **Backs up** the installation online (archive `pre-remove-PRODUCT-TIMESTAMP-ID`).
+2. **Stops and removes the product's containers.** For Magnus with a host agent port it also
+   removes the host agent the installer set up, as `uninstall` does: only where the ownership record
+   names this installation. Agents on other hosts lose their Magnus; remove them with
+   `magnus-agent remove --host TARGET`.
+3. **Takes the product out of the other products' configuration** on the console host, the inverse
+   of what `add` put there: its browser and machine client policies and secrets in Oathweave, its
+   HiveMem service link, Studio's link in Magnus and the gateway, Embermend's grant, the gateway
+   settings in `config/magnus.env` (back to `RESOURCE_ENROLLMENT_DASHBOARD_PARTICIPANT=absent`, and
+   `magnus:terminal` out of the `hivexui-magnus` policy), its ingress routes, the Magnus agent port
+   and its `runtime.json` entry. Each file is copied once, before its first change, to
+   `config/.removals/PRODUCT/`.
+4. **Deletes its clients in Oathweave**: the console client and the machine clients it manages, and
+   the product's permissions in `SUITE_ADMIN`. A client a person created, or one a service account
+   uses, is kept and named.
+5. **Removes the components from the installation file** (the previous file is kept as
+   `removals/PRODUCT.installation-before.json`; a `full` or `core` profile that names a removed
+   component becomes `custom`; Magnus takes its `console.nativeListeners` entry along, the gateway its
+   `bootstrap.magnusGateway`) and applies that as an upgrade to the installed release. The Hive
+   Registry drops the product from the installed list.
+
+The product's data, its configuration and secrets, and every backup stay. The pre-remove archive
+brings the product back with `hive.sh restore`; `add` refuses to adopt the data left behind.
+`--purge` also deletes the product's data (`data/COMPONENT`), configuration (`config/COMPONENT.env`,
+`config/COMPONENT/`) and generated secrets, keys and certificates, after the upgrade, and only after
+you type the product name (`--yes` never stands in for it); the backups stay. A later `add` then
+starts afresh. Sign out of the console and in again afterwards. With an external Magnus, remove
+Studio's link or Embermend's grant from that Magnus yourself; `remove` names it.
+
+**Interrupted?** Repeat the same command, with or without `--purge` as before: it continues after
+the last completed step and never repeats the first backup.
 
 ## Magnus and HiveMem
 

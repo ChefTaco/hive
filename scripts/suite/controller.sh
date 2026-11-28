@@ -69,7 +69,7 @@ hive_runtime_files() {
     scripts/suite/admin-access.sh scripts/suite/admin-access-host.sh scripts/suite/admin-access-files-host.sh scripts/suite/admin-access-data.mjs scripts/suite/admin-access-identity.mjs scripts/suite/admin-access-native.mjs \
     scripts/suite/post-upgrade.sh scripts/suite/setup-checklist.sh \
     scripts/suite/retention.sh scripts/suite/retention-host.sh scripts/suite/retention-schedule.sh scripts/suite/rehearsal-copy-host.sh \
-    scripts/suite/add-product.sh scripts/suite/add-product-host.sh \
+    scripts/suite/add-product.sh scripts/suite/add-product-host.sh scripts/suite/product-files-host.sh scripts/suite/remove-product-host.sh \
     scripts/suite/diagnostics.sh scripts/suite/diagnostics-host.sh \
     scripts/suite/backup-transfer.sh scripts/suite/backup-transfer-host.sh \
     scripts/suite/uninstall.sh scripts/suite/uninstall-host.sh
@@ -170,7 +170,13 @@ Usage: hive.sh [init|plan|install|status|doctor|logs|support-bundle|upgrade|post
                          copy (default 1); the others keep only their evidence
   --apply                backups prune: remove what the dry run lists
   --purge                uninstall: also delete every host's installation directory and the
-                         installation file, after you type the installation name
+                         installation file, after you type the installation name; remove: also
+                         delete the product's data, configuration and secrets, after you type
+                         the product name
+  --agent-port PORT      add magnus: publish the Magnus host agent port on the console
+  --ssh-user NAME, --ssh-key FILE  add magnus-gateway: the restricted fleet account and its
+                         unencrypted private key on the console host
+  --grant-terminal       add magnus-gateway: give the initial operator the web terminal
   --delete-agent-profiles  uninstall --purge and magnus-agent remove: also delete the native
                          account the installer created with every Ardent profile in it
   --at HH:MM             backups schedule enable: the daily prune's local time (default
@@ -188,16 +194,23 @@ Usage: hive.sh [init|plan|install|status|doctor|logs|support-bundle|upgrade|post
 
 init prepares protected configuration for an explicitly fresh installation.
 add PRODUCT [--yes] adds a product to an existing installation, on the console host, as fresh
-setup configures it: cindertrace or chattermost (with their private datastores: secrets, Oathweave
-link, ingress, console and console client) or cindertrace-collector (prepared by
-cindertrace-collector add --run).
+setup configures it: magnus [--agent-port PORT], magnus-gateway --ssh-user NAME --ssh-key FILE
+[--grant-terminal] (needs magnus), cindertrace, chattermost, emberfold, ardentstudio (needs magnus
+or an external Magnus, and HiveMem), embermend (needs magnus or an external Magnus) or
+cindertrace-collector (prepared by cindertrace-collector add --run). With its private datastores,
+secrets, Oathweave link and clients, the other products' links, grants and routes, console entry
+and console client. An installation with an external Magnus cannot add magnus.
 It backs up first, adds the product to the installation file and applies it as an upgrade to the
 installed release (rehearsal and schema migration included). Each step is journaled beside the
 installation file; repeat the command to continue an interrupted add.
 See deployment/FULL.md#adding-a-product-to-an-existing-installation.
-remove PRODUCT [--yes] takes a product out: it backs up, stops the product's containers, removes its
-components from the installation file (keeping the previous file) and applies that as an upgrade
-to the installed release; the product's data stays. It supports cindertrace-collector so far.
+remove PRODUCT [--purge] [--yes] takes out a product add can add, unless another installed product
+needs it: it backs up, stops and removes the product's containers, takes its Oathweave clients,
+links, grants, routes and console entry out of the other products, removes its components from the
+installation file (keeping the previous file) and applies that as an upgrade, which updates the
+Hive Registry. Its data, configuration and backups stay; --purge also deletes its data,
+configuration and secrets, only after you type the product name (--yes never does). Journaled like
+add. See deployment/FULL.md#removing-a-product.
 uninstall [--purge] [--yes] stops and removes every host's containers, the installer's Magnus host
 agent, the daily prune crontab line, this machine's console certificate renewal service when it
 renews this installation, and the hive command's record. Data, configuration and backups stay;
@@ -1111,6 +1124,7 @@ hive_main() {
   HIVE_JSON=false HIVE_LOGS_SINCE='' HIVE_LOGS_TAIL='' HIVE_BUNDLE_OUTPUT='' HIVE_DIAGNOSTICS_INPUT=''
   HIVE_BACKUP_TO='' HIVE_BACKUP_ENCRYPT='' HIVE_BACKUP_FROM='' HIVE_BACKUP_IDENTITY='' HIVE_BACKUP_TRANSFER_INPUT=''
   HIVE_UNINSTALL_PURGE=false HIVE_UNINSTALL_INPUT='' HIVE_AGENT_DELETE_PROFILES=false
+  HIVE_ADD_AGENT_PORT='' HIVE_ADD_SSH_USER='' HIVE_ADD_SSH_KEY='' HIVE_ADD_GRANT_TERMINAL=false
   local -a registry_arguments=() trust_arguments=()
   if (($#)) && [[ "$1" != --* ]]; then command=$1; shift; fi
   if [[ "$command" == entry-point ]]; then hive_entry_point_command "$@"; return; fi
@@ -1136,7 +1150,13 @@ hive_main() {
         (($#>=2)) && [[ -n $2 && $2 != --* ]] || hive_die "Missing value: $1"
         case $1 in --to) HIVE_BACKUP_TO=$2;; --encrypt) HIVE_BACKUP_ENCRYPT=$2;; --from) HIVE_BACKUP_FROM=$2;; --identity) HIVE_BACKUP_IDENTITY=$2;; esac
         shift 2;;
-      --purge) [[ "$command" == uninstall ]] || hive_die '--purge applies only to uninstall'; HIVE_UNINSTALL_PURGE=true; shift;;
+      --purge) [[ "$command" == uninstall || "$command" == remove ]] || hive_die '--purge applies only to uninstall and remove'; HIVE_UNINSTALL_PURGE=true; shift;;
+      --agent-port|--ssh-user|--ssh-key)
+        [[ "$command" == add ]] || hive_die "$1 applies only to add"
+        (($#>=2)) && [[ -n $2 && $2 != --* ]] || hive_die "Missing value: $1"
+        case $1 in --agent-port) HIVE_ADD_AGENT_PORT=$2;; --ssh-user) HIVE_ADD_SSH_USER=$2;; --ssh-key) HIVE_ADD_SSH_KEY=$2;; esac
+        shift 2;;
+      --grant-terminal) [[ "$command" == add ]] || hive_die '--grant-terminal applies only to add magnus-gateway'; HIVE_ADD_GRANT_TERMINAL=true; shift;;
       --delete-agent-profiles)
         [[ "$command" == uninstall || "$command" == magnus-agent ]] || hive_die '--delete-agent-profiles applies only to uninstall --purge and magnus-agent remove'
         HIVE_AGENT_DELETE_PROFILES=true; shift;;
