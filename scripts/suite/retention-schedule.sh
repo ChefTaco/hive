@@ -123,7 +123,7 @@ hive_retention_schedule_copy_check() {
   checked=$(hive_backup_destination "$to") || return 1
   remote=${checked%%$'\t'*} path=${checked#*$'\t'}
   if [[ -n "$remote" ]]; then
-    ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -- "$remote" "test -d '$path' && test -w '$path'" < /dev/null || {
+    ssh "${hive_backup_ssh_options[@]}" -- "$remote" "test -d '$path' && test -w '$path'" < /dev/null || {
       printf 'Hive: %s did not answer over SSH with a writable %s. The copy uses this account'"'"'s SSH keys and known hosts (BatchMode, StrictHostKeyChecking): add the host key with ssh-keyscan or a first ssh login, and a key the destination accepts\n' "$remote" "$path" >&2; return 1; }
   fi
   if jq -e '.retention.backup.copy.encrypt' "$HIVE_CONFIG" >/dev/null && ! command -v age >/dev/null; then

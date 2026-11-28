@@ -23,6 +23,13 @@ eval "\$command"
 if [[ -n "\${FAKE_CORRUPT:-}" && "\$command" == *"cat > "* ]]; then file=\${command##*cat > \'}; printf x >> "\${file%\'}"; fi
 SSH
 chmod 700 "$temporary/bin/ssh"
+# An install that changes a file it copies into a partial export, on request.
+cat > "$temporary/bin/install" <<INSTALL
+#!/usr/bin/env bash
+/usr/bin/install "\$@"
+if [[ -n "\${FAKE_CORRUPT_LOCAL:-}" && "\${!#}" == *.partial/* ]]; then printf x >> "\${!#}"; fi
+INSTALL
+chmod 700 "$temporary/bin/install"
 export PATH="$temporary/bin:$PATH"
 
 ago() { date -d "@$(( $(date +%s) - $1 * 86400 - 600 ))" '+%Y-%m-%d %H:%M:%S'; }
@@ -170,14 +177,24 @@ jq -nc --arg base "$temporary" '{installation:"example-suite",release:"0.1.0",or
   setup
   mkdir -p "$temporary/verify-remote"
   if (FAKE_CORRUPT=1 HIVE_BACKUP_TO="deploy@backup.example.com:$temporary/verify-remote" hive_backups_export manual-one) > /dev/null 2> "$temporary/corrupt"; then exit 1; fi
-  grep -q 'does not read back as written' "$temporary/corrupt" || { cat "$temporary/corrupt" >&2; exit 2; }
-  grep -q "cd -- '$temporary/verify-remote/hive-backup-example-suite-manual-one' && sha256sum -- 'a.tar' 'b.tar' 'manifest.json'" "$temporary/ssh.log" || exit 3
+  grep -q 'did not read back as written and was removed' "$temporary/corrupt" || { cat "$temporary/corrupt" >&2; exit 2; }
+  grep -q "cd -- '$temporary/verify-remote/hive-backup-example-suite-manual-one.partial' && sha256sum -- 'a.tar' 'b.tar' 'manifest.json'" "$temporary/ssh.log" || exit 3
+  # The failed copy left nothing behind: no partial and no finished-looking directory.
+  [[ -z $(ls -A "$temporary/verify-remote") ]] || { ls -A "$temporary/verify-remote" >&2; exit 3; }
+  grep -q 'ConnectTimeout=20' "$ROOT/scripts/suite/backup-transfer.sh" && grep -q 'ServerAliveInterval=15' "$ROOT/scripts/suite/backup-transfer.sh" || exit 3
+  # The same locally: the partial copy is removed and nothing named like the export remains.
+  mkdir -p "$temporary/verify-local"
+  if (FAKE_CORRUPT_LOCAL=1 HIVE_BACKUP_TO=$temporary/verify-local hive_backups_export manual-one) > /dev/null 2> "$temporary/corrupt"; then exit 3; fi
+  grep -q 'did not read back as written and was removed' "$temporary/corrupt" && [[ -z $(ls -A "$temporary/verify-local") ]] || { cat "$temporary/corrupt" >&2; ls -A "$temporary/verify-local" >&2; exit 3; }
+  # A partial copy already there (another export in progress) is never written into.
+  mkdir -p "$temporary/verify-local/hive-backup-example-suite-manual-one.partial"
+  if (HIVE_BACKUP_TO=$temporary/verify-local hive_backups_export manual-one) > /dev/null 2> "$temporary/busy"; then exit 3; fi
+  grep -q 'could not be created (or it exists)' "$temporary/busy" && [[ -z $(ls -A "$temporary/verify-local/hive-backup-example-suite-manual-one.partial") ]] || exit 3
   mkdir -p "$temporary/safe"
   HIVE_BACKUP_TO=$temporary/safe hive_backups_export manual-one > "$temporary/safe.out" 2>/dev/null || exit 4
   grep -q 'verified after the copy' "$temporary/safe.out" && tail -1 "$XDG_STATE_HOME/hive/example-suite/exports.jsonl" | jq -e '.verified==true' >/dev/null || exit 5
   mkdir -p "$temporary/open" "$temporary/sticky" "$temporary/target"; chmod 777 "$temporary/open"; chmod 1777 "$temporary/sticky"; ln -s "$temporary/target" "$temporary/link"
-  HIVE_BACKUP_TO=$temporary/sticky hive_backups_export manual-one > /dev/null 2>&1 || exit 6
-  for unsafe in / /etc /usr/local "$temporary/a" "$temporary/a/backups" "$temporary/open" "$temporary/link" relative/path \
+  for unsafe in / /etc /usr/local /tmp "$temporary/a" "$temporary/a/backups" "$temporary/a/../a/backups" "$temporary/open" "$temporary/sticky" "$temporary/link" relative/path \
     deploy@backup.example.com:/ deploy@backup.example.com:/etc/hive deploy@backup.example.com:/srv/./hive deploy@backup.example.com:/srv//hive; do
     if (HIVE_BACKUP_TO=$unsafe hive_backups_export manual-one) > /dev/null 2> "$temporary/unsafe"; then printf 'Exported to %s\n' "$unsafe" >&2; exit 7; fi
     grep -q 'Nothing was exported\|is not a writable directory' "$temporary/unsafe" || { cat "$temporary/unsafe" >&2; exit 8; }
@@ -219,6 +236,25 @@ jq -nc --arg base "$temporary" '{installation:"example-suite",release:"0.1.0",or
   hive_backup_exports_prune "deploy@backup.example.com:$temporary/remote-copies" 1 > /dev/null 2>&1 || exit 11
   [[ ! -e "$temporary/remote-copies/hive-backup-example-suite-scheduled-20260103000000-0000000c" && -d "$temporary/remote-copies/hive-backup-example-suite-scheduled-20260104000000-0000000d" ]] || exit 12
   if hive_backup_exports_prune "$temporary/copies" 0 > /dev/null 2>&1; then exit 13; fi
+  # Only verified copies count toward keep: with [good, good, broken, broken, good] (newest last)
+  # and keep 3 no good copy goes, and broken or unrecorded copies are never removed.
+  mkdir -p "$temporary/mixed"
+  mixed=(scheduled-20260201000000-0000000a scheduled-20260202000000-0000000b scheduled-20260203000000-0000000c scheduled-20260204000000-0000000d scheduled-20260205000000-0000000e)
+  for name in "${mixed[@]}"; do
+    for host in a b; do backup "$host" "$name" 1; done
+    HIVE_BACKUP_TO=$temporary/mixed hive_backups_export "$name" > /dev/null 2>&1 || exit 13
+  done
+  dir() { printf '%s/mixed/hive-backup-example-suite-%s\n' "$temporary" "$1"; }
+  rm -f -- "$(dir "${mixed[2]}")/manifest.json"; printf 'cut short\n' > "$(dir "${mixed[3]}")/manifest.json"
+  # A copy with a valid manifest that this controller never recorded as verified.
+  cp -a "$(dir "${mixed[0]}")" "$(dir scheduled-20260101000000-0000000f)"
+  jq '.archive="scheduled-20260101000000-0000000f"' "$(dir "${mixed[0]}")/manifest.json" > "$(dir scheduled-20260101000000-0000000f)/manifest.json"
+  hive_backup_exports_prune "$temporary/mixed" 3 > "$temporary/mixed.out" 2> "$temporary/mixed.err" || { cat "$temporary/mixed.err" >&2; exit 13; }
+  for name in "${mixed[@]}" scheduled-20260101000000-0000000f; do [[ -d "$(dir "$name")" ]] || { printf 'Removed %s\n' "$name" >&2; exit 13; }; done
+  grep -q 'removed 0 older' "$temporary/mixed.out" && grep -q 'not recorded as verified' "$temporary/mixed.err" || { cat "$temporary/mixed.out" "$temporary/mixed.err" >&2; exit 13; }
+  # keep 2 then removes only the oldest good copy.
+  hive_backup_exports_prune "$temporary/mixed" 2 > "$temporary/mixed.out" 2>/dev/null || exit 13
+  [[ ! -e "$(dir "${mixed[0]}")" && -d "$(dir "${mixed[1]}")" && -d "$(dir "${mixed[2]}")" && -d "$(dir "${mixed[3]}")" && -d "$(dir "${mixed[4]}")" && -d "$(dir scheduled-20260101000000-0000000f)" ]] || exit 13
   # The daily run's copy step: this controller's own export, then the pruning of older copies.
   fake=$temporary/fake-copy; mkdir -p "$fake"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\n[[ -z "${FAKE_EXPORT_FAIL:-}" ]]\n' "$temporary/export.calls" > "$fake/hive.sh"; chmod 700 "$fake/hive.sh"
