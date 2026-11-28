@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# hive.sh add cindertrace against synthetic installed suites (a fresh installation and one moved
+# hive.sh add and hive.sh remove, for every product add supports, against synthetic installed
+# suites. The first part is hive.sh add cindertrace against synthetic installed suites (a fresh installation and one moved
 # with migrate-native) and a stubbed Docker. The host step runs for real on this machine; the
 # backup and the upgrade that applies the change are recorded instead of run (their lifecycle has
 # its own tests, including a component added by upgrade in new-component.test.sh). Checks the
@@ -26,7 +27,12 @@ openssl genpkey -algorithm ED25519 -out "$temporary/publisher.key" >/dev/null 2>
 openssl pkey -in "$temporary/publisher.key" -pubout -out "$temporary/publisher.pub" >/dev/null 2>&1
 base='["hive-registry","oathweave","oathweave-redis","hivexui","ingress","emberpath","hivemem","hivemem-qdrant","hiveskills"]'
 jq -n --argjson base "$base" --arg user "$user" '{schema:1,version:"0.1.0",profiles:{core:$base,full:($base+["cindertrace","cindertrace-postgres","cindertrace-redis","chattermost","chattermost-postgres"])},
-  components:(($base+["cindertrace","cindertrace-postgres","cindertrace-redis","cindertrace-collector","chattermost","chattermost-postgres"])|map({key:.,value:{image:("example.com/"+.+"@sha256:"+("0"*64)),service:{user:$user,healthcheck:{test:["CMD","true"]}}}})|from_entries)} |
+  components:(($base+["cindertrace","cindertrace-postgres","cindertrace-redis","cindertrace-collector","chattermost","chattermost-postgres",
+    "magnus","magnus-postgres","magnus-redis","magnus-gateway","emberfold","ardentstudio","embermend","embermend-worker","embermend-postgres"])|map({key:.,value:{image:("example.com/"+.+"@sha256:"+("0"*64)),service:{user:$user,healthcheck:{test:["CMD","true"]}}}})|from_entries)} |
+  .components["magnus-postgres"].kind="datastore" | .components["magnus-redis"].kind="datastore" | .components["embermend-postgres"].kind="datastore" |
+  .components.magnus+={version:"3.6.0",embermendProtocol:1,requiresLocal:["magnus-postgres","magnus-redis"],initialization:{image:("example.com/magnus@sha256:"+("0"*64)),command:["migrate"],verificationCommand:["verify"]}} |
+  .components["magnus-gateway"].requiresLocal=["magnus"] | .components["embermend-worker"].image=.components.embermend.image | .components["embermend-worker"].requiresLocal=["embermend-postgres"] |
+  .components.embermend+={requiresLocal:["magnus","oathweave","hivexui","embermend-postgres","embermend-worker"],initialization:{image:("example.com/embermend@sha256:"+("0"*64)),command:["migrate"],verificationCommand:["verify"]}} |
   .components.hivexui.kind="static-ui" | .components.ingress.kind="ingress" | .components["cindertrace-postgres"].kind="datastore" | .components["cindertrace-redis"].kind="datastore" | .components["chattermost-postgres"].kind="datastore" | .components["cindertrace-collector"].requiresLocal=["cindertrace"] |
   .components.chattermost.initialization={image:("example.com/chattermost-migrator@sha256:"+("0"*64)),command:["migrate"],verificationCommand:["validate-current"]} |
   .components.cindertrace.initialization={image:("example.com/cindertrace@sha256:"+("0"*64)),command:["node","scripts/apply-migrations.mjs"],verificationCommand:["node","scripts/apply-migrations.mjs","--verify-current"]}' > "$temporary/release.json"
@@ -39,9 +45,17 @@ openssl pkeyutl -sign -inkey "$temporary/publisher.key" -rawin -in "$temporary/r
   printf 'HIVE_ROOT=%q\n' "$ROOT"
   grep -vE '^(HIVE_ROOT=|hive_main )' "$ROOT/hive.sh"
   cat <<'SH'
+# The Magnus host agent removal remove runs for Magnus with an agent port, recorded.
+hive_magnus_agent_target() { HIVE_AGENT_HOST=control; }
+hive_magnus_agent_remove_owned() { printf 'agent-removed\n' >> "$HIVE_TEST_LIFECYCLE"; }
 hive_lifecycle() {
   printf '%s %s %s %s %s\n' "$1" "$HIVE_OPERATION" "${HIVE_ALLOW_MIGRATIONS:-false}" "${HIVE_ARCHIVE:-none}" "$(jq -c '.components|keys' "$HIVE_CONFIG")" >> "$HIVE_TEST_LIFECYCLE"
   if [[ "$1" == upgrade && -e "$HIVE_TEST_FAIL_UPGRADE" ]]; then rm -f -- "$HIVE_TEST_FAIL_UPGRADE"; hive_die 'Suite held for recovery (test)'; fi
+  # Activation runs only what the file names: a removed component no longer runs.
+  if [[ "$1" == upgrade ]]; then
+    local compose; compose="$(jq -r '.hosts.control.directory' "$HIVE_CONFIG")/compose.json"
+    jq --slurpfile config "$HIVE_CONFIG" '.services|=with_entries(select(.key as $name|$config[0].components[$name]!=null))' "$compose" > "$compose.next"; mv -- "$compose.next" "$compose"
+  fi
 }
 hive_main "$@"
 SH
@@ -65,7 +79,14 @@ case "$1" in
       fi
     done;;
   compose)
+    # remove: the product's containers stop and go.
+    if [[ "$4" == rm ]]; then printf '%s\n' "${@: -1}" >> "$HIVE_TEST_REMOVED"; exit 0; fi
     [[ "$4 $5 $6" == "exec -T oathweave" ]] || exit 99
+    # remove's Oathweave step: one JSON argument after the code.
+    if [[ "${@: -1}" == '{'* ]]; then
+      printf '%s\n' "${@: -1}" > "$HIVE_TEST_IDENTITY"
+      jq -c '{removedClients:((.browserClients|map(.id))+.machineClients),keptClients:[],droppedPermissions:.permissions}' <<< "${@: -1}"; exit 0
+    fi
     # The last four arguments are the client list, the mode, the owned clients and the console
     # callback: add applies, it never only checks.
     [[ "${@: -3:1}" == apply ]] || exit 98
@@ -76,7 +97,7 @@ esac
 SH
 chmod 700 "$temporary/bin/docker"
 export PATH="$temporary/bin:$PATH" HIVE_TEST_LIFECYCLE="$temporary/lifecycle.log" HIVE_TEST_DOCKER="$temporary/docker.log" \
-  HIVE_TEST_CLIENTS="$temporary/clients.json" HIVE_TEST_FAIL_UPGRADE="$temporary/fail-upgrade" HIVE_TEST_FAIL_HASH="$temporary/fail-hash"
+  HIVE_TEST_CLIENTS="$temporary/clients.json" HIVE_TEST_REMOVED="$temporary/removed.log" HIVE_TEST_IDENTITY="$temporary/identity.json" HIVE_TEST_FAIL_UPGRADE="$temporary/fail-upgrade" HIVE_TEST_FAIL_HASH="$temporary/fail-hash"
 env_value() { jq -Rrs --arg key "$2" --arg sq "'" 'split("\n")|map(select(startswith($key+"="))|.[($key|length)+1:]|if length>1 and ((startswith("\"") and endswith("\"")) or (startswith($sq) and endswith($sq))) then .[1:-1] else . end)|last // empty' "$1"; }
 
 # An installed suite running release 0.1.0. FLAVOR fresh: set up by fresh setup, with its
@@ -84,7 +105,7 @@ env_value() { jq -Rrs --arg key "$2" --arg sq "'" 'split("\n")|map(select(starts
 # migration's authority, its operator account and a renamed Oathweave environment.
 fixture() { # FLAVOR
   local flavor=$1 oath_env authority
-  rm -rf -- "$install" "$temporary/operator/hive/additions" "$temporary"/*.log "$HIVE_TEST_CLIENTS"
+  rm -rf -- "$install" "$temporary/operator/hive/additions" "$temporary/operator/hive/removals" "$temporary"/*.log "$HIVE_TEST_CLIENTS" "$HIVE_TEST_IDENTITY"
   mkdir -p "$install/config/ingress" "$install/config/oathweave" "$install/data"
   oath_env="$install/config/oathweave.env"; [[ "$flavor" == fresh ]] || oath_env="$install/config/oathweave-renamed.env"
   jq --arg root "$install" --arg env "$oath_env" --arg flavor "$flavor" '.hosts.control.directory=$root |
@@ -94,13 +115,15 @@ fixture() { # FLAVOR
       .nativeMigration={schema:1,expectedHost:"control-host",machineIdSHA256:("a"*64),source:{root:"/",serviceManager:"systemd"},browserIssuer:"https://hive.example.com/api/oathweave",
         adminAccount:{subject:"cm0migratedoperator",username:"operator",tokenFile:"/secure/hive/reset-token"}} end' "$ROOT/examples/installation.json" > "$configuration"
   chmod 600 "$configuration"
-  printf '{"services":{"oathweave":{},"ingress":{},"hivexui":{}}}\n' > "$install/compose.json"
+  printf '{"services":{"oathweave":{},"ingress":{},"hivexui":{},"hivemem":{}}}\n' > "$install/compose.json"
+  jq -n --arg id "$(jq -r .installation "$configuration")" '{installation:$id,host:"control"}' > "$install/installation.json"
   jq -n --arg digest "$(sha256sum "$temporary/release.json" | cut -d ' ' -f1)" '{schema:1,version:"0.1.0",digest:$digest}' > "$install/receipt.json"
   # Fresh setup records a format for every release component, selected or not.
   printf '{"oathweave":"oathweave-v1","cindertrace":"cindertrace-v0","cindertrace-postgres":"cindertrace-postgres-17"}\n' > "$install/data-formats.json"
   printf 'JWT_ISSUER=oathweave-example\nIAM_BROWSER_ISSUER=https://hive.example.com/api/oathweave\nIAM_BROWSER_CLIENT_POLICIES={"hivexui-oathweave":{"audience":"oathweave","permissions":["iam:users:read"]}}\nCOOKIE_SECRET=0000\n' > "$oath_env"
   printf 'HIVE_CONSOLE_HOST=hive.example.com\nOATHWEAVE_ENDPOINT=https://oathweave:4200\n' > "$install/config/ingress.env"
-  chmod 600 "$oath_env" "$install/config/ingress.env"
+  printf 'HIVEMEM_TS_CORE_PORT=18790\nQDRANT_API_KEY=0000\n' > "$install/config/hivemem.env"
+  chmod 600 "$oath_env" "$install/config/ingress.env" "$install/config/hivemem.env"
   jq -n '{schema:1,mode:"suite",products:{oathweave:"/api/oathweave",hivemem:"/api/hivemem"},identity:{issuer:"https://hive.example.com/api/oathweave",apiPrefix:"/api/oathweave",clients:{oathweave:"hivexui-oathweave",hivemem:"hivexui-hivemem"}}}' > "$install/config/runtime.json"
   chmod 644 "$install/config/runtime.json"
   if [[ "$flavor" == fresh ]]; then
@@ -125,7 +148,7 @@ journal="$temporary/operator/hive/additions/cindertrace.json"
 # Unattended use needs --yes; an unknown product or a bad request is refused before anything runs.
 fixture fresh
 refused 'Unattended use needs --yes' hive add cindertrace
-refused 'add supports chattermost, cindertrace' hive add magnus --yes
+refused 'add supports ardentstudio, chattermost, cindertrace' hive add hivemem --yes
 refused 'Use: add PRODUCT' hive add --yes
 refused 'Use: add PRODUCT' hive add cindertrace magnus --yes
 [[ ! -e "$journal" && ! -e "$HIVE_TEST_LIFECYCLE" && ! -d "$(state)" ]] && cmp -s "$configuration" "$temporary/original.json" || fail 'A refused add changed something'
@@ -265,6 +288,7 @@ mapfile -t calls < "$HIVE_TEST_LIFECYCLE"
 jq -e --arg root "$install" '.components.chattermost=={host:"control",envFile:($root+"/config/chattermost.env"),configDirectory:($root+"/config/chattermost")} and .components["chattermost-postgres"]=={host:"control",configDirectory:($root+"/config/chattermost-postgres")}' "$configuration" >/dev/null || fail 'The installation file did not gain ChatterMost'
 chat_env="$install/config/chattermost.env"
 [[ $(env_value "$chat_env" DATABASE_URL) == "postgresql://chattermost_app:$(cat "$cm_state/secrets/chat-db")@chattermost-postgres:5432/chattermost?schema=public" ]] || fail 'The ChatterMost database setting is wrong'
+[[ $(env_value "$chat_env" ADMIN_INITIAL_ID) =~ ^[a-f0-9]{26}$ ]] || fail 'The ChatterMost account ID is not the 26-character ID ChatterMost accepts'
 [[ $(env_value "$chat_env" ADMIN_USERNAME) == admin && $(env_value "$chat_env" ADMIN_EMAIL) == admin@example.com && $(env_value "$chat_env" ADMIN_PASSWORD) == "$(cat "$cm_state/secrets/chat-admin-password")" && $(env_value "$chat_env" SERVER_URL) == https://hive.example.com ]] || fail 'The ChatterMost administrator or origin is wrong'
 env_value "$chat_env" OATHWEAVE_CHAT_IDENTITIES_JSON | jq -e --rawfile id "$cm_state/secrets/chat-id" --rawfile subject "$install/config/.initializer/secrets/identity-id"   '.==[{issuer:"https://hive.example.com/api/oathweave",subject:($subject|rtrimstr("\n")),localUserId:($id|rtrimstr("\n"))}]' >/dev/null || fail 'The operator account is not linked to ChatterMost'
 cmp -s "$chat_env" "$install/config/chattermost/runtime.env" && [[ $(cat "$install/config/chattermost/postgres-password") == "$(cat "$cm_state/secrets/chat-db")" && $(cat "$install/config/chattermost-postgres/password") == "$(cat "$cm_state/secrets/chat-db")" ]] || fail 'The ChatterMost datastore files are wrong'
@@ -284,4 +308,207 @@ jq '.nativeMigration.adminAccount.email="operator@example.com"' "$configuration"
 hive add chattermost --yes > "$temporary/chat-migrated.log" 2>&1 || { cat "$temporary/chat-migrated.log" >&2; fail 'add chattermost failed on a migrated installation'; }
 [[ $(env_value "$install/config/chattermost.env" ADMIN_EMAIL) == operator@example.com && $(env_value "$install/config/chattermost.env" ADMIN_USERNAME) == operator ]] || fail 'The migrated operator is not the ChatterMost administrator'
 
-printf 'Passed: add cindertrace and add chattermost back up first, configures the product as fresh setup does with an explicit operator link and native sign-in, edits existing files in place, records the components and applies them as an upgrade, creates the console client, resumes after interruptions without repeating finished steps or rotating secrets, refuses unsafe states, and works on fresh and migrated installations.\n'
+
+# The products that build on Magnus. ---------------------------------------------------------------
+# The upgrade that applies an add is recorded, not run: these mark what it would have started.
+running() { local name; for name in "$@"; do jq --arg name "$name" '.services[$name]={}' "$install/compose.json" > "$install/compose.next"; mv "$install/compose.next" "$install/compose.json"; done; }
+additions="$temporary/operator/hive/additions"
+removals="$temporary/operator/hive/removals"
+astate() { printf '%s/config/.additions/%s\n' "$install" "$1"; }
+oath="$install/config/oathweave.env" ingress="$install/config/ingress.env" memory="$install/config/hivemem.env" magnus_env="$install/config/magnus.env" gateway_env="$install/config/magnus-gateway.env"
+gateway_key="$temporary/fleet-key"
+printf -- '-----BEGIN OPENSSH PRIVATE KEY-----\nexample-not-a-real-key\n-----END OPENSSH PRIVATE KEY-----\n' > "$gateway_key"; chmod 600 "$gateway_key"
+fixture fresh
+refused 'needs magnus in this installation: add it first (./hive.sh add magnus)' hive add ardentstudio --yes
+refused 'needs magnus in this installation' hive add embermend --yes
+refused 'add magnus-gateway needs --ssh-user NAME and --ssh-key FILE' hive add magnus-gateway --yes
+refused 'needs magnus in this installation' hive add magnus-gateway --ssh-user deploy --ssh-key "$gateway_key" --yes
+refused '--agent-port applies only to add magnus' hive add cindertrace --agent-port 18443 --yes
+refused '--agent-port is a port from 1024' hive add magnus --agent-port 80 --yes
+refused '--agent-port applies only to add' hive remove magnus --agent-port 18443 --yes
+[[ ! -e "$HIVE_TEST_LIFECYCLE" ]] && cmp -s "$configuration" "$temporary/original.json" || fail 'A refused add changed something'
+
+# Magnus with its datastores and the host agent port: as fresh setup with HiveMem, Emberpath and
+# HiveSkills beside it, Magnus 3 (node keys only) gets its HiveMem service identity.
+hive add magnus --agent-port 18443 --yes > "$temporary/magnus.log" 2>&1 || { cat "$temporary/magnus.log" >&2; fail 'add magnus failed'; }
+mapfile -t calls < "$HIVE_TEST_LIFECYCLE"
+[[ "${calls[0]}" == 'backup backup false pre-add-magnus-'* && "${calls[1]}" == 'upgrade upgrade true none '*'"magnus","magnus-postgres","magnus-redis"'* ]] || fail "Magnus was not backed up and applied: ${calls[*]}"
+jq -e --arg root "$install" '.components.magnus=={host:"control",envFile:($root+"/config/magnus.env"),configDirectory:($root+"/config/magnus")} and .components["magnus-redis"]=={host:"control",configDirectory:($root+"/config/magnus-redis")} and .console.nativeListeners==[{port:18443,component:"magnus"}]' "$configuration" >/dev/null || fail 'The installation file did not gain Magnus and its agent port'
+ms=$(astate magnus)/secrets
+[[ $(cat "$ms/magnus-id") =~ ^[a-f0-9]{64}$ ]] || fail 'The Magnus account ID is not generated'
+[[ $(env_value "$magnus_env" DATABASE_URL) == "postgresql://magnus:$(cat "$ms/magnus-db")@magnus-postgres:5432/magnus" && $(env_value "$magnus_env" REDIS_URL) == "redis://:$(cat "$ms/magnus-redis")@magnus-redis:6379" ]] || fail 'The Magnus datastores are not configured'
+[[ $(cat "$install/config/magnus-postgres/password") == "$(cat "$ms/magnus-db")" ]] && grep -qx "requirepass $(cat "$ms/magnus-redis")" "$install/config/magnus-redis/redis.conf" || fail 'The Magnus datastore files are wrong'
+env_value "$magnus_env" MAGNUS_OATHWEAVE_IDENTITIES_JSON | jq -e --rawfile subject "$install/config/.initializer/secrets/identity-id" --rawfile id "$ms/magnus-id" '.==[{issuer:"https://hive.example.com/api/oathweave",subject:($subject|rtrimstr("\n")),localUserId:($id|rtrimstr("\n")),role:"ADMIN"}]' >/dev/null || fail 'The operator is not linked to Magnus'
+grep -qx 'RESOURCE_ENROLLMENT_DASHBOARD_PARTICIPANT=absent' "$magnus_env" && ! grep -q 'NODE_MANAGER_SECRET\|FLEET_GATEWAY' "$magnus_env" && [[ ! -e "$ms/magnus-manager" ]] || fail 'Magnus 3 without a gateway is not configured as fresh setup does'
+[[ $(env_value "$magnus_env" MAGNUS_ARDENT_EMBERPATH_URL) == https://hive.example.com/v1 && $(env_value "$magnus_env" MAGNUS_ARDENT_HIVESKILLS_URL) == https://hiveskills:4030 && $(env_value "$magnus_env" MAGNUS_ARDENT_HIVEMEM_CLIENT_ID) == magnus-hivemem && $(env_value "$magnus_env" MAGNUS_ARDENT_HIVEMEM_CLIENT_SECRET) == "$(cat "$ms/magnus-hivemem-client")" ]] || fail 'Magnus does not reach its neighbours as fresh setup configures it'
+openssl verify -CAfile "$install/config/ingress/backend-ca.pem" -verify_hostname magnus "$install/config/magnus/tls.crt" >/dev/null 2>&1 || fail 'The Magnus certificate is not trusted by the ingress'
+env_value "$oath" IAM_BROWSER_CLIENT_POLICIES | jq -e '.["hivexui-magnus"]=={"audience":"magnus","permissions":["magnus:view","magnus:operate","magnus:admin"]}' >/dev/null || fail 'The Magnus browser policy is missing'
+env_value "$oath" IAM_MACHINE_CLIENT_POLICIES | jq -e '.=={"magnus-hivemem":{"audience":"hivemem","permissions":["hivemem:admin:agents","hivemem:workspaces:write","hivemem:memories:read","hivemem:memories:write","hivemem:sessions:read","hivemem:sessions:write"],"lifetimeSeconds":300,"rotationOwner":"hive-suite"}}' >/dev/null || fail 'The Magnus HiveMem machine client policy is wrong'
+env_value "$oath" IAM_MACHINE_CLIENT_SECRETS | jq -e --rawfile secret "$ms/magnus-hivemem-client" '.=={"magnus-hivemem":($secret|rtrimstr("\n"))}' >/dev/null || fail 'The Magnus HiveMem machine client secret is wrong'
+env_value "$memory" HIVEMEM_OATHWEAVE_SERVICES_JSON | jq -e '.==[{issuer:"oathweave-example",clientId:"magnus-hivemem",localId:"magnus-ardent",scopes:["admin:agents","workspaces:write","memories:read","memories:write","sessions:read","sessions:write"]}]' >/dev/null || fail 'HiveMem does not link the Magnus service identity'
+grep -qx 'QDRANT_API_KEY=0000' "$memory" || fail 'Other HiveMem settings changed'
+[[ $(env_value "$ingress" MAGNUS_ENDPOINT) == https://magnus:4000 && $(env_value "$ingress" MAGNUS_TLS_NAME) == magnus ]] || fail 'The Magnus ingress route is wrong'
+grep -q '^:18443 {$' "$install/config/ingress/native-listeners-magnus-agents.caddy" && grep -q 'import magnus_agent_listener' "$install/config/ingress/native-listeners-magnus-agents.caddy" || fail 'The Magnus agent port is not served'
+jq -e '.products.magnus=="/api/magnus" and .identity.clients.magnus=="hivexui-magnus"' "$install/config/runtime.json" >/dev/null || fail 'runtime.json does not list Magnus'
+jq -e '.[0].id=="hivexui-magnus" and .[0].permissions==["magnus:view","magnus:operate","magnus:admin"]' "$HIVE_TEST_CLIENTS" >/dev/null || fail 'The Magnus console client was not created'
+grep -q 'magnus-agent install' "$temporary/magnus.log" && ! grep -q 'Recovery:' "$temporary/magnus.log" || fail 'The Magnus summary is wrong'
+for secret in magnus-db magnus-api magnus-jwt magnus-hivemem-client; do ! grep -qF -- "$(cat "$ms/$secret")" "$temporary/magnus.log" "$additions/magnus.json" "$HIVE_TEST_DOCKER" || fail "add printed $secret"; done
+running magnus magnus-postgres magnus-redis
+
+# The fleet gateway: the SSH account given, the links Magnus holds, Magnus's drain participant, and
+# the web terminal for the operator when asked.
+: > "$HIVE_TEST_LIFECYCLE"; rm -f -- "$HIVE_TEST_CLIENTS"
+hive add magnus-gateway --ssh-user deploy --ssh-key "$gateway_key" --grant-terminal --yes > "$temporary/gateway.log" 2>&1 || { cat "$temporary/gateway.log" >&2; fail 'add magnus-gateway failed'; }
+grep -q 'upgrade upgrade true none .*"magnus-gateway"' "$HIVE_TEST_LIFECYCLE" || fail 'The gateway was not applied'
+gs=$(astate magnus-gateway)/secrets
+jq -e --arg key "$gateway_key" '.bootstrap.magnusGateway=={sshUsername:"deploy",sshPrivateKeyFile:$key,grantTerminalToInitialOperator:true}' "$configuration" >/dev/null || fail 'The installation file did not record the gateway settings'
+[[ $(env_value "$gateway_env" MAGNUS_OATHWEAVE_IDENTITIES_JSON) == "$(env_value "$magnus_env" MAGNUS_OATHWEAVE_IDENTITIES_JSON)" && $(env_value "$gateway_env" FLEET_GATEWAY_SSH_USERNAME) == deploy && $(env_value "$gateway_env" FLEET_GATEWAY_API_TOKEN) == "$(cat "$gs/magnus-gateway-api")" ]] || fail 'The gateway does not hold the Magnus links or its account'
+cmp -s "$install/config/magnus-gateway/ssh-key" "$gateway_key" || fail 'The gateway SSH key was not copied'
+[[ $(env_value "$magnus_env" FLEET_GATEWAY_URL) == https://magnus-gateway:4310 && $(env_value "$magnus_env" FLEET_GATEWAY_TOKEN_SHA256) == "$(printf '%s' "$(cat "$gs/magnus-gateway-api")" | sha256sum | cut -d ' ' -f1)" && $(env_value "$magnus_env" RESOURCE_ENROLLMENT_DASHBOARD_SECRET) == "$(cat "$gs/magnus-gateway-drain")" ]] || fail 'Magnus does not send drain challenges to the gateway'
+! grep -q '^RESOURCE_ENROLLMENT_DASHBOARD_PARTICIPANT=' "$magnus_env" || fail 'Magnus still says it has no drain participant'
+[[ $(env_value "$ingress" MAGNUS_GATEWAY_ENDPOINT) == https://magnus-gateway:4310 && $(env_value "$ingress" MAGNUS_GATEWAY_TLS_NAME) == magnus-gateway ]] || fail 'The gateway ingress route is wrong'
+env_value "$oath" IAM_BROWSER_CLIENT_POLICIES | jq -e '.["hivexui-magnus"].permissions==["magnus:view","magnus:operate","magnus:admin","magnus:terminal"]' >/dev/null || fail 'The terminal permission was not granted'
+jq -e '.[0].id=="hivexui-magnus" and (.[0].permissions|index("magnus:terminal"))' "$HIVE_TEST_CLIENTS" >/dev/null || fail 'SUITE_ADMIN was not given the terminal'
+running magnus-gateway
+
+# Ardent Project Studio: its machine clients, its links in Magnus, the gateway and HiveMem.
+rm -f -- "$HIVE_TEST_CLIENTS"
+hive add ardentstudio --yes > "$temporary/studio.log" 2>&1 || { cat "$temporary/studio.log" >&2; fail 'add ardentstudio failed'; }
+ss_=$(astate ardentstudio)/secrets; studio_env="$install/config/ardentstudio.env"
+[[ $(env_value "$studio_env" ARDENT_STUDIO_MAGNUS_URL) == https://magnus:4000 && $(env_value "$studio_env" ARDENT_STUDIO_MAGNUS_CLIENT_SECRET) == "$(cat "$ss_/studio-magnus-client")" && $(env_value "$studio_env" ARDENT_STUDIO_INSTANCE_ID) == "$(jq -r .installation "$configuration")" ]] || fail 'Studio is not configured as fresh setup does'
+cmp -s "$install/config/ardentstudio/authority.pem" "$install/config/ingress/backend-ca.pem" && [[ ! -e "$install/config/ardentstudio/tls.key" ]] || fail 'Studio got the wrong certificate files'
+env_value "$oath" IAM_MACHINE_CLIENT_POLICIES | jq -e '.["magnus-hivemem"]!=null and .["ardentstudio-magnus"].issuer=="browser" and .["ardentstudio-hivemem"].audience=="hivemem"' >/dev/null || fail 'Studio machine client policies are missing'
+env_value "$oath" IAM_MACHINE_CLIENT_SECRETS | jq -e --rawfile magnus "$ss_/studio-magnus-client" '.["ardentstudio-magnus"]==($magnus|rtrimstr("\n")) and .["magnus-hivemem"]!=null' >/dev/null || fail 'Studio machine client secrets are missing'
+env_value "$memory" HIVEMEM_OATHWEAVE_SERVICES_JSON | jq -e 'map(.clientId)==["magnus-hivemem","ardentstudio-hivemem"]' >/dev/null || fail 'HiveMem does not link Studio'
+for file in "$magnus_env" "$gateway_env"; do
+  env_value "$file" MAGNUS_OATHWEAVE_IDENTITIES_JSON | jq -e 'length==2 and .[1]=={issuer:"https://hive.example.com/api/oathweave",subject:"ardentstudio-magnus",localUserId:"ardentstudio",role:"ARDENT_SERVICE"}' >/dev/null || fail "$file does not link Studio"
+done
+[[ $(env_value "$ingress" ARDENTSTUDIO_ENDPOINT) == http://ardentstudio:8097 ]] && jq -e '.products.ardentstudio=="/api/ardentstudio" and .identity.clients.ardentstudio=="hivexui-ardentstudio"' "$install/config/runtime.json" >/dev/null || fail 'Studio is not routed or in the console'
+jq -e '.[0].id=="hivexui-ardentstudio"' "$HIVE_TEST_CLIENTS" >/dev/null || fail 'The Studio console client was not created'
+running ardentstudio
+
+# Embermend: its grant in Magnus and its machine clients; then Emberfold, with nothing else to change.
+hive add embermend --yes > "$temporary/embermend.log" 2>&1 || { cat "$temporary/embermend.log" >&2; fail 'add embermend failed'; }
+es=$(astate embermend)/secrets
+cmp -s "$install/config/embermend.env" "$install/config/embermend-worker.env" && [[ $(cat "$install/config/embermend-postgres/password") == "$(cat "$es/embermend-db")" && $(env_value "$install/config/embermend.env" MAGNUS_EMBERMEND_TOKEN) == "$(cat "$es/embermend-magnus")" ]] || fail 'Embermend is not configured as fresh setup does'
+env_value "$magnus_env" MAGNUS_EMBERMEND_GRANTS_JSON | jq -e --arg token "$(printf '%s' "$(cat "$es/embermend-magnus")" | sha256sum | cut -d ' ' -f1)" '.embermend.tokenSha256==$token and .embermend.targets=={}' >/dev/null || fail 'Magnus has no Embermend grant'
+env_value "$oath" IAM_MACHINE_CLIENT_POLICIES | jq -e '(keys|sort)==["ardentstudio-hivemem","ardentstudio-magnus","embermend-coordinator","embermend-verifier","magnus-hivemem"]' >/dev/null || fail 'Embermend machine clients are missing'
+[[ $(env_value "$ingress" EMBERMEND_ENDPOINT) == http://embermend:4180 ]] && jq -e '.identity.clients.embermend=="hivexui-embermend"' "$install/config/runtime.json" >/dev/null || fail 'Embermend is not routed or in the console'
+running embermend embermend-worker embermend-postgres
+rm -f -- "$HIVE_TEST_CLIENTS"
+hive add emberfold --yes > "$temporary/emberfold.log" 2>&1 || { cat "$temporary/emberfold.log" >&2; fail 'add emberfold failed'; }
+[[ $(env_value "$install/config/emberfold.env" EMBERFOLD_API_TOKEN) == "$(cat "$(astate emberfold)/secrets/context-api")" ]] && jq -e '.port==8096' "$install/config/emberfold/service.json" >/dev/null && [[ ! -e "$HIVE_TEST_CLIENTS" ]] || fail 'Emberfold is not configured as fresh setup does'
+grep -q '/api/emberfold/' "$temporary/emberfold.log" || fail 'The Emberfold summary does not say where its API is'
+running emberfold
+
+# remove: a product others need is refused; the others go in turn, each taking out exactly what add
+# put into the other products, and apply as an upgrade. Data stays unless --purge.
+refused 'magnus-gateway, ardentstudio, embermend need Magnus: remove them first' hive remove magnus --yes
+refused 'Unattended use needs --yes' hive remove embermend
+[[ ! -e "$removals" ]] || fail 'A refused remove started a journal'
+: > "$HIVE_TEST_LIFECYCLE"; : > "$HIVE_TEST_REMOVED"
+oath_before=$(cat "$oath")
+hive remove embermend --yes > "$temporary/remove-embermend.log" 2>&1 || { cat "$temporary/remove-embermend.log" >&2; fail 'remove embermend failed'; }
+mapfile -t calls < "$HIVE_TEST_LIFECYCLE"
+[[ "${calls[0]}" == 'backup backup false pre-remove-embermend-'* && "${calls[1]}" == 'upgrade upgrade false none '* && "${calls[1]}" != *embermend* ]] || fail "The removal was not backed up and applied: ${calls[*]}"
+[[ $(sort "$HIVE_TEST_REMOVED" | paste -sd ' ') == 'embermend embermend-postgres embermend-worker' ]] || fail 'The Embermend containers were not removed'
+jq -e '.browserClients==[{id:"hivexui-embermend",description:"HiveXUI embermend browser client",callback:"https://hive.example.com/auth/callback"}] and .machineClients==["embermend-coordinator","embermend-verifier"] and (.permissions|index("embermend:policy"))' "$HIVE_TEST_IDENTITY" >/dev/null || fail 'Oathweave was not asked to delete the Embermend clients'
+env_value "$oath" IAM_BROWSER_CLIENT_POLICIES | jq -e '.["hivexui-embermend"]==null and .["hivexui-magnus"]!=null' >/dev/null || fail 'The Embermend browser policy stayed'
+env_value "$oath" IAM_MACHINE_CLIENT_POLICIES | jq -e '(keys|sort)==["ardentstudio-hivemem","ardentstudio-magnus","magnus-hivemem"]' >/dev/null && env_value "$oath" IAM_MACHINE_CLIENT_SECRETS | jq -e '(keys|sort)==["ardentstudio-hivemem","ardentstudio-magnus","magnus-hivemem"]' >/dev/null || fail 'The Embermend machine clients stayed'
+! grep -q '^MAGNUS_EMBERMEND_GRANTS_JSON=' "$magnus_env" && ! grep -q '^EMBERMEND_ENDPOINT=' "$ingress" && jq -e '.products.embermend==null and .identity.clients.embermend==null' "$install/config/runtime.json" >/dev/null || fail 'Embermend left its grant, route or console entry'
+jq -e '.components.embermend==null and .components["embermend-worker"]==null and .components["embermend-postgres"]==null and .components.magnus!=null' "$configuration" >/dev/null || fail 'The installation file still names Embermend'
+[[ -f "$install/config/embermend.env" && -d "$(astate embermend)" ]] && cmp -s "$(printf '%s\n' "$install/config/.removals/embermend"/pre-remove-embermend-*/oathweave.env.before)" <(printf '%s\n' "$oath_before") || fail 'remove without --purge did not keep the data and a copy of what it changed'
+jq -e '.phase=="complete" and .purge==false and (.backup|startswith("pre-remove-embermend-"))' "$removals/embermend.json" >/dev/null && cmp -s "$removals/embermend.installation-before.json" <(jq . "$removals/embermend.installation-before.json") || fail 'The removal journal is incomplete'
+for secret in embermend-coordinator embermend-verifier; do ! grep -qF -- "$(cat "$es/$secret")" "$temporary/remove-embermend.log" "$removals/embermend.json" "$HIVE_TEST_DOCKER" || fail "remove printed $secret"; done
+refused 'Embermend is not in this installation' hive remove embermend --yes
+# Adding it again needs its data gone: add never adopts a store.
+refused 'was removed with its data and configuration kept' hive add embermend --yes
+mkdir -p "$install/data/embermend-postgres"; touch "$install/data/embermend-postgres/PG_VERSION"
+refused 'remove --purge' hive add embermend --yes
+# remove --purge later deletes what that removal kept, after the typed name, and add starts afresh.
+refused 'The product name was not typed' hive remove embermend --purge --yes < /dev/null
+[[ -d "$install/data/embermend-postgres" ]] || fail 'An unconfirmed purge deleted data'
+hive remove embermend --purge --yes <<< embermend > "$temporary/purge-kept.log" 2>&1 || { cat "$temporary/purge-kept.log" >&2; fail 'remove --purge after a kept removal failed'; }
+[[ ! -e "$install/data/embermend-postgres" && ! -e "$install/config/embermend.env" && ! -e "$install/config/embermend-worker.env" && ! -e "$(astate embermend)" && ! -e "$install/config/.removals/embermend" ]] || fail 'The kept Embermend data, or the copies its removal kept, were not deleted'
+jq -e '.purge==true and .phase=="complete"' "$removals/embermend.json" >/dev/null || fail 'The purge is not journaled'
+pre_add=$(cat "$configuration")
+hive add embermend --yes > "$temporary/readd-embermend.log" 2>&1 || { cat "$temporary/readd-embermend.log" >&2; fail 'Embermend could not be added again after the purge'; }
+# Each add and each removal keeps the file from right before it; the earlier copies are kept aside.
+cmp -s "$additions/embermend.installation-before.json" <(printf '%s\n' "$pre_add") && compgen -G "$additions/embermend.installation-before.json.complete-*" >/dev/null || fail 'The second add did not take its own previous file'
+pre_remove=$(cat "$configuration") pre_remove_oath=$(cat "$oath")
+hive remove embermend --yes > /dev/null 2>&1 || fail 'remove embermend failed again'
+cmp -s "$removals/embermend.installation-before.json" <(printf '%s\n' "$pre_remove") && compgen -G "$removals/embermend.installation-before.json.complete-*" >/dev/null || fail 'The second removal did not take its own previous file'
+[[ $(compgen -G "$install/config/.removals/embermend/pre-remove-embermend-*" | wc -l) == 1 ]] && cmp -s "$(printf '%s\n' "$install/config/.removals/embermend"/pre-remove-embermend-*/oathweave.env.before)" <(printf '%s\n' "$pre_remove_oath") || fail 'The second removal did not copy the files as they were right before it'
+
+# --purge deletes only after the typed product name; --yes is not enough.
+refused 'The product name was not typed' hive remove ardentstudio --purge --yes < /dev/null
+[[ ! -e "$removals/ardentstudio.json" && -f "$install/config/ardentstudio.env" ]] || fail 'An unconfirmed purge changed something'
+mkdir -p "$install/data/ardentstudio"; printf 'project\n' > "$install/data/ardentstudio/store"
+hive remove ardentstudio --purge --yes <<< ardentstudio > "$temporary/remove-studio.log" 2>&1 || { cat "$temporary/remove-studio.log" >&2; fail 'remove ardentstudio --purge failed'; }
+for file in "$magnus_env" "$gateway_env"; do env_value "$file" MAGNUS_OATHWEAVE_IDENTITIES_JSON | jq -e 'length==1 and .[0].role=="ADMIN"' >/dev/null || fail "$file still links Studio"; done
+env_value "$memory" HIVEMEM_OATHWEAVE_SERVICES_JSON | jq -e 'map(.clientId)==["magnus-hivemem"]' >/dev/null || fail 'HiveMem still links Studio'
+[[ ! -e "$install/config/ardentstudio.env" && ! -e "$install/config/ardentstudio" && ! -e "$install/data/ardentstudio" && ! -e "$(astate ardentstudio)" ]] || fail '--purge did not delete the Studio data, configuration and secrets'
+[[ -f "$install/config/magnus.env" && -f "$install/config/magnus-gateway.env" && -f "$install/config/emberfold.env" ]] || fail '--purge deleted another product'
+grep -q 'Data:      deleted' "$temporary/remove-studio.log" || fail 'The purge summary is wrong'
+
+# The gateway: Magnus says again it has no drain participant, and the terminal permission goes.
+hive remove magnus-gateway --yes > "$temporary/remove-gateway.log" 2>&1 || { cat "$temporary/remove-gateway.log" >&2; fail 'remove magnus-gateway failed'; }
+grep -qx "RESOURCE_ENROLLMENT_DASHBOARD_PARTICIPANT='absent'" "$magnus_env" && ! grep -q '^FLEET_GATEWAY\|^RESOURCE_ENROLLMENT_DASHBOARD_SECRET=' "$magnus_env" || fail 'Magnus still sends drain challenges to a removed gateway'
+env_value "$oath" IAM_BROWSER_CLIENT_POLICIES | jq -e '.["hivexui-magnus"].permissions==["magnus:view","magnus:operate","magnus:admin"]' >/dev/null || fail 'The terminal permission stayed in the Magnus policy'
+jq -e '.browserClients==[] and .permissions==["magnus:terminal"]' "$HIVE_TEST_IDENTITY" >/dev/null || fail 'SUITE_ADMIN kept the terminal permission'
+jq -e '.bootstrap.magnusGateway==null and .components["magnus-gateway"]==null' "$configuration" >/dev/null && ! grep -q '^MAGNUS_GATEWAY_' "$ingress" || fail 'The gateway stayed in the installation file or the ingress'
+hive remove emberfold --yes > /dev/null 2>&1 || fail 'remove emberfold failed'
+
+# Magnus last: its host agent, agent port, policies, machine client and HiveMem link go too; with
+# --purge its data, and a later add starts afresh.
+mkdir -p "$install/data/magnus-postgres"; printf 'pg\n' > "$install/data/magnus-postgres/PG_VERSION"
+: > "$HIVE_TEST_LIFECYCLE"
+hive remove magnus --purge --yes <<< magnus > "$temporary/remove-magnus.log" 2>&1 || { cat "$temporary/remove-magnus.log" >&2; fail 'remove magnus --purge failed'; }
+grep -qx 'agent-removed' "$HIVE_TEST_LIFECYCLE" || fail 'The installer host agent was not removed with Magnus'
+[[ ! -e "$install/config/ingress/native-listeners-magnus-agents.caddy" ]] && jq -e '.console.nativeListeners==null and .components.magnus==null and .components["magnus-redis"]==null' "$configuration" >/dev/null || fail 'The agent port or the components stayed'
+env_value "$oath" IAM_BROWSER_CLIENT_POLICIES | jq -e '.["hivexui-magnus"]==null and .["hivexui-oathweave"]!=null' >/dev/null && ! grep -q '^IAM_MACHINE_CLIENT_' "$oath" && ! grep -q '^HIVEMEM_OATHWEAVE_SERVICES_JSON=' "$memory" || fail 'Magnus left Oathweave or HiveMem settings'
+grep -qx 'JWT_ISSUER=oathweave-example' "$oath" && grep -qx 'QDRANT_API_KEY=0000' "$memory" || fail 'remove changed unrelated settings'
+! grep -q '^MAGNUS_' "$ingress" && jq -e '.products.magnus==null and .products.oathweave=="/api/oathweave"' "$install/config/runtime.json" >/dev/null || fail 'Magnus is still routed or in the console'
+[[ ! -e "$magnus_env" && ! -e "$install/data/magnus-postgres" && ! -e "$(astate magnus)" ]] || fail '--purge did not delete the Magnus data'
+for file in "$oath" "$ingress" "$install/config/runtime.json"; do
+  jq -e --arg path "$file" --arg sha "$(sha256sum "$file" | cut -d ' ' -f1)" '.files[$path]==$sha' "$install/config/.initializer/receipt.json" >/dev/null || fail "The initializer record of $file does not follow the removal"
+done
+hive add magnus --yes > "$temporary/readd.log" 2>&1 || { cat "$temporary/readd.log" >&2; fail 'Magnus could not be added again after remove --purge'; }
+
+# An external Magnus: add magnus is refused; Embermend and Studio use it, and what it needs
+# waits in a protected file.
+fixture fresh
+jq '.external={magnus:{url:"https://magnus.example.com"}}' "$configuration" > "$configuration.next"; mv "$configuration.next" "$configuration"; chmod 600 "$configuration"
+refused 'uses an external Magnus' hive add magnus --yes
+hive add embermend --yes > "$temporary/external.log" 2>&1 || { cat "$temporary/external.log" >&2; fail 'add embermend with an external Magnus failed'; }
+[[ $(env_value "$install/config/embermend.env" MAGNUS_URL) == https://magnus.example.com ]] || fail 'Embermend does not use the external Magnus'
+fragment="$(astate embermend)/external-magnus.env"
+[[ $(stat -c %a "$fragment") == 600 ]] && env_value "$fragment" MAGNUS_EMBERMEND_GRANTS_JSON | jq -e --arg name "embermend-$(jq -r .installation "$configuration")" 'keys==[$name]' >/dev/null || fail 'The external Magnus fragment is wrong'
+grep -qF "External Magnus: add the entries in $fragment" "$temporary/external.log" || fail 'The external Magnus entries were not pointed out'
+hive add ardentstudio --yes > /dev/null 2>&1 || fail 'add ardentstudio with an external Magnus failed'
+env_value "$(astate ardentstudio)/external-magnus.env" MAGNUS_OATHWEAVE_IDENTITIES_JSON | jq -e '.==[{issuer:"https://hive.example.com/api/oathweave",subject:"ardentstudio-magnus",localUserId:"ardentstudio",role:"ARDENT_SERVICE"}]' >/dev/null || fail 'The external Magnus does not get the Studio link'
+running embermend embermend-worker embermend-postgres
+hive remove embermend --yes > "$temporary/external-remove.log" 2>&1 || { cat "$temporary/external-remove.log" >&2; fail 'remove embermend with an external Magnus failed'; }
+grep -q 'remove the embermend-.* grant from MAGNUS_EMBERMEND_GRANTS_JSON' "$temporary/external-remove.log" || fail 'The external Magnus grant was not pointed out'
+
+# An interrupted removal continues where it stopped, without a second backup, and only the same way.
+fixture fresh
+hive add emberfold --yes > /dev/null 2>&1 || fail 'add emberfold failed'
+: > "$HIVE_TEST_LIFECYCLE"; touch "$HIVE_TEST_FAIL_UPGRADE"
+refused 'Repeat the same remove command' hive remove emberfold --yes
+jq -e '.phase=="configured"' "$removals/emberfold.json" >/dev/null && jq -e '.components.emberfold==null' "$configuration" >/dev/null || fail 'The interrupted removal is not journaled'
+refused 'was started without --purge' hive remove emberfold --purge --yes <<< emberfold
+hive remove emberfold --yes > "$temporary/resume-remove.log" 2>&1 || { cat "$temporary/resume-remove.log" >&2; fail 'The interrupted removal did not continue'; }
+grep -q 'Continue removing Emberfold' "$temporary/resume-remove.log" && [[ $(grep -c '^backup ' "$HIVE_TEST_LIFECYCLE") == 1 && $(grep -c '^upgrade ' "$HIVE_TEST_LIFECYCLE") == 2 ]] || fail 'The continuation repeated a step'
+jq -e '.phase=="complete"' "$removals/emberfold.json" >/dev/null || fail 'The continued removal did not complete'
+
+# A migrated installation: remove takes out only what add put there.
+fixture migrated
+jq --arg root "$install" '.components.emberfold={host:"control",envFile:($root+"/config/emberfold.env"),configDirectory:($root+"/config/emberfold")}' "$configuration" > "$configuration.next"; mv "$configuration.next" "$configuration"; chmod 600 "$configuration"
+refused 'came with migrate-native' hive remove emberfold --yes
+hive add cindertrace --yes > /dev/null 2>&1 || fail 'add cindertrace failed on a migrated installation'
+running cindertrace cindertrace-postgres cindertrace-redis
+hive remove cindertrace --yes > /dev/null 2>&1 || fail 'remove cindertrace failed on a migrated installation'
+env_value "$install/config/oathweave-renamed.env" IAM_BROWSER_CLIENT_POLICIES | jq -e '.["hivexui-cindertrace"]==null and .["hivexui-oathweave"]!=null' >/dev/null && ! grep -q '^CINDERTRACE_' "$ingress" || fail 'remove cindertrace left its policy or route'
+
+printf 'Passed: add backs up first, configures each product (Cindertrace, ChatterMost, the collector, Magnus with its agent port, the fleet gateway, Studio, Embermend, Emberfold) as fresh setup does, gives the installed products their links, clients, grants and routes, records the components and applies them as an upgrade, resumes after interruptions, refuses unsafe states and missing dependencies, and works on fresh, migrated and external-Magnus installations; remove refuses a product others need, takes out exactly what add put in, applies it as an upgrade, keeps data unless --purge after the typed name, and allows a fresh add afterwards.\n'

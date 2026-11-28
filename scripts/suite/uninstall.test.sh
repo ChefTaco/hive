@@ -147,10 +147,11 @@ if hive backups list --purge < /dev/null > /dev/null 2>&1; then fail '--purge wa
 
 # remove: only what it supports, only when installed; the host removes just the named containers.
 fixture
-if hive remove cindertrace --yes > "$temporary/result" 2>&1; then fail 'remove accepted an unsupported product'; fi
-grep -q 'remove supports cindertrace-collector so far' "$temporary/result" || { cat "$temporary/result" >&2; fail 'An unsupported product was not explained'; }
+if hive remove hivemem --yes > "$temporary/result" 2>&1; then fail 'remove accepted an unsupported product'; fi
+grep -q 'remove supports ardentstudio, chattermost, cindertrace' "$temporary/result" || { cat "$temporary/result" >&2; fail 'An unsupported product was not explained'; }
+if hive remove cindertrace --keep 3 < /dev/null > /dev/null 2>&1; then fail 'An unrelated option was accepted by remove'; fi
 (
-  source "$ROOT/scripts/suite/controller.sh"; source "$ROOT/scripts/suite/uninstall.sh"
+  source "$ROOT/scripts/suite/controller.sh"; source "$ROOT/scripts/suite/add-product.sh"; source "$ROOT/scripts/suite/uninstall.sh"
   HIVE_CONFIG=$config HIVE_ROOT=$ROOT HIVE_ID=uninstall-proof HIVE_OPERATOR_CONFIG=$config HIVE_VERSION=0.1.0
   if (hive_remove_product cindertrace-collector) > "$temporary/result" 2>&1; then exit 1; fi
   grep -q 'is not in this installation' "$temporary/result" || exit 2
