@@ -8,6 +8,16 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- The private-data check (`scripts/check-private-data.sh`) fails closed. A commit-message input
+  large enough to fill a pipe, such as a new branch's whole history at pre-push, passed even when
+  it named a private term: `grep -q` exited early and the resulting SIGPIPE read as "no match". An
+  unreadable denylist, message file or staged file, or an invalid pattern, now stops the check
+  (exit 2) instead of passing.
+- The pre-push hook checks outgoing commits only: a new branch is compared with the
+  remote-tracking branches, so a commit that removes an already-published term can be pushed
+  without bypassing the hooks.
+- `scripts/privacy-fail-closed.test.sh` (run in CI) covers 50 MB messages, 3000-commit pushes and
+  a removal-only push with a test-only term. Repository tooling only; nothing to do when upgrading.
 - `uninstall`, `uninstall --purge` and `magnus-agent remove` stop and unload the Magnus command
   units (`magnus-exec-*.service`) of the agent they remove. The agent's execution supervisor leaves
   one loaded after each Magnus command, and a later install's full-node enrollment then held with
