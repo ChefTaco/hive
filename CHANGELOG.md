@@ -130,7 +130,6 @@ All notable changes to this project are documented in this file. The format is b
   Fresh setup writes it; `console-clients add` (and `post-upgrade`) widens a
   `hivexui-embermend` policy that is exactly the one an earlier release wrote, and keeps one
   changed by hand, as before.
-
 - Guided administrator access (`admin-access setup`) on installations moved with `migrate-native`.
   Cutover now records a configuration baseline equivalent to a fresh initializer's receipt
   (`config/.initializer/receipt.json`, `"source": "migrate-native"`) over the product environment
