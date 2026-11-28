@@ -620,6 +620,9 @@ refused 'changed since the preview' baseline '{"mode":"adopt","filesSHA256":"000
 cp "$vdir/config/oathweave.env" "$temporary/oathweave.keep"
 sed -i "s|^IAM_BROWSER_ISSUER=.*|IAM_BROWSER_ISSUER='https://other.example.com/api/oathweave'|" "$vdir/config/oathweave.env"
 refused "signs in with the console's issuer" baseline "$(jq -c '{mode:"adopt",filesSHA256}' "$temporary/baseline.json")"
+# Cutover completes, but records no baseline that guided access could not use, and says why.
+baseline null > "$temporary/issuer.out" 2> "$temporary/issuer.err" || { cat "$temporary/issuer.err" >&2; fail 'Cutover failed on another browser issuer'; }
+jq -e '.adopted==false and .reason=="browser-issuer"' "$temporary/issuer.out" >/dev/null && grep -q 'No configuration baseline was recorded' "$temporary/issuer.err" || fail 'Cutover must say why it recorded no baseline'
 cp "$temporary/oathweave.keep" "$vdir/config/oathweave.env"
 [[ ! -e "$baseline_receipt" ]] || fail 'A refused adoption recorded a baseline'
 baseline "$(jq -c '{mode:"adopt",filesSHA256}' "$temporary/baseline.json")" > "$temporary/adopted.json" 2>/dev/null || fail 'Adopting the previewed baseline'

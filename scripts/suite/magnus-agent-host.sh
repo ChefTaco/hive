@@ -529,7 +529,10 @@ host_key() {
 # own units: only one whose name, description and worker path are this agent's. Any other unit,
 # such as one of another agent on this host, is left as it is and reported.
 command_units() { # Prints "ours NAME" or "other NAME" for each loaded magnus-exec unit.
-  local supervisor="${root%/}/.magnus/execution-supervisor" name rest hash properties description start
+  local supervisor name rest hash properties description start
+  # The agent resolves its directory (Node's path.resolve: no ., .. or repeated slashes, symbolic
+  # links kept), so its units name that path.
+  supervisor="$(realpath -m -s -- "$root")/.magnus/execution-supervisor"
   while read -r name rest; do
     [[ "$name" == magnus-exec-*.service ]] || continue
     if [[ "$name" =~ ^magnus-exec-([0-9a-f]{64})\.service$ ]]; then

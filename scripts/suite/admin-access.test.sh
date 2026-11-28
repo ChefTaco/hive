@@ -301,6 +301,15 @@ grep -q 'already has its configuration baseline' "$case_directory/result" || fai
 no_mutations
 run 0 -- setup alice
 assert_model '.state.phase=="complete" and .suiteAdministrator and (.state.hostIdentities|keys)==["identity"] and (.state.localIds|keys)==["hivemem"]' 'Guided access did not complete on the migrated installation'
+# A migrated installation whose browser issuer is not the console's stops before any change,
+# even with a baseline.
+migrated_fixture other-issuer
+jq '.hosts.identity.initializerReceipt=true' "$case_directory/model.json" > "$case_directory/changed.json"; mv "$case_directory/changed.json" "$case_directory/model.json"
+jq '.origin="https://other.example.com"' "$case_directory/installation.json" > "$case_directory/changed.json"; mv "$case_directory/changed.json" "$case_directory/installation.json"
+run failure -- setup alice
+grep -q "signs in with the console's issuer https://other.example.com/api/oathweave" "$case_directory/result" || { cat "$case_directory/result" >&2; fail 'An issuer mismatch on a migrated installation was not refused early'; }
+no_mutations
+jq -es 'all(.[]|select(.event=="action"); .mode!="inspect")' "$case_directory/calls.jsonl" >/dev/null || fail 'An issuer mismatch reached the host inspection'
 # A fresh installation has its initializer records: there is nothing to adopt.
 fixture fresh-adopt
 run failure -- adopt-baseline

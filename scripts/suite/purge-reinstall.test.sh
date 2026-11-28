@@ -193,6 +193,17 @@ account_exists && [[ -d "$home/.ardent/profiles/assistant" && -f "$config_direct
 printf 'purge-proof\n' | uninstall true true || { cat "$temporary/uninstall.log" >&2; fail 'The final purge failed'; }
 ! account_exists && [[ ! -e "$agent.native-owner.json" ]] || fail 'A purge after uninstall left the account'
 
+# The agent resolves its directory, so an agent configured as ROOT/./magnus-agent names the
+# resolved path in its units; they are still its own.
+odd_root="$temporary/opt/./magnus-agent"
+host magnus-agent-install "$(install_request | jq -c --arg root "$odd_root" '.root=$root')" || { cat "$temporary/err" >&2; fail 'The agent could not be installed in an unresolved directory'; }
+command_unit "magnus-exec-$ours_one.service" "Magnus execution nonce-1 $ours_one" "$supervisor/$ours_one"
+: > "$log"
+host magnus-agent-remove "$(jq -nc --arg root "$odd_root" '{root:$root,deleteProfiles:true}')" || { cat "$temporary/err" >&2; fail 'remove of an agent in an unresolved directory failed'; }
+[[ ! -e "$units/magnus-exec-$ours_one.service" ]] && grep -q "^systemctl stop -- magnus-exec-$ours_one.service$" "$log" || { cat "$temporary/out" >&2; fail 'The command units of an agent in an unresolved directory were not stopped'; }
+jq -e 'any(.removed[]; test("1 Magnus command units")) and all(.kept[]; .code!="other-command-units")' "$temporary/out" >/dev/null || { cat "$temporary/out" >&2; fail 'The units of an agent in an unresolved directory were reported as another agent'"'"'s'; }
+rm -f -- "$units"/*
+
 # ---- What Hive did not create is never touched. ----
 untouched() { # WHAT
   [[ -f "$agent/.env" && -f "$MAGNUS_AGENT_UNIT" && -d "$agent-artifacts" ]] || fail "$1: the agent, its unit or its packages were removed"

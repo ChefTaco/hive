@@ -311,7 +311,9 @@ Guided access changes product environment files only when they are still the rev
 fresh installation's initializer records them in `<directory>/config/.initializer/receipt.json`;
 a migrated installation gets the same record, marked `"source": "migrate-native"`, over the
 product environment files (`config/*.env` and `config/*/*.env`), the **configuration baseline**.
-Cutover records it once the serving checks pass. The other configuration writers (memory
+Cutover records it once the serving checks pass, unless the browser issuer is not the console's
+(`https://<console>/api/oathweave`): guided access cannot sign in with another issuer, so cutover
+then records none and says why. The other configuration writers (memory
 credentials, audit collection, browser sign-in, `add`, `refresh-memory-token`, upgrades) keep it
 current when they change a file it lists. Paths that need a fresh installation, the Ardent node
 review and `tls-refresh` of a fresh console certificate, still refuse it.

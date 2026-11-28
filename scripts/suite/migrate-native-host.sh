@@ -1087,7 +1087,16 @@ action_baseline() {
   fi
   if [[ "$mode" == adopt ]]; then
     [[ "$existing" == null ]] || { jq -c '{adopted:true,recordedBy,recordedAt}' <<< "$existing"; return; }
-    [[ "$issuer" == "$console" ]] || die "Guided administrator access signs in with the console's issuer $console, but this installation's browser issuer is ${issuer:-unset}; nothing was recorded"
+  fi
+  # Guided access is the baseline's purpose, and it cannot sign in with another issuer: cutover
+  # then records none (and completes), adoption refuses.
+  if [[ "$issuer" != "$console" ]]; then
+    [[ "$mode" == cutover ]] || die "Guided administrator access signs in with the console's issuer $console, but this installation's browser issuer is ${issuer:-unset}; nothing was recorded"
+    log "No configuration baseline was recorded: guided administrator access signs in with the console's issuer $console, but this installation's browser issuer is ${issuer:-unset}, so admin-access setup is not available here"
+    jq -nc --arg issuer "$issuer" --arg console "$console" '{adopted:false,reason:"browser-issuer",browserIssuer:$issuer,consoleIssuer:$console}'
+    return
+  fi
+  if [[ "$mode" == adopt ]]; then
     [[ "$(jq -r '.adminAccess.baseline.filesSHA256 // ""' <<< "$input")" == "$digest" ]] || die 'The environment files changed since the preview; nothing was recorded. Review them again'
   fi
   install -d -m 700 "$directory/config/.initializer"

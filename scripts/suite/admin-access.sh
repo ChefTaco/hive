@@ -52,6 +52,10 @@ hive_admin_access() (
   [[ "$command" != status ]] || resolve_mode=status
   account=$(hive_admin_access_action "$identity_host" "$resolve_mode" "$request") || hive_die 'The exact administrator account could not be resolved; setup needs an active, unlocked account. Retained receipts are preserved'
   identity=$(jq -ce .identity <<< "$account"); terminal_included=$(jq -r '.terminalPermissionAfterSetup // false' <<< "$account")
+  # A migrated installation keeps its native browser issuer; the hosts accept only the console's.
+  if [[ "$migrated" == true && $(jq -r .issuer <<< "$identity") != "$(jq -r .origin "$HIVE_CONFIG")/api/oathweave" ]]; then
+    hive_die "Guided administrator access signs in with the console's issuer $(jq -r .origin "$HIVE_CONFIG")/api/oathweave, but this installation's browser issuer is $(jq -r .issuer <<< "$identity"); see deployment/MIGRATE_NATIVE.md#administrator-access"
+  fi
   request=$(jq -nc --arg username "$username" --argjson identity "$identity" '{username:$username,identity:$identity}')
   mapfile -t products < <(jq -r '.components|keys[]|select(IN("emberpath","hivemem","hiveskills","magnus","magnus-gateway","cindertrace","chattermost","embermend","embermend-worker","ardentstudio"))' "$HIVE_CONFIG")
   ((${#products[@]})) || hive_die 'This installation has no product access to configure'
