@@ -109,11 +109,17 @@ if placed oathweave; then
   jq -e 'type=="object"' <<< "$policies" >/dev/null 2>&1 || die "IAM_BROWSER_CLIENT_POLICIES in $oathweave is not a JSON object; fix it by hand first"
   reviewed=$(jq -c '.policies // {}' <<< "$request")
   jq -e 'type=="object" and all(to_entries[]; (.key|test("^hivexui-[a-z][a-z0-9-]{0,47}$")) and (.value.audience|type=="string") and (.value.permissions|type=="array" and length>0))' <<< "$reviewed" >/dev/null || die 'Invalid reviewed policies'
-  added=$(jq -c --argjson current "$policies" 'to_entries|map(select($current[.key]==null)|.key)' <<< "$reviewed")
+  # A policy an earlier release reviewed (same audience, exactly its permissions) is Hive's own and
+  # becomes the current reviewed one; any other difference was made by hand and is kept.
+  superseded=$(jq -c '.superseded // {}' <<< "$request")
+  jq -e 'type=="object" and all(.[]; type=="array" and all(.[]; type=="array" and all(.[]; type=="string")))' <<< "$superseded" >/dev/null || die 'Invalid superseded policies'
+  added=$(jq -c --argjson current "$policies" --argjson superseded "$superseded" 'to_entries|map(.key as $id|select($current[$id]==null or
+    ($current[$id].audience==.value.audience and ($current[$id].permissions|unique)!=(.value.permissions|unique) and
+     any(($superseded[$id] // [])[]; unique==($current[$id].permissions|unique))))|$id)' <<< "$reviewed")
   while IFS= read -r id; do
     [[ -n "$id" ]] || continue
     note "The $id policy in IAM_BROWSER_CLIENT_POLICIES is kept as it is; it differs from the reviewed one"
-  done < <(jq -r --argjson current "$policies" 'to_entries[]|select($current[.key]!=null and ($current[.key].audience!=.value.audience or ($current[.key].permissions|unique)!=(.value.permissions|unique)))|.key' <<< "$reviewed")
+  done < <(jq -r --argjson current "$policies" --argjson added "$added" 'to_entries[]|select($current[.key]!=null and (.key as $id|$added|index($id)|not) and ($current[.key].audience!=.value.audience or ($current[.key].permissions|unique)!=(.value.permissions|unique)))|.key' <<< "$reviewed")
   if [[ "$added" != '[]' ]]; then
     values=$(jq -c --argjson policies "$policies" --argjson reviewed "$reviewed" --argjson added "$added" '.+{IAM_BROWSER_CLIENT_POLICIES:($policies+($reviewed|with_entries(select(.key as $id|$added|index($id))))|tojson)}' <<< "$values")
   fi

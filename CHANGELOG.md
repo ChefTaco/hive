@@ -117,6 +117,19 @@ All notable changes to this project are documented in this file. The format is b
   Journaled like `add`. Data, configuration and backups stay; `--purge` deletes the product's
   data, configuration and secrets after the operator types the product name. A product another
   installed product needs is refused, and so is a product `migrate-native` brought.
+- Cindertrace's Magnus inventory. Install and upgrade, wherever the suite runs Cindertrace and
+  Magnus, generate an inventory bearer once on Cindertrace's host and set Cindertrace's
+  `MAGNUS_INVENTORY_URL` and `MAGNUS_INVENTORY_TOKEN` and Magnus's
+  `SECURITY_INVENTORY_TOKEN_SHA256` (only the digest), so Cindertrace lists fleet nodes and joins
+  cases by a node's ID, name, host name and address. With an external Magnus the digest is added
+  to `config/.initializer/external-magnus.env` for the operator. A bearer configured by hand, in
+  either product, is kept. See
+  [Cindertrace's Magnus inventory](deployment/FULL.md#cindertraces-magnus-inventory).
+- The HiveXUI Embermend browser client lists `embermend:jobs:recover` (an operator reads a job's
+  retained outcome without the wider `recover`) for a release pinning an Embermend after 0.6.1.
+  Fresh setup writes it; `console-clients add` (and `post-upgrade`) widens a
+  `hivexui-embermend` policy that is exactly the one an earlier release wrote, and keeps one
+  changed by hand, as before.
 
 - Guided administrator access (`admin-access setup`) on installations moved with `migrate-native`.
   Cutover now records a configuration baseline equivalent to a fresh initializer's receipt

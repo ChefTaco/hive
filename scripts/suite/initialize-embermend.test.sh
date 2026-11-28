@@ -65,4 +65,17 @@ for change in 'del(.components.magnus.embermendProtocol) | .components.magnus.ve
   if "$ROOT/hive.sh" plan --config "$temporary/config.json" --manifest "$temporary/no-bridge.json" --trust-key "$temporary/publisher.pub" > "$temporary/no-bridge.log" 2>&1; then fail 'Missing/unsupported bridge declaration passed'; fi
   grep -q 'compatible Magnus' "$temporary/no-bridge.log" || fail 'Bridge mismatch did not fail at compatibility admission'
 done
+# The HiveXUI Embermend client lists embermend:jobs:recover only for an Embermend after 0.6.1.
+jobs_recover() { # CONFIG: the permission in the bootstrap client and the browser policy
+  jq -e '.clients[]|select(.id=="hivexui-embermend")|.permissions|index("embermend:jobs:recover")!=null' "$1/oathweave/suite-bootstrap.json" >/dev/null &&
+  sed -n 's/^IAM_BROWSER_CLIENT_POLICIES=//p' "$1/oathweave.env" | jq -e '."hivexui-embermend".permissions|index("embermend:jobs:recover")!=null' >/dev/null
+}
+for version in 0.6.1 0.7.0; do
+  jq --arg v "$version" '.components.embermend.version=$v' "$temporary/release.json" > "$temporary/embermend-$version.json"
+  openssl pkeyutl -sign -inkey "$temporary/publisher.key" -rawin -in "$temporary/embermend-$version.json" -out "$temporary/embermend-$version.json.sig"
+  jq --arg old "$temporary/install" --arg new "$temporary/jobs-$version" 'walk(if type=="string" then (split($old)|join($new)) else . end)' "$temporary/config.json" > "$temporary/jobs-$version.json"
+  "$ROOT/hive.sh" init --config "$temporary/jobs-$version.json" --manifest "$temporary/embermend-$version.json" --trust-key "$temporary/publisher.pub" --non-interactive --yes > "$temporary/jobs-$version.log" 2>&1 || { cat "$temporary/jobs-$version.log" >&2; fail "Setup with Embermend $version failed"; }
+done
+! jobs_recover "$temporary/jobs-0.6.1/config" || fail 'Embermend 0.6.1 got embermend:jobs:recover'
+jobs_recover "$temporary/jobs-0.7.0/config" || fail 'An Embermend after 0.6.1 lacks embermend:jobs:recover'
 printf 'Embermend initialization, idempotence and compatibility checks passed.\n'

@@ -1184,17 +1184,47 @@ host. The collector cannot read the host's Tailscale daemon; for `tailscale`, gi
 credential and tokens from its environment; the environment file is owner-only and lives in the
 installation's configuration, like every product's.
 
+### Cindertrace's Magnus inventory
+
+Cindertrace reads Magnus's node inventory (`GET /api/v1/security-integration/inventory`) to list
+fleet nodes as targets and to join cases by a node's ID, name, host name and address: a Wazuh
+alert on the host name, an Embermend finding on the node ID and an IDS alert on the address then
+share one case. From the next release, install and upgrade configure it wherever the suite runs
+Cindertrace and Magnus:
+
+- a bearer of 64 hex characters is generated once on Cindertrace's host
+  (`config/.credentials/cindertrace-magnus-inventory`, owner-only) and never printed or rotated;
+- Cindertrace gets `MAGNUS_INVENTORY_URL` (Magnus's inventory route on its internal endpoint, or
+  its distributed HTTPS endpoint) and `MAGNUS_INVENTORY_TOKEN` in `config/cindertrace.env`;
+- Magnus gets only its SHA-256, `SECURITY_INVENTORY_TOKEN_SHA256`, in `config/magnus.env`.
+
+Upgrading an existing installation adds them, and the upgrade recreates both services. Every
+Cindertrace and Magnus release reads these settings. A bearer configured by hand is kept: when
+Cindertrace already has `MAGNUS_INVENTORY_TOKEN`, or Magnus already accepts another
+`SECURITY_INVENTORY_TOKEN_SHA256`, nothing is changed and a note says so. Placements Hive cannot
+reach (Magnus on another host without an HTTPS endpoint, or an environment file outside the
+installation directory) are left out with a note. Cindertrace's API reports the inventory sync
+under its status (`unconfigured`, `healthy`, `degraded`, `error`).
+
+With an [external Magnus](#external-magnus), Cindertrace is given the external Magnus's inventory
+route, and the digest is added to `config/.initializer/external-magnus.env` on the identity host;
+the command says when it changed. Add `SECURITY_INVENTORY_TOKEN_SHA256` from there to that
+Magnus's environment and restart it (step 4 below); until then the sync reports an error.
+
 ### Cindertrace and an external Magnus
 
-With an [external Magnus](#external-magnus), setup does not connect Cindertrace and Magnus; set
-these entries by hand. Cindertrace reads Magnus's node inventory, Magnus reads Cindertrace's case
+With an [external Magnus](#external-magnus), setup does not connect Cindertrace and Magnus beyond
+[the inventory](#cindertraces-magnus-inventory); set these entries by hand. Cindertrace reads
+Magnus's node inventory, Magnus reads Cindertrace's case
 summary and links to its pages, and Magnus exports its observations as a collector. The examples
 use `/opt/hive` as the installation directory, `https://console.example.com` as the console origin
 and `https://magnus.example.com:4000` as the external Magnus.
 
 1. **Two tokens**, each of 64 hex characters (`openssl rand -hex 32`), and their SHA-256 digests
    (`printf '%s' "$token" | sha256sum | cut -d ' ' -f1`): one for the inventory and one for the
-   summary. Each side holds one token and the other side holds only its digest.
+   summary. Each side holds one token and the other side holds only its digest. From the next
+   release install and upgrade set up the inventory token and its digest for you (see
+   [the inventory](#cindertraces-magnus-inventory)); skip the inventory lines below then.
 2. **Cindertrace** (`config/cindertrace.env` on the Cindertrace host, owner-only):
 
    ```text

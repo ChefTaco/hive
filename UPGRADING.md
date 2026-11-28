@@ -28,6 +28,14 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Cindertrace's Magnus inventory (next release)
+
+Upgrading an installation that runs Cindertrace and Magnus configures Cindertrace's Magnus inventory
+and recreates both; nothing to do. With an external Magnus, the upgrade prints where the new
+`SECURITY_INVENTORY_TOKEN_SHA256` entry is: add it to that Magnus's environment and restart it, or
+Cindertrace reports its inventory sync as failing. If you set up the inventory by hand before, it is
+kept. See [Cindertrace's Magnus inventory](deployment/FULL.md#cindertraces-magnus-inventory).
+
 ## Adding and removing products (next release)
 
 `hive.sh add` now also adds `magnus` (with `--agent-port PORT` for the host agent port),

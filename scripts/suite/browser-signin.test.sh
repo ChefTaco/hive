@@ -213,4 +213,28 @@ backup=$(find "$config/.browser-signin" -mindepth 1 -maxdepth 1 -type d)
 [[ -f "$backup/oathweave.env" && -f "$backup/changes.json" ]] || fail 'The unhealthy restart left no backup'
 # Without an initialization record (a migrated installation) none is kept or named.
 [[ ! -e "$backup/initializer-receipt.json" ]] && jq -e 'has("initializer")|not' "$backup/changes.json" >/dev/null || fail 'An initialization record was named where none exists'
-printf 'Passed: browser sign-in settings added only where missing, in the file Oathweave reads, with operator keys kept, check read-only, changed services recreated, the active pin moved only when unchanged, and inconsistencies named.\n'
+# ---- 6. A release with Embermend's jobs:recover widens Hive's own earlier Embermend policy ----
+setup "$config/oathweave.env"
+jq --arg directory "$directory" '.components.embermend={host:"control",envFile:($directory+"/config/embermend.env"),configDirectory:($directory+"/config/embermend")}' "$temporary/config.json" > "$temporary/next.json"; mv "$temporary/next.json" "$temporary/config.json"
+earlier=$(reviewed)
+jq -e '."hivexui-embermend".permissions|index("embermend:jobs:recover")|not' <<< "$earlier" >/dev/null || fail 'A release without the permission lists embermend:jobs:recover'
+{ printf "IAM_BROWSER_ISSUER=%s\nIAM_BROWSER_CLIENT_POLICIES=%s\n" "$issuer" "$earlier"
+  printf "IAM_BROWSER_AUTHORIZATION_URL=%s/auth/authorize\nIAM_BROWSER_API_BASE_URL=%s/api/oathweave\n" "$origin" "$origin"; } > "$config/oathweave.env"
+printf 'EMBERPATH_PASSWORD_RELAY=false\n' >> "$config/emberpath.env"
+chmod 600 "$config"/*.env; printf '%s\n' "$earlier" > "$HIVE_TEST_RUNNING"; pin
+for version in 0.6.1 0.7.0; do jq -n --arg v "$version" '{components:{embermend:{version:$v}}}' > "$temporary/embermend-$version.json"; done
+settings() { # MODE MANIFEST
+  (source "$ROOT/scripts/suite/controller.sh"; source "$ROOT/scripts/suite/console-clients.sh"
+   HIVE_ROOT=$ROOT HIVE_CONFIG=$temporary/config.json HIVE_MANIFEST=$2 HIVE_ID=example-suite HIVE_VERSION=0.1.0; hive_console_clients_settings "$1")
+}
+jq -e 'all(.[]; .changes==[])' <<< "$(settings check "$temporary/embermend-0.6.1.json")" >/dev/null || fail 'Embermend 0.6.1 widened the policy'
+result=$(settings check "$temporary/embermend-0.7.0.json")
+jq -e '.[0].changes[0].policies==["hivexui-embermend"] and (.[0].kept|all(test("hivexui-embermend")|not))' <<< "$result" >/dev/null || fail "The earlier Embermend policy is not widened: $result"
+settings apply "$temporary/embermend-0.7.0.json" > /dev/null 2>&1 || fail 'The widened policy was not applied'
+value "$config/oathweave.env" IAM_BROWSER_CLIENT_POLICIES | jq -e --argjson earlier "$earlier" '."hivexui-embermend".permissions==($earlier."hivexui-embermend".permissions+["embermend:jobs:recover"]) and del(."hivexui-embermend")==($earlier|del(."hivexui-embermend"))' >/dev/null || fail 'The Embermend policy is not the reviewed one with jobs:recover'
+# A policy changed by hand is kept and named.
+jq -c '."hivexui-embermend".permissions=["embermend:read"]' <<< "$earlier" > "$temporary/hand.json"
+sed -i "s#^IAM_BROWSER_CLIENT_POLICIES=.*#IAM_BROWSER_CLIENT_POLICIES=$(cat "$temporary/hand.json")#" "$config/oathweave.env"
+result=$(settings check "$temporary/embermend-0.7.0.json")
+jq -e 'all(.[]; .changes==[]) and any(.[].kept[]; test("hivexui-embermend policy .* is kept"))' <<< "$result" >/dev/null || fail "A hand-set Embermend policy was replaced: $result"
+printf 'Passed: browser sign-in settings added only where missing, in the file Oathweave reads, with operator keys kept, check read-only, changed services recreated, the active pin moved only when unchanged, the earlier Embermend policy Hive wrote widened with jobs:recover, and inconsistencies named.\n'

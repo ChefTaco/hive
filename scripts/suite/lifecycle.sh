@@ -169,6 +169,8 @@ hive_lifecycle() {
   case "$operation" in install|upgrade) hive_memory_credential_provision;; esac
   # Cindertrace collects the suite audit exports with Oathweave clients declared the same way.
   case "$operation" in install|upgrade) hive_audit_collection_provision;; esac
+  # Cindertrace reads Magnus's node inventory with a bearer generated the same way.
+  case "$operation" in install|upgrade) hive_security_inventory_provision;; esac
   case "$operation" in upgrade|rollback) hive_registry_refresh_ingress;; esac
   case "$operation" in install|upgrade|rollback|adopt|rehearse) hive_doctor;; *) hive_registry_preflight;; esac
   case "$operation" in

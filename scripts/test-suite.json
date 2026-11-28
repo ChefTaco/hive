@@ -21,6 +21,7 @@
     {"run": ["bash", "scripts/suite/memory-identity.test.sh"]},
     {"run": ["bash", "scripts/suite/memory-identity-retry.test.sh"]},
     {"run": ["bash", "scripts/suite/audit-collection.test.sh"]},
+    {"run": ["bash", "scripts/suite/security-inventory.test.sh"]},
     {"run": ["bash", "scripts/suite/cindertrace.test.sh"]},
     {"run": ["bash", "scripts/suite/add-product.test.sh"]},
     {"run": ["bash", "scripts/suite/product-files-host.test.sh"]},

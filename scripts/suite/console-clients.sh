@@ -15,19 +15,27 @@
 
 # Every HiveXUI browser client of this installation's products, as fresh setup declares it. With
 # the gateway's terminal grant, Magnus's client carries magnus:terminal.
+# With an Embermend later than 0.6.1 (hive_embermend_jobs_recover), Embermend's carries
+# embermend:jobs:recover.
 hive_console_clients_reviewed() {
-  jq -c '(.components["magnus-gateway"]!=null and .bootstrap.magnusGateway.grantTerminalToInitialOperator==true) as $terminal |
+  jq -c --argjson jobsRecover "$(if declare -F hive_embermend_jobs_recover >/dev/null && hive_embermend_jobs_recover; then printf true; else printf false; fi)" '(.components["magnus-gateway"]!=null and .bootstrap.magnusGateway.grantTerminalToInitialOperator==true) as $terminal |
     (if .components.oathweave then [{id:"hivexui-oathweave",audience:"oathweave",permissions:["iam:users:read","iam:users:write","iam:users:delete","iam:roles:read","iam:roles:write","iam:sa:read","iam:sa:write","iam:sa:delete","iam:clients:read","iam:clients:write","iam:sessions:revoke","iam:audit:read","iam:system:login","iam:policy:write"],core:true}] else [] end) +
     (if .components.emberpath then [{id:"hivexui-emberpath",audience:"emberpath",permissions:["router:providers:read","router:providers:write","router:routing:read","router:routing:write","router:testing:read","router:testing:write","router:keys:read","router:keys:write","router:settings:read","router:settings:write","router:admin:read","router:admin:write"],core:true}] else [] end) +
     (if .components.hivemem then [{id:"hivexui-hivemem",audience:"hivemem",permissions:["hivemem:admin:all"],core:true}] else [] end) +
     (if .components.hiveskills then [{id:"hivexui-hiveskills",audience:"hiveskills",permissions:["hiveskills:admin"],core:true}] else [] end) +
     (if .components.chattermost then [{id:"hivexui-chattermost",audience:"chattermost",permissions:["chattermost:session"],core:true}] else [] end) +
     (if .components.magnus or .external.magnus then [{id:"hivexui-magnus",audience:"magnus",permissions:(["magnus:view","magnus:operate","magnus:admin"]+(if $terminal then ["magnus:terminal"] else [] end))}] else [] end) +
-    (if .components.embermend then [{id:"hivexui-embermend",audience:"embermend",permissions:["embermend:read","embermend:evidence","embermend:assess","embermend:prepare","embermend:propose","embermend:publish-explanation","embermend:ingest","embermend:policy"]}] else [] end) +
+    (if .components.embermend then [{id:"hivexui-embermend",audience:"embermend",permissions:(["embermend:read","embermend:evidence","embermend:assess","embermend:prepare","embermend:propose","embermend:publish-explanation","embermend:ingest","embermend:policy"]+(if $jobsRecover then ["embermend:jobs:recover"] else [] end))}] else [] end) +
     (if .components.cindertrace then [{id:"hivexui-cindertrace",audience:"cindertrace",permissions:["cindertrace:view","cindertrace:investigate","cindertrace:admin"]}] else [] end) +
     (if .components.ardentstudio then [{id:"hivexui-ardentstudio",audience:"ardentstudio",permissions:["ardentstudio:projects:read","ardentstudio:projects:write","ardentstudio:templates:read","ardentstudio:templates:write","ardentstudio:review:write","ardentstudio:agents:admin"]}] else [] end) +
     # The Hive Registry inventory view (Registry 1.4.0).
     (if .components["hive-registry"] then [{id:"hivexui-registry",audience:"hive-registry",permissions:["registry:inventory"],core:true}] else [] end)' "$HIVE_CONFIG"
+}
+
+# Reviewed policies an earlier release declared, which step 1 widens to the current reviewed one:
+# a running policy equal to one of them was written by Hive, not by hand.
+hive_console_clients_superseded() {
+  jq -c '{} + (if .components.embermend then {"hivexui-embermend":[["embermend:read","embermend:evidence","embermend:assess","embermend:prepare","embermend:propose","embermend:publish-explanation","embermend:ingest","embermend:policy"]]} else {} end)' "$HIVE_CONFIG"
 }
 
 # The clients step 2 creates. Fresh setup and migrate-native create the core ones (and add creates
@@ -57,7 +65,7 @@ hive_console_clients_settings() { # MODE
   issuer=$(jq -r '.nativeMigration.browserIssuer // (.origin+"/api/oathweave")' "$HIVE_CONFIG")
   policies=$(hive_console_clients_reviewed | jq -c 'map({key:.id,value:{audience,permissions}})|from_entries')
   while IFS= read -r host; do
-    request=$(jq -nc --arg mode "$mode" --arg issuer "$issuer" --argjson policies "$policies" '{mode:$mode,issuer:$issuer,policies:$policies}')
+    request=$(jq -nc --arg mode "$mode" --arg issuer "$issuer" --argjson policies "$policies" --argjson superseded "$(hive_console_clients_superseded)" '{mode:$mode,issuer:$issuer,policies:$policies,superseded:$superseded}')
     result=$(HIVE_HOST_ACTION=browser-signin HIVE_BROWSER_SIGNIN_INPUT=$request hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/ownership-host.sh" "$HIVE_ROOT/scripts/suite/input-artifacts-host.sh" "$HIVE_ROOT/scripts/suite/browser-signin-host.sh")" | grep '^{' | tail -1) ||
       { printf 'The browser sign-in settings on %s could not be %s; see the reason above.\n' "$host" "$([[ "$mode" == check ]] && printf read || printf applied)" >&2; return 1; }
     jq -e '(.changes|type=="array") and (.problems|type=="array") and (.kept|type=="array")' <<< "$result" >/dev/null 2>&1 || { printf '%s did not report its browser sign-in settings.\n' "$host" >&2; return 1; }
