@@ -354,6 +354,21 @@ describe('Hive Registry API', () => {
       assert.equal((await sync(unprefixed)).status, 422, 'A capability without a browser prefix');
       assert.equal((await call('GET', '/v1/history', { token: readToken })).body.entries.length, 0);
     });
+    it('refuses console paths and browser prefixes a browser would read as another host', async () => {
+      for (const path of ['//evil.example.com', '//evil.example.com/api', '/\\evil.example.com', '//']) {
+        for (const field of ['browserPrefix', 'consolePath']) {
+          const body = offering() as any;
+          body.installed.find((item: any) => item.id === 'emberpath').connection[field] = path;
+          assert.equal((await sync(body)).status, 422, `${field} ${path}`);
+        }
+        assert.equal(registryConnectionSchema.safeParse({ id: 'emberpath', consolePath: path, browserPrefix: null, nativeApis: {}, documentation: null }).success, false, path);
+        assert.equal(registryConnectionSchema.safeParse({ id: 'emberpath', consolePath: null, browserPrefix: path, nativeApis: {}, documentation: null }).success, false, path);
+      }
+      for (const path of ['/', '/api/proser', '/proser/app']) {
+        assert.equal(registryConnectionSchema.safeParse({ id: 'emberpath', consolePath: path, browserPrefix: path, nativeApis: {}, documentation: null }).success, true, path);
+      }
+      assert.equal((await call('GET', '/v1/history', { token: readToken })).body.entries.length, 0);
+    });
     it('carries capabilities for external uses and externally managed products', async () => {
       const body = offering() as any;
       body.installed.push({ id: 'not-selected', status: 'external', connection: { consolePath: '/fleet', browserPrefix: '/api/magnus', nativeApis: {}, internalEndpoints: { api: 'https://magnus.example.com:4000' }, capabilities: events } });
