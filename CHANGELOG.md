@@ -49,6 +49,22 @@ All notable changes to this project are documented in this file. The format is b
   their contracts reclassifies from machine to browser. They answered 404 at the ingress. The
   Caddyfile is part of the controller, so this changes the controller digest, not an image.
 
+### Changed
+
+- Scheduled off-host copies. With `"retention": {"backup": {"copy": {"to": DESTINATION}}}` the
+  daily run exports each scheduled backup to a directory on the controller machine (such as a
+  mounted share) or `USER@HOST:/PATH` over SSH, optionally encrypted (`encrypt`, an age recipient),
+  and with `keep` keeps the newest verified copies there, removing only older scheduled copies of
+  this installation by the files their manifest lists. Hive uses the controller account's own SSH
+  keys and known hosts and never creates a credential; `backups schedule enable` checks the
+  destination and `status` shows the copy rule. See
+  [scheduled off-host copies](deployment/BACKUPS.md#scheduled-off-host-copies).
+- `backups export` writes each copy as `NAME.partial`, reads every file back where it landed and
+  compares it with what was sent, and only then renames it; a copy that fails is removed. It
+  refuses unsafe destinations: a symbolic link, a directory another account owns or any account
+  may write, the system's own trees and the installation's own directories. See
+  [off-host copies](deployment/BACKUPS.md#off-host-copies).
+
 ### Added
 
 - `hive.sh add` adds `magnus` (with its PostgreSQL and Redis, and with `--agent-port PORT` the host
