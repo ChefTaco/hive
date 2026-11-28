@@ -131,7 +131,7 @@ npm run scan:secrets
 npm run check:private
 ```
 
-CI also runs `npm run build`, `npm run scripts:check`, `npm run tls:check`,
+CI also runs `npm run build`, `npm run scripts:check`, `npm run tls:check`, `npm run actions:check`,
 `npm run audit:production` and the ingress round trips (`npm run test:suite:ingress`, which needs
 Docker). The `test:suite:*` round trips are slower and need Docker; run the ones your change
 touches.

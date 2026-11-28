@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Security
+
+- CI enforces immutable pins in every workflow: `npm run actions:check`
+  (`scripts/check-action-pins.sh`, run by Hive CI) fails on a third-party Action not pinned by
+  its full commit SHA with a `# vX.Y.Z` comment, or on a `docker://` action or job container image
+  not pinned by digest. Every workflow, the publish jobs included, already met it.
+
 ### Fixed
 
 - The pre-push hook also skips commits the push target already has when the remote branch
@@ -37,6 +44,11 @@ All notable changes to this project are documented in this file. The format is b
   `DRAIN_EVIDENCE_UNAVAILABLE` (`supervisor-unverified`) until they were stopped by hand. Only units
   whose worker runs from that agent's directory go (resolved as the agent resolves it, so
   `/opt/./magnus-agent` is still its own); other `magnus-exec` units stay and are reported.
+- Release contracts: a suite pinning HiveSkills 1.12.0 or later declares its storage format
+  `hiveskills-managed-format-6` (from `hiveskills-managed-format-5`), so the upgrade runs
+  HiveSkills's `migrate` with `--allow-migrations` instead of HiveSkills refusing to start, and a
+  code-only rollback to a release on format-5 is refused (HiveSkills 1.12.0 refuses that
+  downgrade). Releases pinning older HiveSkills are unchanged.
 - Removing the Magnus host agent (`uninstall`, `uninstall --purge`, `magnus-agent remove`) stops
   before deleting anything when systemctl cannot list the agent's command units (`list-units` or
   `show` fails), or when one of them is still loaded after it was stopped and reset. A failed
