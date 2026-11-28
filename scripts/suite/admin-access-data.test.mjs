@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { Readable } from 'node:stream';
-import { planAdminAccess, validateIdentity, adminAccessDataCLI, EMBERMEND_ADMIN_PERMISSIONS } from './admin-access-data.mjs';
+import { planAdminAccess, validateIdentity, adminAccessDataCLI, EMBERMEND_ADMIN_PERMISSIONS, EMBERMEND_JOBS_RECOVER } from './admin-access-data.mjs';
 
 const issuer = 'https://identity.example.com/api/oathweave';
 const identity = { issuer, subject: 'new-person-subject', username: 'alice', email: 'alice@example.com', displayName: 'Alice Example' };
@@ -129,6 +129,44 @@ test('Embermend API and worker receive initializer permissions and no applicatio
   assert(!EMBERMEND_ADMIN_PERMISSIONS.some(permission => /execute|approve|dispatch|remediat/.test(permission)));
   input.environments['embermend-worker'].EMBERMEND_IDENTITY_GRANTS = '[]';
   refusal(input, 'ADMIN_ACCESS_PAIRED_POLICY_MISMATCH');
+});
+
+test('Embermend 0.7.0: the operator grant carries jobs:recover, an earlier one is widened, and repeats never conflict', () => {
+  const scope = installation => ({ installationId: installation, applicationIds: [], targetIds: [] });
+  const fresh = fixture(); fresh.embermendJobsRecover = true;
+  const planned = planAdminAccess(fresh);
+  const operator = JSON.parse(planned.environments.embermend.EMBERMEND_IDENTITY_GRANTS).at(-1);
+  assert.deepEqual(operator.permissions, [...EMBERMEND_ADMIN_PERMISSIONS, EMBERMEND_JOBS_RECOVER]);
+  assert.equal(planned.environments.embermend.EMBERMEND_IDENTITY_GRANTS, planned.environments['embermend-worker'].EMBERMEND_IDENTITY_GRANTS);
+  // The grant an earlier release wrote is widened in place, in the API and the worker alike.
+  const earlier = { subject: identity.subject, kind: 'operator', permissions: [...EMBERMEND_ADMIN_PERMISSIONS], scope: scope(fresh.installation) };
+  const upgraded = fixture(); upgraded.embermendJobsRecover = true;
+  for (const component of ['embermend', 'embermend-worker']) {
+    upgraded.environments[component].EMBERMEND_IDENTITY_GRANTS = JSON.stringify([...JSON.parse(upgraded.environments[component].EMBERMEND_IDENTITY_GRANTS), earlier]);
+  }
+  const widened = planAdminAccess(upgraded);
+  for (const component of ['embermend', 'embermend-worker']) {
+    const rows = JSON.parse(widened.environments[component].EMBERMEND_IDENTITY_GRANTS);
+    assert.deepEqual(rows.find(row => row.subject === identity.subject).permissions, [...EMBERMEND_ADMIN_PERMISSIONS, EMBERMEND_JOBS_RECOVER]);
+    assert.deepEqual(rows.filter(row => row.subject !== identity.subject), JSON.parse(upgraded.environments[component].EMBERMEND_IDENTITY_GRANTS).filter(row => row.subject !== identity.subject));
+  }
+  // A repeat on the widened grant, with or without the permission in the release, changes nothing.
+  for (const jobsRecover of [true, false, undefined]) {
+    const again = structuredClone(upgraded); again.environments = structuredClone(widened.environments);
+    if (jobsRecover === undefined) delete again.embermendJobsRecover; else again.embermendJobsRecover = jobsRecover;
+    assert.equal(planAdminAccess(again).changes.filter(change => change.key === 'EMBERMEND_IDENTITY_GRANTS').length, 0);
+  }
+  // An earlier grant stays as it is for a release without the permission.
+  const older = structuredClone(upgraded); older.embermendJobsRecover = false;
+  assert.equal(planAdminAccess(older).changes.filter(change => change.key === 'EMBERMEND_IDENTITY_GRANTS').length, 0);
+  // A grant changed by hand is still the operator's.
+  const hand = structuredClone(upgraded);
+  for (const component of ['embermend', 'embermend-worker']) {
+    hand.environments[component].EMBERMEND_IDENTITY_GRANTS = JSON.stringify(JSON.parse(hand.environments[component].EMBERMEND_IDENTITY_GRANTS).map(row => row.subject === identity.subject ? { ...row, permissions: ['read'] } : row));
+  }
+  refusal(hand, 'ADMIN_ACCESS_EXISTING_POLICY_CONFLICT');
+  const invalid = fixture(); invalid.embermendJobsRecover = 'yes';
+  refusal(invalid, 'ADMIN_ACCESS_INPUT_INVALID');
 });
 
 test('a selected paired worker or gateway cannot be updated without its owning API', () => {

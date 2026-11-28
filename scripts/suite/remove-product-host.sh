@@ -102,6 +102,16 @@ case "$action" in
           shrink "$file" MAGNUS_OATHWEAVE_IDENTITIES_JSON '[]' array 'map(select(.subject!=$studio))' --arg studio "$studio_magnus_client"
         done;;
       embermend) shrink "$magnus" MAGNUS_EMBERMEND_GRANTS_JSON '{}' object 'del(.embermend)';;
+      magnus)
+        # Cindertrace's Magnus inventory (security-inventory.sh) and the HiveSkills registry's
+        # Magnus executor client: both name only this Magnus. The bearer file stays, so an add of
+        # Magnus later reuses it.
+        cinder=$(envfile cindertrace)
+        if [[ -n "$cinder" && -f "$cinder" ]] && grep -qE '^MAGNUS_INVENTORY_(URL|TOKEN)=' -- "$cinder"; then
+          edit "$cinder" '{"MAGNUS_INVENTORY_URL":null,"MAGNUS_INVENTORY_TOKEN":null}'
+        fi
+        shrink "$oathweave" IAM_MACHINE_CLIENT_POLICIES '{}' object 'del(.["hiveskills-magnus-executor"])'
+        shrink "$oathweave" IAM_MACHINE_CLIENT_SECRETS '{}' object 'del(.["hiveskills-magnus-executor"])';;
       magnus-gateway)
         # As fresh setup writes Magnus without a gateway; the web terminal permission goes too.
         if [[ -n "$magnus" && -f "$magnus" ]]; then edit "$magnus" '{"FLEET_GATEWAY_URL":null,"FLEET_GATEWAY_TOKEN_SHA256":null,"RESOURCE_ENROLLMENT_DASHBOARD_SECRET":null,"RESOURCE_ENROLLMENT_DASHBOARD_PARTICIPANT":"absent"}'; fi

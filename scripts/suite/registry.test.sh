@@ -225,7 +225,7 @@ cmp -s "$directory/config/ingress/Caddyfile" "$ROOT/deployment/Caddyfile" || fai
   # Adopt keeps its own local temporary directory, so the stubs write to their own paths.
   lifecycle_calls=$temporary/lifecycle-calls lifecycle_log=$temporary/lifecycle.log
   hive_doctor() { :; }; hive_stage() { :; }; hive_registry_provision() { :; }; hive_registry_refresh_ingress() { :; }; hive_registry_preflight() { :; }
-  hive_memory_credential_provision() { :; }; hive_audit_collection_provision() { :; }; hive_security_inventory_provision() { :; }; hive_initialize() { :; }; hive_install_summary() { :; }
+  hive_memory_credential_provision() { :; }; hive_audit_collection_provision() { :; }; hive_security_inventory_provision() { :; }; hive_embermend_grants_provision() { :; }; hive_initialize() { :; }; hive_install_summary() { :; }
   hive_checklist_prepare() { :; }; hive_checklist_report() { :; }; hive_native_begin_all() { :; }; hive_render() { printf '{}\n'; }; hive_transfer() { :; }
   hive_retention_after_upgrade() { :; }; hive_retention_schedule_after() { :; }
   hive_hold() { printf 'hold\n' >> "$lifecycle_calls"; exit 7; }

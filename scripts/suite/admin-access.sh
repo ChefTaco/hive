@@ -91,7 +91,8 @@ hive_admin_access() (
     jq -e --argjson hosts "$host_identities" '.hostIdentities==$hosts' <<< "$state" >/dev/null || hive_die 'An installation host identity changed; preserve the retained access operation'
   else state=$(jq -c --argjson hosts "$host_identities" '.hostIdentities=$hosts' <<< "$state"); request=$(jq -c --argjson state "$state" '.state=$state' <<< "$request"); fi
   plan=$(jq -nc --argjson state "$state" --arg installation "$HIVE_ID" --argjson components "$(printf '%s\n' "${products[@]}" | jq -Rsc 'split("\n")[:-1]')" --argjson environments "$environments" \
-    '{identity:$state.identity,installation:$installation,localIds:$state.localIds,components:$components,environments:$environments}')
+    --argjson jobsRecover "$(if hive_embermend_jobs_recover; then printf true; else printf false; fi)" \
+    '{identity:$state.identity,installation:$installation,localIds:$state.localIds,components:$components,environments:$environments,embermendJobsRecover:$jobsRecover}')
   result=$(hive_admin_access_action "$identity_host" preview "$(jq -c --argjson plan "$plan" '.+{plan:$plan}' <<< "$request")") || hive_die 'Existing product policy conflicts with this administrator; no account or grant was created'
   printf '\nAdministrator: %s (%s)\nIdentity: %s / %s\nProducts: %s\n' "$username" "$(jq -r .email <<< "$identity")" "$(jq -r .issuer <<< "$identity")" "$(jq -r .subject <<< "$identity")" "$(printf '%s ' "${products[@]}")"
   if [[ "$terminal_included" == true ]]; then printf "WEB TERMINAL: this installation's existing administrator roles include terminal access; the Magnus administrator link will enable it for this account, with the usual recent-authentication requirement.\n"; fi

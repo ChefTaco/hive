@@ -52,13 +52,21 @@ printf 'SECURITY_INGEST_ENABLED=false\nSECURITY_DISPATCH_ENABLED=false\n' > "$cf
 printf 'SECURITY_FUSION_MODE=off\nAPI_SECRET=fake-unchanged-magnus-secret\n' > "$cfg/magnus.env"
 chmod 600 "$cfg/"*.env
 jq -n --arg d "$cfg" '{schema:1,phase:"complete",files:{($d+"/cindertrace.env"):"stale",($d+"/magnus.env"):"stale"}}' > "$cfg/.initializer/receipt.json"
-hive_security_inventory_provision > "$temporary/provision.log" 2>&1 || { cat "$temporary/provision.log" >&2; fail 'Provisioning failed'; }
+# Every jq and openssl command line is recorded: the bearer must never appear in one (/proc/PID/cmdline).
+mkdir -p "$temporary/bin"
+for tool in jq openssl sha256sum cat; do
+  printf '#!/usr/bin/env bash\nprintf "%%s\\0" "$0" "$@" >> %q\nexec %q "$@"\n' "$temporary/argv.log" "$(command -v "$tool")" > "$temporary/bin/$tool"
+  chmod 700 "$temporary/bin/$tool"
+done
+PATH="$temporary/bin:$PATH" hive_security_inventory_provision > "$temporary/provision.log" 2>&1 || { cat "$temporary/provision.log" >&2; fail 'Provisioning failed'; }
 bearer_file="$cfg/.credentials/cindertrace-magnus-inventory"
 bearer=$(cat "$bearer_file")
 [[ "$bearer" =~ ^[0-9a-f]{64}$ && $(stat -c %a "$bearer_file") == 600 && $(stat -c %a "$cfg/.credentials") == 700 ]] || fail 'The inventory bearer is not a protected strong secret'
 [[ $(value "$cfg/cindertrace.env" MAGNUS_INVENTORY_URL) == https://magnus:4000/api/v1/security-integration/inventory && $(value "$cfg/cindertrace.env" MAGNUS_INVENTORY_TOKEN) == "$bearer" ]] || fail 'Cindertrace lacks the inventory URL or bearer'
 [[ $(value "$cfg/magnus.env" SECURITY_INVENTORY_TOKEN_SHA256) == "$(sha "$bearer")" ]] || fail 'Magnus lacks the bearer digest'
 if grep -qF "$bearer" "$temporary/provision.log" "$cfg/magnus.env"; then fail 'The bearer was printed or reached Magnus'; fi
+[[ -s "$temporary/argv.log" ]] || fail 'The command lines were not recorded'
+if grep -qaF "$bearer" "$temporary/argv.log"; then fail 'The bearer appeared in a command line'; fi
 grep -qx 'API_SECRET=fake-unchanged-magnus-secret' "$cfg/magnus.env" && grep -qx 'SECURITY_DISPATCH_ENABLED=false' "$cfg/cindertrace.env" || fail 'Another setting changed'
 for file in cindertrace.env magnus.env; do
   [[ $(stat -c %a "$cfg/$file") == 600 ]] || fail "$file is no longer owner-only"

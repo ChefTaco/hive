@@ -32,7 +32,7 @@ jq -n --argjson base "$base" --arg user "$user" '{schema:1,version:"0.1.0",profi
   .components["magnus-postgres"].kind="datastore" | .components["magnus-redis"].kind="datastore" | .components["embermend-postgres"].kind="datastore" |
   .components.magnus+={version:"3.6.0",embermendProtocol:1,requiresLocal:["magnus-postgres","magnus-redis"],initialization:{image:("example.com/magnus@sha256:"+("0"*64)),command:["migrate"],verificationCommand:["verify"]}} |
   .components["magnus-gateway"].requiresLocal=["magnus"] | .components["embermend-worker"].image=.components.embermend.image | .components["embermend-worker"].requiresLocal=["embermend-postgres"] |
-  .components.embermend+={requiresLocal:["magnus","oathweave","hivexui","embermend-postgres","embermend-worker"],initialization:{image:("example.com/embermend@sha256:"+("0"*64)),command:["migrate"],verificationCommand:["verify"]}} |
+  .components.embermend+={version:"0.7.0",requiresLocal:["magnus","oathweave","hivexui","embermend-postgres","embermend-worker"],initialization:{image:("example.com/embermend@sha256:"+("0"*64)),command:["migrate"],verificationCommand:["verify"]}} |
   .components.hivexui.kind="static-ui" | .components.ingress.kind="ingress" | .components["cindertrace-postgres"].kind="datastore" | .components["cindertrace-redis"].kind="datastore" | .components["chattermost-postgres"].kind="datastore" | .components["cindertrace-collector"].requiresLocal=["cindertrace"] |
   .components.chattermost.initialization={image:("example.com/chattermost-migrator@sha256:"+("0"*64)),command:["migrate"],verificationCommand:["validate-current"]} |
   .components.cindertrace.initialization={image:("example.com/cindertrace@sha256:"+("0"*64)),command:["node","scripts/apply-migrations.mjs"],verificationCommand:["node","scripts/apply-migrations.mjs","--verify-current"]}' > "$temporary/release.json"
@@ -179,7 +179,8 @@ openssl verify -CAfile "$install/config/ingress/backend-ca.pem" -verify_hostname
 cmp -s "$install/config/cindertrace/authority.pem" "$install/config/ingress/backend-ca.pem" || fail 'Cindertrace does not trust the installation authority'
 oath="$install/config/oathweave.env"
 env_value "$oath" IAM_BROWSER_CLIENT_POLICIES | jq -e '.=={"hivexui-oathweave":{"audience":"oathweave","permissions":["iam:users:read"]},"hivexui-cindertrace":{"audience":"cindertrace","permissions":["cindertrace:view","cindertrace:investigate","cindertrace:admin"]}}' >/dev/null || fail 'The browser policy was not added beside the existing one'
-grep -qx 'COOKIE_SECRET=0000' "$oath" && grep -qx 'JWT_ISSUER=oathweave-example' "$oath" && [[ $(stat -c %a "$oath") == 600 ]] || fail 'Other Oathweave settings changed'
+grep -qx 'COOKIE_SECRET=0000' "$oath" && ! grep -q 'hiveskills-magnus-executor' "$oath" || fail 'The HiveSkills executor client stayed after Magnus was removed'
+grep -qx 'JWT_ISSUER=oathweave-example' "$oath" && [[ $(stat -c %a "$oath") == 600 ]] || fail 'Other Oathweave settings changed'
 [[ $(env_value "$install/config/ingress.env" CINDERTRACE_ENDPOINT) == https://cindertrace:4101 && $(env_value "$install/config/ingress.env" CINDERTRACE_TLS_NAME) == cindertrace ]] && grep -qx 'OATHWEAVE_ENDPOINT=https://oathweave:4200' "$install/config/ingress.env" || fail 'The ingress route is wrong'
 jq -e '.products.cindertrace=="/api/cindertrace" and .identity.clients.cindertrace=="hivexui-cindertrace" and .products.hivemem=="/api/hivemem"' "$install/config/runtime.json" >/dev/null || fail 'runtime.json does not list Cindertrace'
 [[ $(stat -c %i "$install/config/runtime.json") == "$before_inode" && $(stat -c %a "$install/config/runtime.json") == 644 ]] || fail 'runtime.json was replaced instead of rewritten in place'
@@ -390,6 +391,10 @@ running ardentstudio
 # Embermend: its grant in Magnus and its machine clients; then Emberfold, with nothing else to change.
 hive add embermend --yes > "$temporary/embermend.log" 2>&1 || { cat "$temporary/embermend.log" >&2; fail 'add embermend failed'; }
 es=$(astate embermend)/secrets
+# Embermend 0.7.0: the console client and the operator's grant list jobs:recover, as fresh setup's do.
+env_value "$oath" IAM_BROWSER_CLIENT_POLICIES | jq -e '.["hivexui-embermend"].permissions|index("embermend:jobs:recover")!=null' >/dev/null || fail 'add embermend did not give its console client jobs:recover'
+env_value "$install/config/embermend.env" EMBERMEND_IDENTITY_GRANTS | jq -e 'map(select(.kind=="operator"))|length==1 and (.[0].permissions|index("jobs:recover")!=null)' >/dev/null || fail 'add embermend did not give the operator jobs:recover'
+env_value "$install/config/embermend.env" EMBERMEND_IDENTITY_GRANTS | jq -e 'map(select(.kind!="operator"))|all(.permissions|index("jobs:recover")==null)' >/dev/null || fail 'A service grant got jobs:recover'
 cmp -s "$install/config/embermend.env" "$install/config/embermend-worker.env" && [[ $(cat "$install/config/embermend-postgres/password") == "$(cat "$es/embermend-db")" && $(env_value "$install/config/embermend.env" MAGNUS_EMBERMEND_TOKEN) == "$(cat "$es/embermend-magnus")" ]] || fail 'Embermend is not configured as fresh setup does'
 env_value "$magnus_env" MAGNUS_EMBERMEND_GRANTS_JSON | jq -e --arg token "$(printf '%s' "$(cat "$es/embermend-magnus")" | sha256sum | cut -d ' ' -f1)" '.embermend.tokenSha256==$token and .embermend.targets=={}' >/dev/null || fail 'Magnus has no Embermend grant'
 env_value "$oath" IAM_MACHINE_CLIENT_POLICIES | jq -e '(keys|sort)==["ardentstudio-hivemem","ardentstudio-magnus","embermend-coordinator","embermend-verifier","magnus-hivemem"]' >/dev/null || fail 'Embermend machine clients are missing'
@@ -462,6 +467,12 @@ hive remove emberfold --yes > /dev/null 2>&1 || fail 'remove emberfold failed'
 # Magnus last: its host agent, agent port, policies, machine client and HiveMem link go too; with
 # --purge its data, and a later add starts afresh.
 mkdir -p "$install/data/magnus-postgres"; printf 'pg\n' > "$install/data/magnus-postgres/PG_VERSION"
+# The HiveSkills registry's Magnus executor client, as fresh setup declares it for a skillsDeployment.
+for key in IAM_MACHINE_CLIENT_POLICIES IAM_MACHINE_CLIENT_SECRETS; do
+  next=$(env_value "$oath" "$key" | jq -c --arg key "$key" '(. // {}) + {"hiveskills-magnus-executor":(if $key=="IAM_MACHINE_CLIENT_SECRETS" then "fake-executor-client-secret" else {audience:"magnus",permissions:["magnus:hiveskills"],lifetimeSeconds:300,rotationOwner:"hive-suite",issuer:"browser"} end)}')
+  { grep -v "^$key=" "$oath" || true; printf "%s='%s'\n" "$key" "$next"; } > "$oath.next"; chmod 600 "$oath.next"; mv "$oath.next" "$oath"
+done
+jq --arg path "$oath" --arg sha "$(sha256sum "$oath" | cut -d ' ' -f1)" '.files[$path]=$sha' "$install/config/.initializer/receipt.json" > "$temporary/receipt.next" && mv "$temporary/receipt.next" "$install/config/.initializer/receipt.json"
 : > "$HIVE_TEST_LIFECYCLE"
 hive remove magnus --purge --yes <<< magnus > "$temporary/remove-magnus.log" 2>&1 || { cat "$temporary/remove-magnus.log" >&2; fail 'remove magnus --purge failed'; }
 grep -qx 'agent-removed' "$HIVE_TEST_LIFECYCLE" || fail 'The installer host agent was not removed with Magnus'

@@ -769,7 +769,10 @@ installation file like `add`:
    HiveMem service link, Studio's link in Magnus and the gateway, Embermend's grant, the gateway
    settings in `config/magnus.env` (back to `RESOURCE_ENROLLMENT_DASHBOARD_PARTICIPANT=absent`, and
    `magnus:terminal` out of the `hivexui-magnus` policy), its ingress routes, the Magnus agent port
-   and its `runtime.json` entry. Each file is copied once, before its first change, to
+   and its `runtime.json` entry. For Magnus also Cindertrace's
+   [inventory](#cindertraces-magnus-inventory) settings (`MAGNUS_INVENTORY_URL`,
+   `MAGNUS_INVENTORY_TOKEN`; the bearer file stays, so adding Magnus again reuses it) and the
+   HiveSkills registry's Magnus executor client in Oathweave. Each file is copied once, before its first change, to
    `config/.removals/PRODUCT/ARCHIVE/` (named by that removal's backup), so every removal keeps the
    files as they were right before it.
 4. **Deletes its clients in Oathweave**: the console client Hive created (public, described as

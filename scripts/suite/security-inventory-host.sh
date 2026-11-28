@@ -38,11 +38,13 @@ get() {
 # owner and the mode, and the initializer's record of the file.
 changed=()
 update() {
-  local file=$1 wanted=$2 current='{}' key changes keys temporary receipt="$config/.initializer/receipt.json"
-  while IFS= read -r key; do
-    current=$(jq -c --arg key "$key" --arg value "$(get "$file" "$key")" '.+{($key):$value}' <<< "$current")
-  done < <(jq -r 'keys[]' <<< "$wanted")
-  changes=$(jq -c --argjson current "$current" 'with_entries(select(.value!=$current[.key]))' <<< "$wanted")
+  local file=$1 wanted=$2 current changes keys temporary receipt="$config/.initializer/receipt.json"
+  # Current and wanted values travel on standard input, never in a command line, where any
+  # account could read the bearer.
+  current=$(printf '%s' "$wanted" | jq -c --rawfile env "$file" --arg sq "'" '
+    ($env|split("\n")) as $lines | with_entries(.key as $key | .value=([$lines[]|select(startswith($key+"="))|.[($key|length)+1:]|
+      if length>1 and ((startswith("\"") and endswith("\"")) or (startswith($sq) and endswith($sq))) then .[1:-1] else . end]|last // ""))')
+  changes=$(printf '%s\n%s\n' "$wanted" "$current" | jq -cs '.[1] as $current | .[0]|with_entries(select(.value!=$current[.key]))')
   [[ "$changes" != '{}' ]] || return 0
   jq -e --arg sq "'" 'all(to_entries[]; (.key|test("^[A-Z][A-Z0-9_]*$")) and (.value|type)=="string" and (.value|contains($sq)|not) and (.value|test("[\n\r]")|not))' <<< "$changes" >/dev/null || die 'A value cannot be represented in an environment file'
   keys=$(jq -r 'keys|join("|")' <<< "$changes")
@@ -95,7 +97,8 @@ cindertrace() {
   [[ $(stat -c %a "$secret") == 600 ]] || chmod 600 -- "$secret"
   token=$(cat -- "$secret")
   [[ "$token" =~ ^[0-9a-f]{64}$ ]] || die 'Invalid protected inventory bearer; recover it or remove it to generate a new one'
-  update "$file" "$(jq -nc --arg url "$url" --arg token "$token" '{MAGNUS_INVENTORY_URL:$url,MAGNUS_INVENTORY_TOKEN:$token}')"
+  # The bearer is read from its file, never passed in a command line.
+  update "$file" "$(jq -Rsc --arg url "$url" '{MAGNUS_INVENTORY_URL:$url,MAGNUS_INVENTORY_TOKEN:rtrimstr("\n")}' < "$secret")"
   jq -nc --arg sha "$(printf '%s' "$token" | sha256sum | cut -d ' ' -f1)" '{sha256:$sha,changed:$ARGS.positional}' --args "${changed[@]}"
 }
 # The entries the operator adds to an external Magnus, beside the links fresh setup wrote there.

@@ -125,11 +125,19 @@ All notable changes to this project are documented in this file. The format is b
   to `config/.initializer/external-magnus.env` for the operator. A bearer configured by hand, in
   either product, is kept. See
   [Cindertrace's Magnus inventory](deployment/FULL.md#cindertraces-magnus-inventory).
-- The HiveXUI Embermend browser client lists `embermend:jobs:recover` (an operator reads a job's
-  retained outcome without the wider `recover`) for a release pinning an Embermend after 0.6.1.
-  Fresh setup writes it; `console-clients add` (and `post-upgrade`) widens a
-  `hivexui-embermend` policy that is exactly the one an earlier release wrote, and keeps one
-  changed by hand, as before.
+- `embermend:jobs:recover` for the operator (reconcile a job whose outcome is unknown without the
+  wider `recover`), for a release pinning Embermend 0.7.0 or later. Embermend allows only what both
+  the browser token and the grant hold, so each gets it: fresh setup, `admin-access` and `hive.sh
+  add embermend` write it into the `hivexui-embermend` browser client and the operator's Embermend
+  grant; on install and upgrade an operator grant that is exactly the earlier reviewed list gains
+  it (API and worker alike), and a rollback to an earlier Embermend takes it out again;
+  `console-clients add` (run by `post-upgrade`) widens a `hivexui-embermend` policy that is exactly
+  the one an earlier release wrote and adds the permission to `SUITE_ADMIN`. Policies and grants
+  changed by hand are kept. See UPGRADING.
+- `hive.sh remove magnus` also takes Cindertrace's Magnus inventory settings
+  (`MAGNUS_INVENTORY_URL`, `MAGNUS_INVENTORY_TOKEN`) and the HiveSkills registry's Magnus executor
+  client (`hiveskills-magnus-executor`) out of the other products' configuration, keeping copies
+  like its other changes.
 - Guided administrator access (`admin-access setup`) on installations moved with `migrate-native`.
   Cutover now records a configuration baseline equivalent to a fresh initializer's receipt
   (`config/.initializer/receipt.json`, `"source": "migrate-native"`) over the product environment

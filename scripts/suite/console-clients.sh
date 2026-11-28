@@ -15,7 +15,7 @@
 
 # Every HiveXUI browser client of this installation's products, as fresh setup declares it. With
 # the gateway's terminal grant, Magnus's client carries magnus:terminal.
-# With an Embermend later than 0.6.1 (hive_embermend_jobs_recover), Embermend's carries
+# With Embermend 0.7.0 or later (hive_embermend_jobs_recover), Embermend's carries
 # embermend:jobs:recover.
 hive_console_clients_reviewed() {
   jq -c --argjson jobsRecover "$(if declare -F hive_embermend_jobs_recover >/dev/null && hive_embermend_jobs_recover; then printf true; else printf false; fi)" '(.components["magnus-gateway"]!=null and .bootstrap.magnusGateway.grantTerminalToInitialOperator==true) as $terminal |

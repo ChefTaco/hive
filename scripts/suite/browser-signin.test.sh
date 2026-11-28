@@ -222,16 +222,22 @@ jq -e '."hivexui-embermend".permissions|index("embermend:jobs:recover")|not' <<<
   printf "IAM_BROWSER_AUTHORIZATION_URL=%s/auth/authorize\nIAM_BROWSER_API_BASE_URL=%s/api/oathweave\n" "$origin" "$origin"; } > "$config/oathweave.env"
 printf 'EMBERPATH_PASSWORD_RELAY=false\n' >> "$config/emberpath.env"
 chmod 600 "$config"/*.env; printf '%s\n' "$earlier" > "$HIVE_TEST_RUNNING"; pin
-for version in 0.6.1 0.7.0; do jq -n --arg v "$version" '{components:{embermend:{version:$v}}}' > "$temporary/embermend-$version.json"; done
+for version in 0.6.9 0.7.0; do jq -n --arg v "$version" '{components:{embermend:{version:$v}}}' > "$temporary/embermend-$version.json"; done
 settings() { # MODE MANIFEST
   (source "$ROOT/scripts/suite/controller.sh"; source "$ROOT/scripts/suite/console-clients.sh"
    HIVE_ROOT=$ROOT HIVE_CONFIG=$temporary/config.json HIVE_MANIFEST=$2 HIVE_ID=example-suite HIVE_VERSION=0.1.0; hive_console_clients_settings "$1")
 }
-jq -e 'all(.[]; .changes==[])' <<< "$(settings check "$temporary/embermend-0.6.1.json")" >/dev/null || fail 'Embermend 0.6.1 widened the policy'
+jq -e 'all(.[]; .changes==[])' <<< "$(settings check "$temporary/embermend-0.6.9.json")" >/dev/null || fail 'An Embermend before 0.7.0 widened the policy'
 result=$(settings check "$temporary/embermend-0.7.0.json")
 jq -e '.[0].changes[0].policies==["hivexui-embermend"] and (.[0].kept|all(test("hivexui-embermend")|not))' <<< "$result" >/dev/null || fail "The earlier Embermend policy is not widened: $result"
 settings apply "$temporary/embermend-0.7.0.json" > /dev/null 2>&1 || fail 'The widened policy was not applied'
 value "$config/oathweave.env" IAM_BROWSER_CLIENT_POLICIES | jq -e --argjson earlier "$earlier" '."hivexui-embermend".permissions==($earlier."hivexui-embermend".permissions+["embermend:jobs:recover"]) and del(."hivexui-embermend")==($earlier|del(."hivexui-embermend"))' >/dev/null || fail 'The Embermend policy is not the reviewed one with jobs:recover'
+# post-upgrade's console-clients add then gives SUITE_ADMIN the permission, so the operator's
+# browser token can carry it (a token holds the client policy intersected with the role).
+(source "$ROOT/scripts/suite/controller.sh"; source "$ROOT/scripts/suite/console-clients.sh"
+ HIVE_ROOT=$ROOT HIVE_CONFIG=$temporary/config.json HIVE_MANIFEST=$temporary/embermend-0.7.0.json HIVE_ID=example-suite HIVE_VERSION=0.1.0 HIVE_CONFIRMED=true
+ hive_console_clients add) > "$temporary/jobs-clients.log" 2>&1 || { cat "$temporary/jobs-clients.log" >&2; fail 'console-clients add failed with Embermend 0.7.0'; }
+jq -e '.roles[]|select(.name=="SUITE_ADMIN")|.permissions|fromjson|index("embermend:jobs:recover")!=null' "$HIVE_TEST_STORE" >/dev/null || { cat "$temporary/jobs-clients.log" >&2; fail 'SUITE_ADMIN lacks embermend:jobs:recover'; }
 # A policy changed by hand is kept and named.
 jq -c '."hivexui-embermend".permissions=["embermend:read"]' <<< "$earlier" > "$temporary/hand.json"
 sed -i "s#^IAM_BROWSER_CLIENT_POLICIES=.*#IAM_BROWSER_CLIENT_POLICIES=$(cat "$temporary/hand.json")#" "$config/oathweave.env"
