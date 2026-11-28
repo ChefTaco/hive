@@ -3,13 +3,79 @@
 # preflight, and by hive.sh add for one product added to an existing installation
 # (add-product-host.sh). No existing product state is adopted here.
 
+# Ardent Project Studio's Oathweave machine clients. Oathweave binds one audience to a client.
+studio_magnus_client=ardentstudio-magnus
+studio_hivemem_client=ardentstudio-hivemem
+# Magnus's own HiveMem service identity: it enrolls Ardent agents and creates their workspace.
+# Its secret is generated where Oathweave and Magnus run together; without that, it is not configured.
+magnus_hivemem_client=magnus-hivemem
+magnus_hivemem_permissions='["admin:agents","workspaces:write","memories:read","memories:write","sessions:read","sessions:write"]'
+
 # The generated secrets a full-profile product's configuration reads, besides its account ID.
+# Magnus's HiveMem client secret (magnus-hivemem-client) is not listed: it exists only where
+# Magnus has a HiveMem service identity.
 hive_full_secret_names() {
+  local name
   case $1 in
     cindertrace) printf '%s\n' security-db security-redis security-admin-password security-session security-console security-audit security-receipt security-backup security-rate;;
     chattermost) printf '%s\n' chat-db chat-cookie chat-token chat-admin-password chat-bot;;
+    # The fleet-wide node secrets (magnus-manager, magnus-result, magnus-reconcile) only for a Magnus
+    # before 3.0.0: from 3.0.0 nodes authenticate with their own keys only.
+    magnus)
+      for name in magnus-db magnus-redis magnus-api magnus-jwt magnus-manager magnus-audit magnus-result magnus-log magnus-rotation magnus-metrics magnus-webhook magnus-reconcile magnus-resource-review; do
+        if [[ "${magnus_node_keys_only:-false}" == true && "$name" =~ ^magnus-(manager|result|reconcile)$ ]]; then continue; fi
+        printf '%s\n' "$name"
+      done;;
+    magnus-gateway) printf '%s\n' magnus-gateway-api magnus-gateway-drain;;
+    emberfold) printf '%s\n' context-api;;
+    embermend) printf '%s\n' embermend-db embermend-magnus embermend-coordinator embermend-verifier;;
+    ardentstudio) printf '%s\n' studio-id studio-magnus-client studio-hivemem-client;;
     *) return 1;;
   esac
+}
+
+# The Oathweave machine clients a product's configuration uses, as {CLIENT:{policy,secret}}: the
+# IAM_MACHINE_CLIENT_POLICIES entry and the name of the generated secret IAM_MACHINE_CLIENT_SECRETS
+# holds for it. Magnus's is its HiveMem service identity.
+hive_full_machine_clients() {
+  case $1 in
+    # Studio's service identities. Its Magnus tokens use the browser issuer, the one Magnus verifies
+    # people on, so Magnus can relate the service to the person it acts for. HiveMem links services
+    # on the native issuer. Each token carries only the permissions Studio requests as its scope.
+    ardentstudio) jq -nc --arg magnus "$studio_magnus_client" --arg memory "$studio_hivemem_client" '{
+      ($magnus):{policy:{audience:"magnus",permissions:["magnus:ardent"],lifetimeSeconds:300,rotationOwner:"hive-suite",issuer:"browser"},secret:"studio-magnus-client"},
+      ($memory):{policy:{audience:"hivemem",permissions:["hivemem:workspaces:write","hivemem:memories:write"],lifetimeSeconds:300,rotationOwner:"hive-suite"},secret:"studio-hivemem-client"}}';;
+    embermend) jq -nc '{
+      "embermend-coordinator":{policy:{audience:"embermend",permissions:["embermend:read","embermend:evidence","embermend:assess","embermend:prepare","embermend:propose","embermend:publish-explanation"],lifetimeSeconds:300,rotationOwner:"hive-suite",issuer:"browser"},secret:"embermend-coordinator"},
+      "embermend-verifier":{policy:{audience:"embermend",permissions:["embermend:read","embermend:evidence","embermend:ingest"],lifetimeSeconds:300,rotationOwner:"hive-suite",issuer:"browser"},secret:"embermend-verifier"}}';;
+    # Magnus enrolls each Ardent agent in HiveMem: it holds every scope it grants an agent.
+    magnus) jq -nc --arg client "$magnus_hivemem_client" --argjson scopes "$magnus_hivemem_permissions" '{($client):{policy:{audience:"hivemem",permissions:($scopes|map("hivemem:"+.)),lifetimeSeconds:300,rotationOwner:"hive-suite"},secret:"magnus-hivemem-client"}}';;
+    *) printf '{}\n';;
+  esac
+}
+# SECRETS-JSON with the secrets of CLIENTS-JSON (hive_full_machine_clients), read from $state/secrets.
+hive_full_machine_secrets() { # CLIENTS-JSON SECRETS-JSON
+  local secrets=$2 id name
+  while IFS=$'\t' read -r id name; do
+    secrets=$(jq -c --arg id "$id" --rawfile value "$state/secrets/$name" '. + {($id):($value|rtrimstr("\n"))}' <<< "$secrets")
+  done < <(jq -r 'to_entries[]|[.key,.value.secret]|@tsv' <<< "$1")
+  printf '%s\n' "$secrets"
+}
+# A HiveMem service link on Oathweave's native issuer, with the scope ceiling its client's policy grants.
+hive_full_memory_service() { # PRODUCT NATIVE-ISSUER
+  case $1 in
+    ardentstudio) jq -nc --arg issuer "$2" --arg client "$studio_hivemem_client" '{issuer:$issuer,clientId:$client,localId:"ardentstudio",scopes:["workspaces:write","memories:write"]}';;
+    magnus) jq -nc --arg issuer "$2" --arg client "$magnus_hivemem_client" --argjson scopes "$magnus_hivemem_permissions" '{issuer:$issuer,clientId:$client,localId:"magnus-ardent",scopes:$scopes}';;
+    *) return 1;;
+  esac
+}
+# Ardent Project Studio's Magnus client is a service link: role ARDENT_SERVICE, subject = client ID.
+hive_full_studio_magnus_link() { # ISSUER
+  jq -nc --arg issuer "$1" --arg studio "$studio_magnus_client" '{issuer:$issuer,subject:$studio,localUserId:"ardentstudio",role:"ARDENT_SERVICE"}'
+}
+# Embermend's grant in Magnus, under NAME: the hash of its Magnus token and no target yet.
+hive_full_embermend_grant() { # NAME
+  jq -nc --arg name "$1" --arg token "$(printf '%s' "$(secret embermend-magnus)" | sha256sum | cut -d ' ' -f1)" --arg installation "$installation" '{($name):{tokenSha256:$token,installationId:$installation,productInstallationId:$installation,applicationIds:[],targets:{}}}'
 }
 hive_full_configuration() {
   local component password image user uid gid hash_output password_hash endpoint hostname magnus_identities
@@ -25,12 +91,17 @@ hive_full_configuration() {
   # The gateway and the server must hold the same links.
   # Ardent Project Studio's Magnus client is a service link: role ARDENT_SERVICE, subject = client ID.
   # An external Magnus holds the same links; the identity host writes them for the operator.
-  { has_component magnus || { [[ -n "$external_magnus" ]] && has_component oathweave; }; } && magnus_identities=$(jq -nc --arg issuer "$issuer" --arg subject "$subject" --arg id "$(secret magnus-id)" --arg studio "$studio_magnus_client" --argjson withStudio "$(selected ardentstudio && echo true || echo false)" '[{issuer:$issuer,subject:$subject,localUserId:$id,role:"ADMIN"}] + (if $withStudio then [{issuer:$issuer,subject:$studio,localUserId:"ardentstudio",role:"ARDENT_SERVICE"}] else [] end)')
+  # hive.sh add magnus-gateway gives the gateway the links its Magnus already holds.
+  magnus_identities=${magnus_identities_override:-}
+  if [[ -z "$magnus_identities" ]] && { has_component magnus || { [[ -n "$external_magnus" ]] && has_component oathweave; }; }; then
+    magnus_identities=$(jq -nc --arg issuer "$issuer" --arg subject "$subject" --arg id "$(secret magnus-id)" '[{issuer:$issuer,subject:$subject,localUserId:$id,role:"ADMIN"}]')
+    if selected ardentstudio; then magnus_identities=$(jq -c --argjson link "$(hive_full_studio_magnus_link "$issuer")" '. + [$link]' <<< "$magnus_identities"); fi
+  fi
   if has_component magnus; then
     {
       common_environment; resource_identity; line MAGNUS_HOME /data; line MAGNUS_AUTO_MIGRATE false; line MAGNUS_UPDATE_CHECK false; line MAGNUS_AGENT_UPGRADES false
       if selected embermend; then
-        line MAGNUS_EMBERMEND_GRANTS_JSON "$(jq -nc --arg token "$(printf '%s' "$(secret embermend-magnus)" | sha256sum | cut -d ' ' -f1)" --arg installation "$installation" '{"embermend":{tokenSha256:$token,installationId:$installation,productInstallationId:$installation,applicationIds:[],targets:{}}}')"
+        line MAGNUS_EMBERMEND_GRANTS_JSON "$(hive_full_embermend_grant embermend)"
       fi
       line DATABASE_URL "postgresql://magnus:$(secret magnus-db)@magnus-postgres:5432/magnus"
       line REDIS_URL "redis://:$(secret magnus-redis)@magnus-redis:6379"
@@ -68,12 +139,12 @@ hive_full_configuration() {
       if selected hiveskills; then line MAGNUS_ARDENT_HIVESKILLS_URL "$(product_endpoint hiveskills https://hiveskills:4030)"; fi
       # An agent given an Emberpath model alias calls Emberpath's OpenAI-compatible API itself, from its
       # fleet host, so New Agent writes the console's model route (served under /v1), not an internal address.
-      if has_component emberpath; then line MAGNUS_ARDENT_EMBERPATH_URL "$origin/v1"; fi
+      if co_located emberpath; then line MAGNUS_ARDENT_EMBERPATH_URL "$origin/v1"; fi
       # DASHBOARD_PUBLIC_ORIGIN above is only for links in notifications: the console does not
       # answer drain challenges, the gateway does. With no gateway, say so explicitly, or every
       # node's resource drain waits for a participant that does not exist. CA trust for the
       # gateway's certificate comes from NODE_EXTRA_CA_CERTS in the common environment.
-      if has_component magnus-gateway; then
+      if co_located magnus-gateway; then
         line FLEET_GATEWAY_URL "$(product_endpoint magnus-gateway https://magnus-gateway:4310)"
         line FLEET_GATEWAY_TOKEN_SHA256 "$(printf '%s' "$(secret magnus-gateway-api)" | sha256sum | cut -d ' ' -f1)"
         line RESOURCE_ENROLLMENT_DASHBOARD_SECRET "$(secret magnus-gateway-drain)"
@@ -200,7 +271,7 @@ hive_full_configuration() {
         printf '# Embermend requires the external Magnus 2.5+ bridge. Merge this named grant with existing\n'
         printf '# MAGNUS_EMBERMEND_GRANTS_JSON entries; never replace unrelated grants. Target and application\n'
         printf '# access remain empty until reviewed setup; this fragment grants no fleet action.\n'
-        line MAGNUS_EMBERMEND_GRANTS_JSON "'$(jq -nc --arg name "embermend-$installation" --arg token "$(printf '%s' "$(secret embermend-magnus)" | sha256sum | cut -d ' ' -f1)" --arg installation "$installation" '{($name):{tokenSha256:$token,installationId:$installation,productInstallationId:$installation,applicationIds:[],targets:{}}}')'"
+        line MAGNUS_EMBERMEND_GRANTS_JSON "'$(hive_full_embermend_grant "embermend-$installation")'"
       fi
     } > "$pending"
     chmod 600 "$pending"
