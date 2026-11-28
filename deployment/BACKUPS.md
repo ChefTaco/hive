@@ -599,7 +599,11 @@ account's own keys and known hosts, with `BatchMode=yes` and `StrictHostKeyCheck
 destination's host key (`ssh-keyscan`, or one interactive `ssh`) and a key it accepts before
 enabling. `backups schedule enable` checks the destination: a local directory must exist and pass
 the export's checks, and an SSH destination must answer with a writable directory. A mounted share
-must be mounted by the operating system; Hive does not mount it.
+must be mounted by the operating system; Hive does not mount it. A share that presents its files
+as another account's (NFS with root squash for a root controller, CIFS with `uid=` naming another
+account) is refused, because the destination must belong to the account that runs the controller:
+mount it with that account's ID, or export over SSH instead. Partial copies older than a day that an
+interrupted export left at the destination (`hive-backup-ID-*.partial`) are removed by the next export.
 
 ## Off-host copies
 

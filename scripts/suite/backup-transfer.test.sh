@@ -21,6 +21,8 @@ printf '%s\n' "\$command" >> '$temporary/ssh.log'
 eval "\$command"
 # A destination that changes what it was given.
 if [[ -n "\${FAKE_CORRUPT:-}" && "\$command" == *"cat > "* ]]; then file=\${command##*cat > \'}; printf x >> "\${file%\'}"; fi
+# A connection that drops right after the rename ran there.
+if [[ -n "\${FAKE_DROP_AFTER_RENAME:-}" && "\$command" == *"mv -T --"* ]]; then exit 255; fi
 SSH
 chmod 700 "$temporary/bin/ssh"
 # An install that changes a file it copies into a partial export, on request.
@@ -201,6 +203,34 @@ jq -nc --arg base "$temporary" '{installation:"example-suite",release:"0.1.0",or
   done
   [[ -z $(ls -A "$temporary/target") && ! -e "$temporary/a/backups/hive-backup-example-suite-manual-one" ]] || exit 9
 ) || fail "Exports were not verified or went to an unsafe destination (status $?)"
+
+# An SSH failure after the rename ran: the finished copy reads back as sent and is recorded;
+# stale partial copies of this installation older than a day go with the next export.
+(
+  source "$ROOT/scripts/suite/controller.sh"; source "$ROOT/scripts/suite/retention.sh"; source "$ROOT/scripts/suite/retention-schedule.sh"; source "$ROOT/scripts/suite/backup-transfer.sh"
+  HIVE_CONFIG=$temporary/config.json HIVE_ROOT=$ROOT HIVE_VERSION=0.1.0 HIVE_ID=example-suite
+  setup
+  mkdir -p "$temporary/dropped"
+  FAKE_DROP_AFTER_RENAME=1 HIVE_BACKUP_TO="deploy@backup.example.com:$temporary/dropped" hive_backups_export manual-one > "$temporary/dropped.out" 2> "$temporary/dropped.err" || { cat "$temporary/dropped.err" >&2; exit 1; }
+  [[ -d "$temporary/dropped/hive-backup-example-suite-manual-one" && ! -e "$temporary/dropped/hive-backup-example-suite-manual-one.partial" ]] || exit 2
+  grep -q 'reads back as sent; it is recorded as this export' "$temporary/dropped.err" && ! grep -q 'was removed' "$temporary/dropped.err" || { cat "$temporary/dropped.err" >&2; exit 3; }
+  tail -1 "$XDG_STATE_HOME/hive/example-suite/exports.jsonl" | jq -e --arg d "deploy@backup.example.com:$temporary/dropped/hive-backup-example-suite-manual-one" '.destination==$d and .verified==true' >/dev/null || exit 4
+  for place in local remote; do
+    destination=$temporary/stale-$place; mkdir -p "$destination"
+    mkdir -p "$destination/hive-backup-example-suite-old.partial" "$destination/hive-backup-example-suite-fresh.partial" "$destination/hive-backup-other-suite-old.partial"
+    printf 'x\n' > "$destination/hive-backup-example-suite-old.partial/a.tar"
+    touch -d '2 days ago' "$destination/hive-backup-example-suite-old.partial" "$destination/hive-backup-other-suite-old.partial"
+    to=$destination; [[ $place == local ]] || to="deploy@backup.example.com:$destination"
+    HIVE_BACKUP_TO=$to hive_backups_export manual-one > /dev/null 2> "$temporary/stale.err" || { cat "$temporary/stale.err" >&2; exit 5; }
+    [[ ! -e "$destination/hive-backup-example-suite-old.partial" && -d "$destination/hive-backup-example-suite-fresh.partial" && -d "$destination/hive-backup-other-suite-old.partial" && -d "$destination/hive-backup-example-suite-manual-one" ]] || { ls -A "$destination" >&2; exit 6; }
+    grep -q 'removed stale partial copies' "$temporary/stale.err" || exit 7
+  done
+  # A remote path is checked as the destination host sees it: this machine's links mean nothing there.
+  ln -s /etc "$temporary/etc-link"
+  hive_backup_destination "deploy@backup.example.com:$temporary/etc-link/hive" > /dev/null || exit 8
+  ! hive_backup_destination "deploy@backup.example.com:/etc/hive" > /dev/null 2>&1 || exit 9
+  if hive_backup_destination "$temporary/etc-link" > /dev/null 2>&1; then exit 10; fi
+) || fail "An uncertain rename, stale partial copies or a remote path check went wrong (status $?)"
 
 # Scheduled copies: the daily run exports its backup off the host, and copy.keep keeps the newest there.
 (
