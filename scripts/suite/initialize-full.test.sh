@@ -456,4 +456,33 @@ cp "$temporary/release.json" "$temporary/release.valid.json"
 jq 'del(.components.chattermost.initialization)' "$temporary/release.valid.json" > "$temporary/release.json"
 openssl pkeyutl -sign -inkey "$temporary/publisher.key" -rawin -in "$temporary/release.json" -out "$temporary/release.json.sig"
 reject run_init
-printf 'Passed: full fresh configuration, independent native credentials and datastores, seven browser products with HiveXUI as the Magnus console, the fleet gateway and its terminal grant off by default and each a separate explicit opt-in, protected product-owned hash preparation, disabled automatic dispatch/migrations, stable repeat, required migration artifact refusal, the opt-in Magnus host agent listener, opt-in Ardent Project Studio with its service identities, an external Magnus in place of the component with its operator entries, the HiveSkills registry for Ardent skill installs and the command reconciliation key.\n'
+# remove magnus on what fresh setup wrote: the other products lose exactly what fresh setup gave
+# them for Magnus, fresh setup's record follows every change, and --purge deletes Magnus's own
+# configuration and secrets with their records.
+install_config="$temporary/install/config"
+jq -n --arg id "$(jq -r .installation "$temporary/config.json")" '{installation:$id,host:"control"}' > "$temporary/install/installation.json"
+remove_step() { # ACTION REQUEST
+  (source "$ROOT/scripts/suite/controller.sh"; source "$ROOT/scripts/suite/add-product.sh"; source "$ROOT/scripts/suite/uninstall.sh"
+   HIVE_ROOT=$ROOT HIVE_CONFIG=$temporary/config.json HIVE_ID=$(jq -r .installation "$temporary/config.json") HIVE_VERSION=0.1.0
+   hive_remove_action control "$1" "$2")
+}
+magnus_request=$(source "$ROOT/scripts/suite/add-product.sh"; hive_add_catalog | jq -c '.magnus|{product:"magnus",components,browserClient,runtime,removal:"pre-remove-magnus-example"}')
+before_oathweave=$(cat "$install_config/oathweave.env")
+remove_step remove-product-configure "$magnus_request" > "$temporary/remove-configure.json" || fail 'remove could not take Magnus out of a fresh installation'
+sed -n 's/^IAM_BROWSER_CLIENT_POLICIES=//p' "$install_config/oathweave.env" | tr -d "'" | jq -e '.["hivexui-magnus"]==null and .["hivexui-chattermost"]!=null' >/dev/null || fail 'The Magnus browser policy stayed'
+! rg -q '^IAM_MACHINE_CLIENT_|magnus-hivemem' "$install_config/oathweave.env" && ! rg -q '^HIVEMEM_OATHWEAVE_SERVICES_JSON=' "$install_config/hivemem.env" || fail 'Magnus left its HiveMem service identity'
+! rg -q '^MAGNUS_' "$install_config/ingress.env" && jq -e '.products.magnus==null and .identity.clients.magnus==null and .products.chattermost!=null' "$install_config/runtime.json" >/dev/null || fail 'Magnus is still routed or in the console'
+diff <(printf '%s\n' "$before_oathweave" | grep -v '^IAM_BROWSER_CLIENT_POLICIES=\|^IAM_MACHINE_CLIENT_') <(grep -v '^IAM_BROWSER_CLIENT_POLICIES=\|^IAM_MACHINE_CLIENT_' "$install_config/oathweave.env") >/dev/null || fail 'remove changed other Oathweave settings'
+receipt_current() {
+  jq -r '.files|to_entries[]|[.key,.value]|@tsv' "$install_config/.initializer/receipt.json" | while IFS=$'\t' read -r path sha; do
+    [[ -f "$path" && $(sha256sum "$path" | cut -d ' ' -f1) == "$sha" ]] || { printf '%s\n' "$path"; return 1; }
+  done
+}
+receipt_current || fail 'Fresh setup no longer records the files remove changed'
+remove_step remove-product-purge "$(jq -c '.confirmed="magnus"' <<< "$magnus_request")" > "$temporary/remove-purge.json" || fail 'remove --purge failed on a fresh installation'
+[[ ! -e "$install_config/magnus.env" && ! -e "$install_config/magnus" && ! -e "$install_config/magnus-postgres" && ! -e "$install_config/.initializer/secrets/magnus-db" && ! -e "$install_config/.initializer/secrets/magnus-id" && ! -e "$install_config/.initializer/keys/magnus.pem" ]] || fail '--purge left Magnus configuration or secrets'
+[[ -f "$install_config/cindertrace.env" && -f "$install_config/.initializer/secrets/identity-id" && -f "$install_config/.initializer/keys/authority.pem" ]] || fail '--purge deleted more than Magnus'
+receipt_current || fail 'Fresh setup still records deleted Magnus files'
+if remove_step remove-product-purge "$magnus_request" > /dev/null 2>&1; then fail 'A purge without the typed product name was accepted'; fi
+
+printf 'Passed: remove magnus takes out exactly what fresh setup gave the other products and --purge its own files and records; full fresh configuration, independent native credentials and datastores, seven browser products with HiveXUI as the Magnus console, the fleet gateway and its terminal grant off by default and each a separate explicit opt-in, protected product-owned hash preparation, disabled automatic dispatch/migrations, stable repeat, required migration artifact refusal, the opt-in Magnus host agent listener, opt-in Ardent Project Studio with its service identities, an external Magnus in place of the component with its operator entries, the HiveSkills registry for Ardent skill installs and the command reconciliation key.\n'

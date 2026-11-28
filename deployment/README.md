@@ -200,8 +200,9 @@ ingress copies, records their digests in the initialization receipt so retries k
 restarts only the ingress. An installation moved with `migrate-native` uses its own
 `migrate-native tls-refresh`.
 
-A product left out at setup joins later with `./hive.sh add PRODUCT --config FILE` (Cindertrace,
-and its collector for sources outside the installation): it backs up first, configures the product on the console host as fresh setup would, with
+A product left out at setup joins later with `./hive.sh add PRODUCT --config FILE` (Magnus, its
+fleet gateway, Ardent Project Studio, Embermend, Emberfold, ChatterMost, Cindertrace, and its
+collector for sources outside the installation): it backs up first, configures the product on the console host as fresh setup would, with
 its own secrets, internal certificate and private datastores, an explicit link from the operator's
 Oathweave account and its console client, records it in the installation file and applies it as an
 upgrade to the installed release, rehearsal and schema migration included. Every step is
@@ -485,11 +486,13 @@ record is gone, an install that finds it without its account stops and names it.
 on other fleet hosts with `magnus-agent install --host` are not part of `uninstall`; remove them
 with `magnus-agent remove --host TARGET` before uninstalling.
 
-`./hive.sh remove PRODUCT` takes a product out of an installation: an online backup first, then
-its containers are stopped and removed, its components leave the installation file (the previous
-file is kept beside it), and the change is applied as an upgrade to the installed release. Its data
-stays. It supports `cindertrace-collector` so far; removing a product with console entries, an
-Oathweave client and ingress routes (such as Cindertrace) is not supported yet.
+`./hive.sh remove PRODUCT` takes out a product `add` can add, unless another installed product
+needs it: an online backup first, then its containers are stopped and removed, its Oathweave
+clients, links, grants, ingress routes and console entry leave the other products, its components
+leave the installation file (the previous file is kept beside it), and the change is applied as an
+upgrade to the installed release. Its data, configuration and backups stay; `--purge` also deletes
+its data, configuration and secrets, after you type the product name. See
+[Removing a product](FULL.md#removing-a-product).
 
 ## Container logs
 

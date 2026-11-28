@@ -15,6 +15,25 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- `hive.sh add chattermost` generates the operator's ChatterMost account ID with 26 characters, as
+  fresh setup does. It generated 64, which ChatterMost refuses (`ADMIN_INITIAL_ID`), so the added
+  ChatterMost did not start. See `UPGRADING.md`, "Adding and removing products".
+- The private-data check (`scripts/check-private-data.sh`) fails closed. A commit-message input
+  large enough to fill a pipe, such as a new branch's whole history at pre-push, passed even when
+  it named a private term: `grep -q` exited early and the resulting SIGPIPE read as "no match". An
+  unreadable denylist, message file or staged file, or an invalid pattern, now stops the check
+  (exit 2) instead of passing.
+- The pre-push hook checks outgoing commits only: a new branch is compared with the push target's
+  remote-tracking branches, so a commit that removes an already-published term can be pushed
+  without bypassing the hooks.
+- The private-data check also checks commit-message lines that start with `#` (git keeps them with
+  `-m`), lists files NUL-separated so non-ASCII names are checked, validates each `.private-terms`
+  line as a pattern of its own, strips carriage returns from it, exits 2 when it is a directory or
+  a dangling link, and reports an unreadable file without its name. The pre-push hook counts only
+  the push target's tracking branches as published; a push to a URL rather than a configured
+  remote checks the whole history.
+- `scripts/privacy-fail-closed.test.sh` (run in CI) covers 50 MB messages, 3000-commit pushes and
+  a removal-only push with a test-only term. Repository tooling only; nothing to do when upgrading.
 - `uninstall`, `uninstall --purge` and `magnus-agent remove` stop and unload the Magnus command
   units (`magnus-exec-*.service`) of the agent they remove. The agent's execution supervisor leaves
   one loaded after each Magnus command, and a later install's full-node enrollment then held with
@@ -38,6 +57,28 @@ All notable changes to this project are documented in this file. The format is b
   Caddyfile is part of the controller, so this changes the controller digest, not an image.
 
 ### Added
+
+- `hive.sh add` adds `magnus` (with its PostgreSQL and Redis, and with `--agent-port PORT` the host
+  agent port), `magnus-gateway` (`--ssh-user NAME --ssh-key FILE [--grant-terminal]`; needs
+  Magnus), `ardentstudio` (needs Magnus or an external Magnus, and HiveMem), `embermend` (with its
+  worker and PostgreSQL; needs Magnus or an external Magnus) and `emberfold`, through the same
+  journaled backup, configuration, upgrade and console client steps as `add cindertrace`. Each
+  product gets what fresh setup writes for it, and the installed products gain what fresh setup
+  would have given them: Oathweave browser and machine client policies and secrets
+  (`magnus-hivemem`, `ardentstudio-magnus`, `ardentstudio-hivemem`, `embermend-coordinator`,
+  `embermend-verifier`), HiveMem service links, Studio's link in Magnus and its gateway,
+  Embermend's grant, the gateway settings in Magnus, ingress routes and `runtime.json` entries.
+  With an external Magnus, Studio's link and Embermend's grant go to an owner-only fragment to add
+  there; such an installation refuses `add magnus`. A missing dependency is refused before
+  anything changes.
+- `hive.sh remove PRODUCT [--purge]` takes out every product `add` adds: online backup, containers
+  stopped and removed (with Magnus, the installer's host agent), the product's entries taken out of
+  the other products' configuration (each file copied first), its browser and machine clients
+  deleted in Oathweave and its permissions dropped from `SUITE_ADMIN`, the components removed from
+  the installation file and the change applied as an upgrade, which updates the Hive Registry.
+  Journaled like `add`. Data, configuration and backups stay; `--purge` deletes the product's
+  data, configuration and secrets after the operator types the product name. A product another
+  installed product needs is refused, and so is a product `migrate-native` brought.
 
 - Guided administrator access (`admin-access setup`) on installations moved with `migrate-native`.
   Cutover now records a configuration baseline equivalent to a fresh initializer's receipt

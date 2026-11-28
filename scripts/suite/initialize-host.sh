@@ -19,16 +19,13 @@ docker info >/dev/null || die "Docker is not reachable by $(id -un) on this host
 has_component() { jq -e --arg name "$1" '.placements[$name]!=null' <<< "$input" >/dev/null; }
 # Selected anywhere in this installation, not only on this host.
 selected() { jq -e --arg name "$1" '.bootstrapServiceUsers[$name]!=null' <<< "$input" >/dev/null; }
-# Ardent Project Studio's Oathweave machine clients. Oathweave binds one audience to a client.
-studio_magnus_client=ardentstudio-magnus
-studio_hivemem_client=ardentstudio-hivemem
-# Magnus's own HiveMem service identity: it enrolls Ardent agents and creates their workspace.
-# Its secret is generated where Oathweave and Magnus run together; without that, it is not configured.
-magnus_hivemem_client=magnus-hivemem
+# Runs on this host: what a product's configuration may reach by its internal name.
+co_located() { has_component "$1"; }
+# Magnus's own HiveMem service identity (initialize-full-host.sh): only where Oathweave and Magnus
+# run together.
 magnus_memory=$(jq -r '.magnusMemoryIdentity==true' <<< "$input")
 # A release pinning Magnus 3.0.0 or later: Magnus authenticates nodes by their own keys only.
 magnus_node_keys_only=$(jq -r '.magnusNodeKeysOnly==true' <<< "$input")
-magnus_hivemem_permissions='["admin:agents","workspaces:write","memories:read","memories:write","sessions:read","sessions:write"]'
 distributed=$(jq -r '.bootstrap.productEndpoints!=null' <<< "$input")
 # A Magnus outside this installation (deployment/FULL.md#external-magnus): the console and Studio
 # use it as their Magnus, and Hive writes the entries it needs for the operator to add there.
@@ -227,18 +224,10 @@ if has_component oathweave; then for name in admin-password oath-cookie oath-age
 if has_component emberpath; then ensure_secret router-key; fi
 if has_component hivemem; then for name in memory-key memory-renewal qdrant-key; do ensure_secret "$name"; done; fi
 if has_component hiveskills; then ensure_secret skills-session; fi
-# The fleet-wide node secrets (magnus-manager, magnus-result, magnus-reconcile) only for a Magnus
-# before 3.0.0: from 3.0.0 nodes authenticate with their own keys only.
-if has_component magnus; then for name in magnus-db magnus-redis magnus-api magnus-jwt magnus-manager magnus-audit magnus-result magnus-log magnus-rotation magnus-metrics magnus-webhook magnus-reconcile magnus-resource-review; do
-  if [[ "$magnus_node_keys_only" == true && "$name" =~ ^magnus-(manager|result|reconcile)$ ]]; then continue; fi
-  ensure_secret "$name"; done; fi
-if has_component magnus-gateway; then for name in magnus-gateway-api magnus-gateway-drain; do ensure_secret "$name"; done; fi
-if has_component cindertrace; then while IFS= read -r name; do ensure_secret "$name"; done < <(hive_full_secret_names cindertrace); fi
-if has_component chattermost; then for name in chat-db chat-cookie chat-token chat-admin-password chat-bot; do ensure_secret "$name"; done; fi
-if has_component emberfold; then ensure_secret context-api; fi
 # Studio runs with Oathweave, so its client secrets are generated once, on that host.
-if has_component embermend; then for name in embermend-db embermend-magnus embermend-coordinator embermend-verifier; do ensure_secret "$name"; done; fi
-if has_component ardentstudio; then for name in studio-id studio-magnus-client studio-hivemem-client; do ensure_secret "$name"; done; fi
+for component in magnus magnus-gateway cindertrace chattermost emberfold embermend ardentstudio; do
+  if has_component "$component"; then while IFS= read -r name; do ensure_secret "$name"; done < <(hive_full_secret_names "$component"); fi
+done
 if [[ "$magnus_memory" == true ]] && has_component magnus; then ensure_secret magnus-hivemem-client; fi
 secret() { cat "$state/secrets/$1"; }
 ensure_key() {
@@ -369,24 +358,14 @@ if has_component oathweave; then
   line SEED_HIVE_CLIENT_SECRET "$(secret native-hive-client)"; line SEED_HIVE_ROUTER_CLIENT_SECRET "$(secret native-router-client)"
   line OATHWEAVE_SUITE_BOOTSTRAP_FILE /config/suite-bootstrap.json
   machine_policies='{}'; machine_secrets='{}'
-  if has_component ardentstudio; then
-  # Studio's service identities. Its Magnus tokens use the browser issuer, the one Magnus verifies
-  # people on, so Magnus can relate the service to the person it acts for. HiveMem links services
-  # on the native issuer. Each token carries only the permissions Studio requests as its scope.
-  machine_policies=$(jq -c --arg magnus "$studio_magnus_client" --arg memory "$studio_hivemem_client" '. + {
-    ($magnus):{audience:"magnus",permissions:["magnus:ardent"],lifetimeSeconds:300,rotationOwner:"hive-suite",issuer:"browser"},
-    ($memory):{audience:"hivemem",permissions:["hivemem:workspaces:write","hivemem:memories:write"],lifetimeSeconds:300,rotationOwner:"hive-suite"}}' <<< "$machine_policies")
-  machine_secrets=$(jq -c --arg magnus "$studio_magnus_client" --arg memory "$studio_hivemem_client" --rawfile magnusSecret "$state/secrets/studio-magnus-client" --rawfile memorySecret "$state/secrets/studio-hivemem-client" '. + {($magnus):($magnusSecret|rtrimstr("\n")),($memory):($memorySecret|rtrimstr("\n"))}' <<< "$machine_secrets")
-  fi
-  if has_component embermend; then
-  machine_policies=$(jq -c '. + {"embermend-coordinator":{audience:"embermend",permissions:["embermend:read","embermend:evidence","embermend:assess","embermend:prepare","embermend:propose","embermend:publish-explanation"],lifetimeSeconds:300,rotationOwner:"hive-suite",issuer:"browser"},"embermend-verifier":{audience:"embermend",permissions:["embermend:read","embermend:evidence","embermend:ingest"],lifetimeSeconds:300,rotationOwner:"hive-suite",issuer:"browser"}}' <<< "$machine_policies")
-  machine_secrets=$(jq -c --rawfile coordinator "$state/secrets/embermend-coordinator" --rawfile verifier "$state/secrets/embermend-verifier" '. + {"embermend-coordinator":($coordinator|rtrimstr("\n")),"embermend-verifier":($verifier|rtrimstr("\n"))}' <<< "$machine_secrets")
-  fi
-  if [[ "$magnus_memory" == true ]]; then
-  # Magnus enrolls each Ardent agent in HiveMem: it holds every scope it grants an agent.
-  machine_policies=$(jq -c --arg client "$magnus_hivemem_client" --argjson scopes "$magnus_hivemem_permissions" '. + {($client):{audience:"hivemem",permissions:($scopes|map("hivemem:"+.)),lifetimeSeconds:300,rotationOwner:"hive-suite"}}' <<< "$machine_policies")
-  machine_secrets=$(jq -c --arg client "$magnus_hivemem_client" --rawfile secret "$state/secrets/magnus-hivemem-client" '. + {($client):($secret|rtrimstr("\n"))}' <<< "$machine_secrets")
-  fi
+  # Studio's and Embermend's service identities, and Magnus's HiveMem identity
+  # (hive_full_machine_clients in initialize-full-host.sh).
+  for component in ardentstudio embermend magnus; do
+    if [[ "$component" == magnus ]]; then [[ "$magnus_memory" == true ]] || continue; else has_component "$component" || continue; fi
+    clients=$(hive_full_machine_clients "$component")
+    machine_policies=$(jq -c --argjson clients "$clients" '. + ($clients|map_values(.policy))' <<< "$machine_policies")
+    machine_secrets=$(hive_full_machine_secrets "$clients" "$machine_secrets")
+  done
   if [[ "$machine_policies" != '{}' ]]; then line IAM_MACHINE_CLIENT_POLICIES "$machine_policies"; line IAM_MACHINE_CLIENT_SECRETS "$machine_secrets"; fi
   if jq -e '.bootstrapServiceUsers.emberpath!=null and .bootstrapServiceUsers.hivemem!=null' <<< "$input" >/dev/null; then
   line IAM_ENROLLMENT_INSTALLATION_ID "$installation"
@@ -428,10 +407,10 @@ if has_component hivemem; then
   # Service links on the native issuer, each with the scope ceiling its client's policy grants.
   services='[]'
   if selected ardentstudio; then
-  services=$(jq -c --arg issuer "$native_issuer" --arg client "$studio_hivemem_client" '. + [{issuer:$issuer,clientId:$client,localId:"ardentstudio",scopes:["workspaces:write","memories:write"]}]' <<< "$services")
+  services=$(jq -c --argjson link "$(hive_full_memory_service ardentstudio "$native_issuer")" '. + [$link]' <<< "$services")
   fi
   if [[ "$magnus_memory" == true ]]; then
-  services=$(jq -c --arg issuer "$native_issuer" --arg client "$magnus_hivemem_client" --argjson scopes "$magnus_hivemem_permissions" '. + [{issuer:$issuer,clientId:$client,localId:"magnus-ardent",scopes:$scopes}]' <<< "$services")
+  services=$(jq -c --argjson link "$(hive_full_memory_service magnus "$native_issuer")" '. + [$link]' <<< "$services")
   fi
   if [[ "$services" != '[]' ]]; then line HIVEMEM_OATHWEAVE_SERVICES_JSON "$services"; fi
 } | publish_file hivemem "$directory/config/hivemem.env"

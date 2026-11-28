@@ -28,6 +28,21 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Adding and removing products (next release)
+
+`hive.sh add` now also adds `magnus` (with `--agent-port PORT` for the host agent port),
+`magnus-gateway` (`--ssh-user NAME --ssh-key FILE [--grant-terminal]`), `ardentstudio`, `embermend`
+and `emberfold`, and `hive.sh remove PRODUCT [--purge]` takes out any product `add` adds; see
+[Adding a product](deployment/FULL.md#adding-a-product-to-an-existing-installation) and
+[Removing a product](deployment/FULL.md#removing-a-product). Nothing changes for an installation
+that uses neither. Neither command changes the release: run them with the installed one.
+
+`add chattermost` before this release generated a 64-character ChatterMost account ID, which
+ChatterMost refuses (it needs 26 characters), so ChatterMost did not start and the add held. If
+yours did: restore the `pre-add-chattermost-...` backup it took (`hive.sh restore`), delete
+`config/.additions/chattermost` on the console host and `additions/chattermost.json` beside the
+installation file, then run `add chattermost` again with this release.
+
 ## Guided administrator access on migrated installations (next release)
 
 An installation moved with `migrate-native` can now use `admin-access setup`. It needs a
