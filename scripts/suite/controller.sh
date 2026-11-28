@@ -52,14 +52,6 @@ hive_embermend_jobs_recover() {
   [[ -n "${HIVE_MANIFEST:-}" && -f "$HIVE_MANIFEST" ]] || return 1
   jq -e '(.components.embermend.version // "") as $v | ($v|type=="string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (($v|split(".")|map(tonumber)) >= [0,7,0])' "$HIVE_MANIFEST" >/dev/null 2>&1
 }
-# True when the release pins Emberpath 2.12.0 or later. Its security exporter reads Oathweave's
-# native issuer names from OATHWEAVE_NATIVE_ISSUERS and deprecates HIVE_ROUTER_IAM_ISSUER (it still
-# works, with a warning at startup). Older images read only HIVE_ROUTER_IAM_ISSUER, so a release
-# pinning one, or no Emberpath, keeps that name. Hosts receive the answer as emberpathNativeIssuers.
-hive_emberpath_native_issuers() {
-  [[ -n "${HIVE_MANIFEST:-}" && -f "$HIVE_MANIFEST" ]] || return 1
-  jq -e '(.components.emberpath.version // "") as $v | ($v|type=="string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (($v|split(".")|map(tonumber)) >= [2,12,0])' "$HIVE_MANIFEST" >/dev/null 2>&1
-}
 # The release's ingress configuration, base64-encoded for the host actions that install it:
 # deployment/Caddyfile as it is, except that with Magnus 3.0.0 or later the agent port no longer
 # relays the shared node secret (x-node-token) to Magnus. Its signature headers, the token
@@ -92,7 +84,6 @@ hive_runtime_files() {
     scripts/suite/memory-credential.sh scripts/suite/memory-credential-host.sh \
     scripts/suite/audit-collection.sh scripts/suite/audit-collection-host.sh \
     scripts/suite/security-inventory.sh scripts/suite/security-inventory-host.sh \
-    scripts/suite/embermend-grants.sh scripts/suite/embermend-grants-host.sh \
     scripts/suite/magnus-gateway.sh scripts/suite/magnus-gateway-host.sh \
     scripts/suite/migrate-native.sh scripts/suite/migrate-native-host.sh scripts/suite/migrate-native-data.mjs scripts/suite/set-admin-password.sh \
     scripts/suite/cindertrace.sh scripts/suite/cindertrace-host.sh scripts/suite/ownership-host.sh \
@@ -888,7 +879,6 @@ hive_host() {
     --argjson memoryCredential "${HIVE_MEMORY_CREDENTIAL_INPUT:-null}" \
     --argjson auditCollection "${HIVE_AUDIT_COLLECTION_INPUT:-null}" \
     --argjson securityInventory "${HIVE_SECURITY_INVENTORY_INPUT:-null}" \
-    --argjson embermendGrants "${HIVE_EMBERMEND_GRANTS_INPUT:-null}" \
     --argjson embermendJobsRecover "$(if hive_embermend_jobs_recover; then printf true; else printf false; fi)" \
     --argjson magnusTrust "${HIVE_MAGNUS_TRUST_INPUT:-null}" \
     --argjson cindertrace "${HIVE_CINDERTRACE_INPUT:-null}" \

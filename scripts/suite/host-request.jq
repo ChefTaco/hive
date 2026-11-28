@@ -17,7 +17,6 @@
   memoryCredential:$memoryCredential,
   auditCollection:$auditCollection,
   securityInventory:$securityInventory,
-  embermendGrants:$embermendGrants,
   magnusTrust:$magnusTrust,
   cindertrace:$cindertrace,
   magnusAgent:$magnusAgent,

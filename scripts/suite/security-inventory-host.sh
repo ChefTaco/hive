@@ -36,25 +36,33 @@ get() {
 }
 # Replaces or appends KEY='VALUE' lines for the changed keys only, keeping every other line, the
 # owner and the mode, and the initializer's record of the file.
+# The initializer's record of FILE follows its content, when it records FILE at all.
+record_receipt() {
+  local file=$1 receipt="$config/.initializer/receipt.json" sha
+  [[ -f "$receipt" && ! -L "$receipt" ]] || return 0
+  sha=$(sha256sum -- "$file" | cut -d ' ' -f1)
+  jq -e --arg path "$file" --arg sha "$sha" '.files[$path]!=null and .files[$path]!=$sha' "$receipt" >/dev/null || return 0
+  jq --arg path "$file" --arg sha "$sha" '.files[$path]=$sha' "$receipt" > "$receipt.new"
+  chmod 600 -- "$receipt.new"; mv -T -- "$receipt.new" "$receipt"
+}
 changed=()
 update() {
-  local file=$1 wanted=$2 current changes keys temporary receipt="$config/.initializer/receipt.json"
+  local file=$1 wanted=$2 current changes keys temporary
   # Current and wanted values travel on standard input, never in a command line, where any
   # account could read the bearer.
   current=$(printf '%s' "$wanted" | jq -c --rawfile env "$file" --arg sq "'" '
     ($env|split("\n")) as $lines | with_entries(.key as $key | .value=([$lines[]|select(startswith($key+"="))|.[($key|length)+1:]|
       if length>1 and ((startswith("\"") and endswith("\"")) or (startswith($sq) and endswith($sq))) then .[1:-1] else . end]|last // ""))')
   changes=$(printf '%s\n%s\n' "$wanted" "$current" | jq -cs '.[1] as $current | .[0]|with_entries(select(.value!=$current[.key]))')
-  [[ "$changes" != '{}' ]] || return 0
+  # Already as wanted: only the initializer's record may lag, after an interrupted earlier run
+  # that moved the file but did not record it.
+  if [[ "$changes" == '{}' ]]; then record_receipt "$file"; return 0; fi
   jq -e --arg sq "'" 'all(to_entries[]; (.key|test("^[A-Z][A-Z0-9_]*$")) and (.value|type)=="string" and (.value|contains($sq)|not) and (.value|test("[\n\r]")|not))' <<< "$changes" >/dev/null || die 'A value cannot be represented in an environment file'
   keys=$(jq -r 'keys|join("|")' <<< "$changes")
   temporary=$(mktemp "${file%/*}/.security-inventory.XXXXXX")
   { grep -vE "^($keys)=" -- "$file" || true; jq -r --arg sq "'" 'to_entries[]|.key+"="+$sq+.value+$sq' <<< "$changes"; } > "$temporary"
   chown --reference="$file" -- "$temporary"; chmod 600 -- "$temporary"; sync -f "$temporary"; mv -T -- "$temporary" "$file"
-  if [[ -f "$receipt" && ! -L "$receipt" ]] && jq -e --arg path "$file" '.files[$path]!=null' "$receipt" >/dev/null; then
-    jq --arg path "$file" --arg sha "$(sha256sum -- "$file" | cut -d ' ' -f1)" '.files[$path]=$sha' "$receipt" > "$receipt.new"
-    chmod 600 -- "$receipt.new"; mv -T -- "$receipt.new" "$receipt"
-  fi
+  record_receipt "$file"
   changed+=("${file#"$config"/}")
 }
 digest() { jq -er '.sha256|select(type=="string" and test("^[0-9a-f]{64}$"))' <<< "$request" || die 'Invalid inventory bearer digest'; }

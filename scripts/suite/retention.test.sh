@@ -379,7 +379,7 @@ lifecycle() { # OPERATION [FAILING_STEP]
   (
     source "$ROOT/scripts/suite/controller.sh"; source "$ROOT/scripts/suite/lifecycle.sh"; source "$ROOT/scripts/suite/retention.sh"
     HIVE_CONFIG=$temporary/config.json HIVE_ARCHIVE=fixture
-    for stub in hive_registry_provision hive_memory_credential_provision hive_audit_collection_provision hive_security_inventory_provision hive_embermend_grants_provision hive_registry_refresh_ingress hive_doctor hive_stage hive_registry_begin hive_registry_complete hive_checklist_report hive_install_summary hive_initialize; do eval "$stub() { :; }"; done
+    for stub in hive_registry_provision hive_memory_credential_provision hive_audit_collection_provision hive_security_inventory_provision hive_registry_refresh_ingress hive_doctor hive_stage hive_registry_begin hive_registry_complete hive_checklist_report hive_install_summary hive_initialize; do eval "$stub() { :; }"; done
     hive_all() { printf '%s\n' "$1" >> "$steps"; [[ "$1" != "$failing" ]]; }
     hive_hold() { hive_die 'held'; }
     hive_retention_after_upgrade() { printf 'retention\n' >> "$steps"; }

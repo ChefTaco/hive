@@ -83,8 +83,9 @@ case "$action" in
       value=$(json_entry "$file" "$key" "$default" "$type")
       next=$(jq -c "$@" "$filter" <<< "$value")
       [[ "$next" != "$value" ]] || return 0
+      # The value (client secrets included) travels on standard input, never in a command line.
       if [[ "$next" == '{}' || "$next" == '[]' ]]; then edit "$file" "$(jq -nc --arg key "$key" '{($key):null}')"
-      else edit "$file" "$(jq -nc --arg key "$key" --arg value "$next" '{($key):$value}')"; fi
+      else edit "$file" "$(printf '%s' "$next" | jq -Rsc --arg key "$key" '{($key):.}')"; fi
     }
     oathweave=$(envfile oathweave); ingress=$(envfile ingress); memory=$(envfile hivemem); magnus=$(envfile magnus); gateway=$(envfile magnus-gateway)
     runtime=$(jq -r '.console.runtimeFile // empty' <<< "$input")
@@ -103,15 +104,23 @@ case "$action" in
         done;;
       embermend) shrink "$magnus" MAGNUS_EMBERMEND_GRANTS_JSON '{}' object 'del(.embermend)';;
       magnus)
-        # Cindertrace's Magnus inventory (security-inventory.sh) and the HiveSkills registry's
-        # Magnus executor client: both name only this Magnus. The bearer file stays, so an add of
+        # Cindertrace's Magnus inventory (security-inventory.sh), when it reads this Magnus with the
+        # bearer Hive generated: settings made by hand are kept. The bearer file stays, so an add of
         # Magnus later reuses it.
-        cinder=$(envfile cindertrace)
-        if [[ -n "$cinder" && -f "$cinder" ]] && grep -qE '^MAGNUS_INVENTORY_(URL|TOKEN)=' -- "$cinder"; then
+        cinder=$(envfile cindertrace) bearer="$config/.credentials/cindertrace-magnus-inventory"
+        if [[ -n "$cinder" && -f "$cinder" && -f "$bearer" && ! -L "$bearer" ]] && grep -qE '^MAGNUS_INVENTORY_TOKEN=' -- "$cinder" &&
+           [[ "$(get "$cinder" MAGNUS_INVENTORY_TOKEN)" == "$(tr -d '\n' < "$bearer")" ]]; then
           edit "$cinder" '{"MAGNUS_INVENTORY_URL":null,"MAGNUS_INVENTORY_TOKEN":null}'
         fi
+        # The HiveSkills registry's Magnus executor client (skills-integration-host.sh): its policy and
+        # secret in Oathweave, and HiveSkills's copy of the secret, so a later skills-prepare proposes
+        # no client Oathweave no longer has.
         shrink "$oathweave" IAM_MACHINE_CLIENT_POLICIES '{}' object 'del(.["hiveskills-magnus-executor"])'
-        shrink "$oathweave" IAM_MACHINE_CLIENT_SECRETS '{}' object 'del(.["hiveskills-magnus-executor"])';;
+        shrink "$oathweave" IAM_MACHINE_CLIENT_SECRETS '{}' object 'del(.["hiveskills-magnus-executor"])'
+        executor="$config/hiveskills/skills-executor-client-secret"
+        if [[ -f "$executor" && ! -L "$executor" && ! -L "$config/hiveskills" ]]; then
+          keep_copy "$executor"; rm -f -- "$executor"; unrecord "$executor"; changed+=("${executor#"$config"/}")
+        fi;;
       magnus-gateway)
         # As fresh setup writes Magnus without a gateway; the web terminal permission goes too.
         if [[ -n "$magnus" && -f "$magnus" ]]; then edit "$magnus" '{"FLEET_GATEWAY_URL":null,"FLEET_GATEWAY_TOKEN_SHA256":null,"RESOURCE_ENROLLMENT_DASHBOARD_SECRET":null,"RESOURCE_ENROLLMENT_DASHBOARD_PARTICIPANT":"absent"}'; fi

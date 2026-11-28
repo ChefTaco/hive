@@ -150,11 +150,19 @@ test('Embermend 0.7.0: the operator grant carries jobs:recover, an earlier one i
     assert.deepEqual(rows.find(row => row.subject === identity.subject).permissions, [...EMBERMEND_ADMIN_PERMISSIONS, EMBERMEND_JOBS_RECOVER]);
     assert.deepEqual(rows.filter(row => row.subject !== identity.subject), JSON.parse(upgraded.environments[component].EMBERMEND_IDENTITY_GRANTS).filter(row => row.subject !== identity.subject));
   }
-  // A repeat on the widened grant, with or without the permission in the release, changes nothing.
-  for (const jobsRecover of [true, false, undefined]) {
-    const again = structuredClone(upgraded); again.environments = structuredClone(widened.environments);
-    if (jobsRecover === undefined) delete again.embermendJobsRecover; else again.embermendJobsRecover = jobsRecover;
-    assert.equal(planAdminAccess(again).changes.filter(change => change.key === 'EMBERMEND_IDENTITY_GRANTS').length, 0);
+  // A repeat on the widened grant changes nothing; for a release without the permission it is
+  // narrowed back, in the API and the worker alike, and nothing else changes.
+  const again = structuredClone(upgraded); again.environments = structuredClone(widened.environments);
+  assert.equal(planAdminAccess(again).changes.filter(change => change.key === 'EMBERMEND_IDENTITY_GRANTS').length, 0);
+  for (const jobsRecover of [false, undefined]) {
+    const older = structuredClone(again);
+    if (jobsRecover === undefined) delete older.embermendJobsRecover; else older.embermendJobsRecover = jobsRecover;
+    const narrowed = planAdminAccess(older);
+    for (const component of ['embermend', 'embermend-worker']) {
+      const rows = JSON.parse(narrowed.environments[component].EMBERMEND_IDENTITY_GRANTS);
+      assert.deepEqual(rows.find(row => row.subject === identity.subject).permissions, [...EMBERMEND_ADMIN_PERMISSIONS]);
+      assert.deepEqual(rows.filter(row => row.subject !== identity.subject), JSON.parse(upgraded.environments[component].EMBERMEND_IDENTITY_GRANTS).filter(row => row.subject !== identity.subject));
+    }
   }
   // An earlier grant stays as it is for a release without the permission.
   const older = structuredClone(upgraded); older.embermendJobsRecover = false;

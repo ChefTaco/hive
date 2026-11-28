@@ -244,12 +244,13 @@ export function planAdminAccess(request, { preview = false } = {}) {
       const widened = { ...earlier, permissions: [...EMBERMEND_ADMIN_PERMISSIONS, EMBERMEND_JOBS_RECOVER] };
       const entry = request.embermendJobsRecover === true ? widened : earlier;
       const existing = rows.find(row => row.subject === identity.subject);
-      // Either reviewed grant is this setup's own, so a repeat after an upgrade (or a rollback) is
-      // no conflict; one an earlier release wrote is widened in place. Anything else is the operator's.
+      // Either reviewed grant is this setup's own, so a repeat after an upgrade or a rollback is no
+      // conflict: it becomes the one this release's Embermend reads (an earlier Embermend refuses a
+      // grant naming jobs:recover). Anything else is the operator's.
       need(!existing || same(existing, earlier) || same(existing, widened), 'ADMIN_ACCESS_EXISTING_POLICY_CONFLICT');
       if (!existing) set(component, 'EMBERMEND_IDENTITY_GRANTS', append(environments[component].EMBERMEND_IDENTITY_GRANTS, entry));
-      else if (request.embermendJobsRecover === true && same(existing, earlier)) {
-        set(component, 'EMBERMEND_IDENTITY_GRANTS', JSON.stringify(rows.map(row => row === existing ? widened : row)));
+      else if (!same(existing, entry)) {
+        set(component, 'EMBERMEND_IDENTITY_GRANTS', JSON.stringify(rows.map(row => row === existing ? entry : row)));
       }
     }
   }
