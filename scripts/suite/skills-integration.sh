@@ -11,7 +11,7 @@ hive_skills_validate() {
     ($s.registryId|id) and ($s.clientVersion|type=="string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and
     ($s.executor|type=="object" and (keys-["origin","credentialFile","caFile"]|length)==0) and
     ($s.executor.origin|type=="string" and test("^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$")) and
-    ($s.executor.credentialFile|path) and (($s.executor.caFile // "/dev/null")|path) and
+    (($s.executor.credentialFile // "/dev/null")|path) and (($s.executor.caFile // "/dev/null")|path) and
     ($s.targets|type=="array" and length>0 and length<=64) and
     all($s.targets[]; (keys-["target","host","nodeId","agentTarget","owner","home","hermesHome","environmentFile","clientDirectory","nodeBinary","caFile"]|length)==0 and
       (.target|id) and ($c.hosts[.host]!=null) and (.agentTarget|id) and
@@ -47,8 +47,16 @@ hive_skills_prepare() {
   HIVE_SKILLS_MANIFEST=$(base64 -w0 "$HIVE_MANIFEST") HIVE_SKILLS_SIGNATURE=$(base64 -w0 "$HIVE_SIGNATURE") HIVE_SKILLS_TRUST=$(base64 -w0 "$HIVE_TRUST_KEY")
   local registry_host host status held=false
   registry_host=$(jq -er .components.hiveskills.host "$HIVE_CONFIG")
+  # The static executor credential is optional when the release gives HiveSkills its own Oathweave
+  # client for Magnus (hive_skills_executor_oathweave); with both, HiveSkills prefers the client.
+  if ! jq -e '.skillsDeployment.executor.credentialFile!=null' "$HIVE_CONFIG" >/dev/null; then
+    hive_skills_executor_oathweave && jq -e '.components.hiveskills.host==.components.oathweave.host' "$HIVE_CONFIG" >/dev/null ||
+      hive_die 'skillsDeployment.executor.credentialFile is required: only a release whose Magnus (after 3.6.0) and HiveSkills (after 1.11.1) support it, with HiveSkills beside Oathweave, gives the registry an Oathweave executor client'
+  fi
   HIVE_SKILLS_TOKEN_SHA=$(hive_skills_action "$registry_host" token) || hive_die 'Protected registry executor reference could not be verified'
-  [[ "$HIVE_SKILLS_TOKEN_SHA" =~ ^[a-f0-9]{64}$ ]] || hive_die 'Registry returned an invalid executor digest'
+  if jq -e '.skillsDeployment.executor.credentialFile!=null' "$HIVE_CONFIG" >/dev/null; then
+    [[ "$HIVE_SKILLS_TOKEN_SHA" =~ ^[a-f0-9]{64}$ ]] || hive_die 'Registry returned an invalid executor digest'
+  else [[ -z "$HIVE_SKILLS_TOKEN_SHA" ]] || hive_die 'Registry returned an executor digest for a deployment without a static credential'; fi
   local hosts
   hosts=$(jq -r '[.skillsDeployment.targets[].host,.components.hiveskills.host,.components.magnus.host]|unique[]' "$HIVE_CONFIG")
   # Validate every host before staging any client or writing any proposal.

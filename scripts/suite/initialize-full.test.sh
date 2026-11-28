@@ -441,6 +441,43 @@ for listeners in '[{"port":4000,"component":"cindertrace"}]' '[{"port":65426,"co
   reject "$ROOT/hive.sh" plan --config "$temporary/refused.json" --manifest "$temporary/release.json" --trust-key "$temporary/publisher.pub" --non-interactive
   grep -q 'console.nativeListeners on a fresh installation' "$temporary/rejection.log" || fail "An invalid agent listener was not refused: $listeners"
 done
+# The HiveSkills registry's own Oathweave client for the Magnus executor routes: only for a release
+# whose Magnus (after 3.6.0) and HiveSkills (after 1.11.1) support it, with skillsDeployment.
+skills_release() {
+  jq --arg magnus "$2" --arg skills "$3" '.components.magnus.version=$magnus | .components["magnus-gateway"].version=$magnus | .components.hiveskills.version=$skills |
+    .nativeClients={hiveskills:{version:"1.12.0",url:"https://artifacts.example.com/hiveskills-client.tgz",sha256:("a"*64),nodeVersion:"v24.22.3",files:{"LICENSE":("b"*64),"NOTICE":("b"*64),"archive-utils.mjs":("b"*64),"hermes-sync.mjs":("b"*64)}}}' "$temporary/release.json" > "$temporary/$1.json"
+  openssl pkeyutl -sign -inkey "$temporary/publisher.key" -rawin -in "$temporary/$1.json" -out "$temporary/$1.json.sig"
+}
+skills_config() {
+  jq --arg old "$temporary/install" --arg new "$temporary/$1" 'walk(if type=="string" then (split($old)|join($new)) else . end) | .installation=("synthetic-"+($new|split("/")|last)) |
+    .skillsDeployment={registryId:"example-registry",clientVersion:"1.12.0",executor:{origin:"https://magnus.example.com:4000"},
+      targets:[{target:"example-profile",host:"control",nodeId:"example-node",agentTarget:"example-native",owner:"operator",home:"/opt/operator",hermesHome:"/opt/operator/hermes",environmentFile:"/protected/example.env",clientDirectory:"/opt/hive-skills-client",nodeBinary:"/usr/bin/node"}]}' "$temporary/config.json" > "$temporary/$1.json"
+}
+skills_release release-skills 3.7.0 1.12.0
+skills_config skills
+"$ROOT/hive.sh" init --config "$temporary/skills.json" --manifest "$temporary/release-skills.json" --trust-key "$temporary/publisher.pub" --non-interactive --yes > "$temporary/skills.log" 2>&1 || { cat "$temporary/skills.log" >&2; fail 'Setup with the HiveSkills Oathweave executor failed'; }
+skills="$temporary/skills/config"
+executor_secret=$(cat "$skills/.initializer/secrets/hiveskills-magnus-client")
+[[ "$executor_secret" =~ ^[a-f0-9]{64}$ && "$executor_secret" != "$(cat "$skills/.initializer/secrets/magnus-hivemem-client")" ]] || fail 'The HiveSkills executor client has no distinct generated secret'
+value "$skills/oathweave.env" IAM_MACHINE_CLIENT_POLICIES | jq -e '."hiveskills-magnus-executor"=={audience:"magnus",permissions:["magnus:hiveskills"],lifetimeSeconds:300,rotationOwner:"hive-suite",issuer:"browser"} and has("magnus-hivemem") and length==2' >/dev/null || fail 'The HiveSkills executor client is not the reviewed grant'
+value "$skills/oathweave.env" IAM_MACHINE_CLIENT_SECRETS | jq -e --arg secret "$executor_secret" '."hiveskills-magnus-executor"==$secret' >/dev/null || fail 'Oathweave lacks the HiveSkills executor client secret'
+cmp -s "$skills/hiveskills/skills-executor-client-secret" "$skills/.initializer/secrets/hiveskills-magnus-client" && [[ $(stat -c %a "$skills/hiveskills/skills-executor-client-secret") == 600 ]] || fail 'HiveSkills lacks its protected executor client secret'
+[[ $(jq -r --arg path "$skills/hiveskills/skills-executor-client-secret" '.files[$path]' "$skills/.initializer/receipt.json") == $(sha256sum "$skills/hiveskills/skills-executor-client-secret" | cut -d ' ' -f1) ]] || fail 'The initializer does not record the executor client secret'
+value "$skills/magnus.env" MAGNUS_OATHWEAVE_IDENTITIES_JSON | jq -e '.[0].role=="ADMIN" and .[1]=={issuer:"https://localhost:65426/api/oathweave",subject:"hiveskills-magnus-executor",localUserId:"example-registry",role:"HIVESKILLS_SERVICE"} and length==2' >/dev/null || fail 'Magnus lacks the HiveSkills executor link on the browser issuer'
+for path in "$skills/runtime.json" "$skills/ingress.env" "$skills/magnus.env" "$skills/hivemem.env" "$skills/hiveskills.env" "$skills/oathweave/suite-bootstrap.json"; do
+  if rg -F -q -- "$executor_secret" "$path"; then fail 'The HiveSkills executor client secret reached another product'; fi
+done
+if rg -F -q -- "$executor_secret" "$temporary/skills.log"; then fail 'The HiveSkills executor client secret was printed'; fi
+# A release whose Magnus would refuse the role at startup, or whose HiveSkills cannot use the client: none of it.
+for pair in '3.6.0 1.12.0' '3.7.0 1.11.1'; do
+  read -r magnus_version skills_version <<< "$pair"
+  skills_release release-older "$magnus_version" "$skills_version"
+  skills_config older-skills
+  rm -rf "$temporary/older-skills"
+  "$ROOT/hive.sh" init --config "$temporary/older-skills.json" --manifest "$temporary/release-older.json" --trust-key "$temporary/publisher.pub" --non-interactive --yes > "$temporary/older-skills.log" 2>&1 || { cat "$temporary/older-skills.log" >&2; fail "Setup with Magnus $magnus_version and HiveSkills $skills_version failed"; }
+  if rg -q 'hiveskills-magnus-executor|HIVESKILLS_SERVICE' "$temporary/older-skills/config"; then fail "Magnus $magnus_version with HiveSkills $skills_version got the executor client"; fi
+  [[ ! -e "$temporary/older-skills/config/.initializer/secrets/hiveskills-magnus-client" && ! -e "$temporary/older-skills/config/hiveskills/skills-executor-client-secret" ]] || fail 'An executor client secret was generated without support'
+done
 # Without HiveSkills, Magnus has no registry for Ardent skill installs.
 jq --arg old "$temporary/install" --arg new "$temporary/noskills" 'walk(if type=="string" then (split($old)|join($new)) else . end) | .installation="synthetic-noskills" | .profile="custom" | del(.components.hiveskills)' "$temporary/config.json" > "$temporary/noskills.json"
 "$ROOT/hive.sh" init --config "$temporary/noskills.json" --manifest "$temporary/release.json" --trust-key "$temporary/publisher.pub" --non-interactive --yes > "$temporary/noskills.log" 2>&1 || { cat "$temporary/noskills.log" >&2; fail 'Setup without HiveSkills failed'; }
@@ -485,4 +522,4 @@ remove_step remove-product-purge "$(jq -c '.confirmed="magnus"' <<< "$magnus_req
 receipt_current || fail 'Fresh setup still records deleted Magnus files'
 if remove_step remove-product-purge "$magnus_request" > /dev/null 2>&1; then fail 'A purge without the typed product name was accepted'; fi
 
-printf 'Passed: remove magnus takes out exactly what fresh setup gave the other products and --purge its own files and records; full fresh configuration, independent native credentials and datastores, seven browser products with HiveXUI as the Magnus console, the fleet gateway and its terminal grant off by default and each a separate explicit opt-in, protected product-owned hash preparation, disabled automatic dispatch/migrations, stable repeat, required migration artifact refusal, the opt-in Magnus host agent listener, opt-in Ardent Project Studio with its service identities, an external Magnus in place of the component with its operator entries, the HiveSkills registry for Ardent skill installs and the command reconciliation key.\n'
+printf 'Passed: remove magnus takes out exactly what fresh setup gave the other products and --purge its own files and records; full fresh configuration, independent native credentials and datastores, seven browser products with HiveXUI as the Magnus console, the fleet gateway and its terminal grant off by default and each a separate explicit opt-in, protected product-owned hash preparation, disabled automatic dispatch/migrations, stable repeat, required migration artifact refusal, the opt-in Magnus host agent listener, opt-in Ardent Project Studio with its service identities, the HiveSkills Oathweave executor client and Magnus link for releases that support them, an external Magnus in place of the component with its operator entries, the HiveSkills registry for Ardent skill installs and the command reconciliation key.\n'
