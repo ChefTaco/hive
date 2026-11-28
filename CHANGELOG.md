@@ -36,6 +36,19 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- The HiveSkills registry's own Oathweave client for the Magnus executor routes, for a release
+  whose Magnus is later than 3.6.0 (server and fleet gateway) and whose HiveSkills is later than
+  1.11.1. Fresh setup with `skillsDeployment` and HiveSkills on the Oathweave host declares the
+  machine client `hiveskills-magnus-executor` (audience `magnus`, permission `magnus:hiveskills`,
+  browser issuer) with a generated secret, gives HiveSkills the secret as
+  `/config/skills-executor-client-secret`, and links the client in Magnus and the gateway with
+  role `HIVESKILLS_SERVICE` for the registry ID. `skills-prepare` proposes the executor's
+  `oathweave` settings beside the static credential, which HiveSkills keeps as its fallback, and
+  verifies target readiness with a client-credentials token first. `executor.credentialFile` is
+  optional there: without it Magnus's grant has no `tokenSha256`. `admin-access` keeps
+  `HIVESKILLS_SERVICE` links. Older releases and existing installations keep the static
+  credential only. See
+  [the executor client](deployment/SKILLS_DEPLOYMENT.md#the-registrys-oathweave-executor-client).
 - `hive.sh add` adds `magnus` (with its PostgreSQL and Redis, and with `--agent-port PORT` the host
   agent port), `magnus-gateway` (`--ssh-user NAME --ssh-key FILE [--grant-terminal]`; needs
   Magnus), `ardentstudio` (needs Magnus or an external Magnus, and HiveMem), `embermend` (with its

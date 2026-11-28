@@ -99,6 +99,7 @@ function append(raw, entry) {
   return raw.slice(0, end) + (rows.length ? ',' : '') + JSON.stringify(entry) + raw.slice(end);
 }
 function links(raw, product) {
+  // Magnus service links (ARDENT_SERVICE, HIVESKILLS_SERVICE) name a client and its local service.
   const rows = array(raw), identities = new Set(), ids = new Set();
   const localKey = LINK_KEYS[product][1];
   const allowed = product === 'hivemem' ? ['issuer', 'subject', 'localId', 'credentialGeneration']
@@ -108,7 +109,7 @@ function links(raw, product) {
   for (const row of rows) {
     need(exact(row, allowed) && issuer(row.issuer) && text(row.subject) && localId(row[localKey]), 'ADMIN_ACCESS_POLICY_INVALID');
     if (['magnus', 'magnus-gateway', 'cindertrace'].includes(product)) need(
-      ['ADMIN', 'OPERATOR', 'VIEWER', ...(product !== 'cindertrace' ? ['ARDENT_SERVICE'] : [])].includes(row.role), 'ADMIN_ACCESS_POLICY_INVALID');
+      ['ADMIN', 'OPERATOR', 'VIEWER', ...(product !== 'cindertrace' ? ['ARDENT_SERVICE', 'HIVESKILLS_SERVICE'] : [])].includes(row.role), 'ADMIN_ACCESS_POLICY_INVALID');
     if (row.credentialGeneration !== undefined) need(Number.isSafeInteger(row.credentialGeneration) && row.credentialGeneration >= 0, 'ADMIN_ACCESS_POLICY_INVALID');
     if (row.displayName !== undefined) need(text(row.displayName, 120), 'ADMIN_ACCESS_POLICY_INVALID');
     if (row.permissions !== undefined) need(Array.isArray(row.permissions) && row.permissions.every(p => text(p, 128))

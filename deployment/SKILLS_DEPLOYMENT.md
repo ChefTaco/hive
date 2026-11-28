@@ -61,6 +61,40 @@ the registry backend's protected configuration. Magnus receives its SHA-256 in
 and native-target bindings. It grants only the fixed Skills operation and read-only
 posture API. Browser clients never receive this credential or native target tokens.
 
+### The registry's Oathweave executor client
+
+With a release whose Magnus is later than 3.6.0 (server and fleet gateway) and whose HiveSkills is
+later than 1.11.1, HiveSkills can reach Magnus with short-lived Oathweave tokens instead of the
+static credential. Fresh setup of an installation whose `skillsDeployment` is in the installation
+file, with HiveSkills on the Oathweave host, then:
+
+- declares the Oathweave machine client `hiveskills-magnus-executor` (audience `magnus`,
+  permission `magnus:hiveskills`, five-minute tokens on the browser issuer, the one Magnus
+  verifies) with a generated secret in `IAM_MACHINE_CLIENT_POLICIES` and
+  `IAM_MACHINE_CLIENT_SECRETS`;
+- writes that secret, owner-only, to `config/hiveskills/skills-executor-client-secret`, which
+  HiveSkills reads as `/config/skills-executor-client-secret`; it reaches no other product;
+- links the client in Magnus's (and the fleet gateway's) `MAGNUS_OATHWEAVE_IDENTITIES_JSON` with
+  role `HIVESKILLS_SERVICE` and the registry ID as `localUserId`.
+
+`skills-prepare` then proposes the executor with an `oathweave` section
+(`{"tokenUrl":"<Oathweave>/api/v1/oauth/token","clientId":"hiveskills-magnus-executor",
+"clientSecretFile":"/config/skills-executor-client-secret","audience":"magnus",
+"scope":"magnus:hiveskills"}`) beside the static `credentialFile`. HiveSkills prefers the token and
+falls back to the static credential only when it cannot get one or Magnus refuses it (`401` or
+`403`), so a registry keeps working while Magnus is moved over. Readiness verification checks every
+target with a client-credentials token fetched inside the running HiveSkills container, as the
+registry fetches it, and falls back to the static credential in the same cases; when Magnus refused
+the token it says so and names the link to add.
+
+`executor.credentialFile` is then optional. Without it the proposal has no static credential and
+`magnusGrants.<registry>` has no `tokenSha256`: Oathweave is the only credential, with no fallback.
+A release with an older Magnus or HiveSkills, an installation set up before (no client secret on
+the registry host), or HiveSkills on another host than Oathweave keeps the static credential only,
+and `skills-prepare` refuses a deployment without `credentialFile` there. Do not add the
+`HIVESKILLS_SERVICE` link to a Magnus 3.6.0 or earlier, or its fleet gateway: they refuse the role
+at startup. Remove it before rolling Magnus back.
+
 For a new deployment, complete the ordinary Magnus node enrollment/drain workflow
 and identify the existing profile independently. Keep any old deployment operation
 with unknown outcome held; do not create a replacement job to clear it. Configure
