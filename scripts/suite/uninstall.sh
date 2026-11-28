@@ -69,7 +69,7 @@ hive_uninstall_ardent_receipts() { # DIRECTORY
 }
 
 hive_uninstall() {
-  local purge=${HIVE_UNINSTALL_PURGE:-false} host directory answer step=1 status=0 config_directory agent=false schedule=false certificate=false
+  local purge=${HIVE_UNINSTALL_PURGE:-false} host directory answer step=1 status=0 removal=0 config_directory agent=false schedule=false certificate=false
   local -a hosts=()
   mapfile -t hosts < <(jq -r '.hosts|keys[]' "$HIVE_CONFIG")
   config_directory=$(dirname -- "$HIVE_OPERATOR_CONFIG")
@@ -115,8 +115,13 @@ hive_uninstall() {
   # Within the typed confirmation above: profiles go only with --purge --delete-agent-profiles.
   if [[ "$agent" == true ]]; then
     if (hive_magnus_agent_target ''; hive_magnus_agent_remove_owned "${HIVE_AGENT_DELETE_PROFILES:-false}"); then :; else
-      status=1
-      if [[ "$purge" == true ]]; then printf 'Hive: what is left of the Magnus host agent is listed above; the purge continues.\n' >&2
+      removal=$?; status=1
+      # The agent host stopped the removal before deleting anything, and repeating it can finish
+      # it. A purge stops here too: it would delete the installation file the repeat needs.
+      if ((removal == 75)) && [[ "$purge" == true ]]; then
+        hive_die "The Magnus host agent was not removed, so the purge stopped before deleting any data: the containers are removed and nothing else changed. Do what is shown above, then repeat ./hive.sh uninstall --purge --config $HIVE_OPERATOR_CONFIG"
+      elif ((removal == 75)); then printf 'Hive: the Magnus host agent was not removed; do what is shown above, then remove it with ./hive.sh magnus-agent remove --config %s.\n' "$HIVE_OPERATOR_CONFIG" >&2
+      elif [[ "$purge" == true ]]; then printf 'Hive: what is left of the Magnus host agent is listed above; the purge continues.\n' >&2
       else printf 'Hive: what is left of the Magnus host agent is listed above; remove it later with ./hive.sh magnus-agent remove.\n' >&2; fi
     fi
   fi
@@ -155,7 +160,8 @@ hive_uninstall() {
     else printf 'Deleted %s; %s holds other files and was kept.\n' "$HIVE_OPERATOR_CONFIG" "$config_directory"; fi
     rm -rf -- "$(dirname -- "$(hive_entry_point_state "$HIVE_ID")")"
   fi
-  printf 'Installation %s is uninstalled%s.\n' "$HIVE_ID" "$([[ "$purge" == true ]] && printf ' and its data deleted' || printf '; its data is kept')"
+  printf 'Installation %s is uninstalled%s%s.\n' "$HIVE_ID" "$([[ "$purge" == true ]] && printf ' and its data deleted' || printf '; its data is kept')" \
+    "$( ((status == 0)) || printf ', except for what is reported above')"
   return "$status"
 }
 

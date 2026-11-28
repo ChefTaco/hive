@@ -14,6 +14,16 @@ All notable changes to this project are documented in this file. The format is b
   `DRAIN_EVIDENCE_UNAVAILABLE` (`supervisor-unverified`) until they were stopped by hand. Only units
   whose worker runs from that agent's directory go (resolved as the agent resolves it, so
   `/opt/./magnus-agent` is still its own); other `magnus-exec` units stay and are reported.
+- Removing the Magnus host agent (`uninstall`, `uninstall --purge`, `magnus-agent remove`) stops
+  before deleting anything when systemctl cannot list the agent's command units (`list-units` or
+  `show` fails), or when one of them is still loaded after it was stopped and reset. A failed
+  listing was taken for an empty one, and a unit left loaded was reported only after the agent
+  directory and its ownership record were deleted, so the removal could not be repeated. Now the
+  agent's unit, directory, staged packages, account and ownership record stay, the command names
+  what is left and how to stop it, and exits non-zero; running it again finishes the removal.
+  `uninstall` reports that host as not removed, and `uninstall --purge` stops after removing the
+  containers, before it deletes any data or the installation file, so it can be repeated. Another
+  agent's `magnus-exec` units are still only reported.
 - The console ingress lets three Magnus browser routes through: `GET /api/magnus/hermes/summary`
   (mission control's Hermes tiles), `GET /api/magnus/heartbeat/stream/stats` and
   `POST /api/magnus/discovery/scan` (the nodes page), which the Magnus release that publishes

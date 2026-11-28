@@ -528,16 +528,18 @@ host_key() {
 # (DRAIN_EVIDENCE_UNAVAILABLE supervisor-unverified). So the agent's removal stops and unloads its
 # own units: only one whose name, description and worker path are this agent's. Any other unit,
 # such as one of another agent on this host, is left as it is and reported.
-command_units() { # Prints "ours NAME" or "other NAME" for each loaded magnus-exec unit.
-  local supervisor name rest hash properties description start
+command_units() { # Prints "ours NAME" or "other NAME" for each loaded magnus-exec unit; fails when systemctl cannot say.
+  local supervisor listing name rest hash properties description start
   # The agent resolves its directory (Node's path.resolve: no ., .. or repeated slashes, symbolic
   # links kept), so its units name that path.
   supervisor="$(realpath -m -s -- "$root")/.magnus/execution-supervisor"
+  # A listing systemctl could not give is not an empty one: it fails, so removal stops.
+  listing=$(systemctl list-units --all --plain --no-legend --no-pager 'magnus-exec-*.service' 2>/dev/null) || return 1
   while read -r name rest; do
     [[ "$name" == magnus-exec-*.service ]] || continue
     if [[ "$name" =~ ^magnus-exec-([0-9a-f]{64})\.service$ ]]; then
       hash=${BASH_REMATCH[1]}
-      properties=$(systemctl show --property=Description --property=ExecStart -- "$name" 2>/dev/null || true)
+      properties=$(systemctl show --property=Description --property=ExecStart -- "$name" 2>/dev/null) || return 1
       description=$(sed -n 's/^Description=//p' <<< "$properties")
       start=$(sed -n 's/^ExecStart=//p' <<< "$properties")
       if [[ "$description" == 'Magnus execution '* && "$start" == *"argv[]="*" $supervisor/$hash/execution-supervisor-worker.js $supervisor/$hash ;"* ]]; then
@@ -545,26 +547,41 @@ command_units() { # Prints "ours NAME" or "other NAME" for each loaded magnus-ex
       fi
     fi
     printf 'other %s\n' "$name"
-  done < <(systemctl list-units --all --plain --no-legend --no-pager 'magnus-exec-*.service' 2>/dev/null || true)
+  done <<< "$listing"
 }
+# Stops and unloads this agent's command units. When systemctl cannot list them, or one of them is
+# still loaded afterwards, the removal stops before anything is deleted (removal_held): deleting the
+# agent directory and the ownership record would leave no proof to retry it with.
 stop_command_units() {
-  local kind name stopped=0 others=0
+  local kind name listing stopped=0 others=0
   local -a left=()
+  listing=$(command_units) || removal_held 'systemctl could not list the Magnus command units (magnus-exec-*.service) on this host, so Hive cannot tell whether any of this agent'"'"'s still run' \
+    "Check them with systemctl list-units --all 'magnus-exec-*.service', stop this agent's, then repeat the removal."
   while read -r kind name; do
+    [[ -n "$kind" ]] || continue
     if [[ "$kind" == ours ]]; then
       systemctl stop -- "$name" >/dev/null 2>&1 || true
       # A command that failed leaves its unit loaded as failed until this.
       systemctl reset-failed -- "$name" >/dev/null 2>&1 || true
       stopped=$((stopped + 1))
     else others=$((others + 1)); fi
-  done < <(command_units)
-  while read -r kind name; do [[ "$kind" != ours ]] || left+=("$name"); done < <(command_units)
-  if ((${#left[@]})); then
-    kept_item command-units "${#left[@]} Magnus command units of this agent (${left[*]})" 'systemctl could not stop them; stop them with systemctl stop before installing an agent here again'
-  elif ((stopped)); then removed_item "$stopped Magnus command units of this agent (magnus-exec-*.service)"; fi
+  done <<< "$listing"
+  listing=$(command_units) || removal_held "systemctl could not list the Magnus command units again after Hive stopped $stopped of this agent's, so Hive cannot tell whether they stopped" \
+    "Check them with systemctl list-units --all 'magnus-exec-*.service', stop this agent's, then repeat the removal."
+  while read -r kind name; do [[ "$kind" != ours ]] || left+=("$name"); done <<< "$listing"
+  ((${#left[@]} == 0)) || removal_held "${#left[@]} Magnus command units of this agent are still loaded after systemctl stop and reset-failed (${left[*]})" \
+    "Stop them (systemctl stop ${left[*]}; systemctl reset-failed ${left[*]}), then repeat the removal."
+  ((stopped == 0)) || removed_item "$stopped Magnus command units of this agent (magnus-exec-*.service)"
   if ((others)); then
     kept_item other-command-units "$others other loaded Magnus command units (magnus-exec-*.service)" "their worker does not run from this agent's directory $root, so they are not this agent's"
   fi
+}
+# Stops the removal before anything is deleted, with exit status 75: the controller then knows the
+# same command can repeat it, because the agent directory, its unit and the ownership record stay.
+removal_held() { # PROBLEM HOW
+  printf 'Magnus agent: %s; nothing was deleted. The agent service is stopped; its unit, %s and the ownership record %s were kept, so the removal can be repeated. %s\n' \
+    "$1" "$root" "$root.native-owner.json" "$2" >&2
+  exit 75
 }
 
 # Removes what this installation's installer set up on this host, and nothing else. The ownership
