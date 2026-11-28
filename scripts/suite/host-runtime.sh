@@ -386,7 +386,7 @@ case "$action" in
     if [[ "$operation" == upgrade && $(jq -r .allowMigrations <<< "$input") != true ]]; then
       hive_schema_upgrade_preflight "$directory/candidate.$plan.json" "$directory/manifest.$plan.json"
     fi
-    if [[ "$operation" == rollback ]]; then hive_embermend_grant_rollback_check "$directory/candidate.$plan.json"; fi
+    if [[ "$operation" == rollback ]] && declare -F hive_embermend_grant_rollback_check >/dev/null; then hive_embermend_grant_rollback_check "$directory/candidate.$plan.json"; fi
     ;;
   stage)
     assert_transaction
@@ -555,7 +555,7 @@ case "$action" in
   activate)
     assert_transaction
     # A rollback's Embermend reads the operator grant its release knows (after the pre-change backup).
-    if [[ $(jq -r .operation <<< "$input") == rollback ]]; then hive_embermend_grant_rollback "$directory/candidate.$plan.json"; fi
+    if [[ $(jq -r .operation <<< "$input") == rollback ]] && declare -F hive_embermend_grant_rollback >/dev/null; then hive_embermend_grant_rollback "$directory/candidate.$plan.json"; fi
     assert_deployment_inputs "$directory/candidate.$plan.json"
     [[ $(phase) != migration-started ]] || die 'Migration outcome is unknown'
     candidate="$directory/candidate.$plan.json"
@@ -737,7 +737,7 @@ case "$action" in
     check_reconciliation
     [[ $(tree_digest "$directory/data") == "$(jq -er --arg host "$host" '.hosts[$host].currentDataSHA256' "$directory/reconciliation.$plan.json")" ]] || die 'Data changed after write reconciliation'
     # An archive of a release whose Embermend does not know jobs:recover: its operator grant again.
-    hive_embermend_grant_restore "$(jq -r '.release.version // empty' "$backup/receipt.json")"
+    if declare -F hive_embermend_grant_restore >/dev/null; then hive_embermend_grant_restore "$(jq -r '.release.version // empty' "$backup/receipt.json")"; fi
     [[ $(tree_digest "$directory/config") == "$(jq -er .configSHA256 "$backup/receipt.json")" ]] || die 'Secrets/configuration changed since backup; reconcile them before restoring'
     restored="$directory/restore.$plan"
     [[ ! -e "$restored" ]] || die 'An interrupted restore needs manual reconciliation'

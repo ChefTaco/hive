@@ -110,6 +110,7 @@ jq -n '{components:{embermend:{version:"0.7.0"}}}' > "$directory/releases/1.0.0/
 grep -q 'hive_embermend_grant_stage "$1"' "$ROOT/scripts/suite/initialize-migrations-host.sh" &&
   grep -q 'then hive_embermend_grant_rollback "$directory/candidate.$plan.json"' "$ROOT/scripts/suite/host-runtime.sh" &&
   grep -q 'then hive_embermend_grant_rollback_check "$directory/candidate.$plan.json"' "$ROOT/scripts/suite/host-runtime.sh" &&
-  grep -q 'hive_embermend_grant_restore "$(jq' "$ROOT/scripts/suite/host-runtime.sh" || fail 'The host steps are not wired'
+  grep -q 'then hive_embermend_grant_restore "$(jq' "$ROOT/scripts/suite/host-runtime.sh" &&
+  grep -q 'initialize-migrations-host.sh' <(sed -n '/^hive_action() {/,/^}/p' "$ROOT/scripts/suite/lifecycle.sh") || fail 'The host steps are not wired'
 ! grep -q 'embermend_grants_provision' "$ROOT/scripts/suite/lifecycle.sh" || fail 'The controller still changes the grant before the pre-change backup'
 printf 'Passed: the operator Embermend grant gains jobs:recover after the pre-change backup of an upgrade into Embermend 0.7.0, loses it before a rollback or restore to an earlier one, refuses a rollback a hand grant would break, survives a crash mid-change, and only the exact reviewed grant changes.\n'
