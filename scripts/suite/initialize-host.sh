@@ -93,6 +93,7 @@ if [[ "$action" == console-certificate ]]; then
   # the receipt then records the new copies, so repeating install stays possible.
   has_component ingress || die 'The console ingress is not on this host'
   [[ -f "$receipt" && ! -L "$receipt" && $(stat -c %u "$receipt") == "$(id -u)" ]] || die 'No fresh initialization receipt on this host; migrated installations use hive.sh migrate-native tls-refresh'
+  jq -e '.source==null' "$receipt" >/dev/null || die 'No fresh initialization receipt on this host; migrated installations use hive.sh migrate-native tls-refresh'
   jq -e --arg id "$installation" --arg host "$host" '.schema==1 and .installation==$id and .host==$host and .phase=="complete"' "$receipt" >/dev/null || die 'Initialization is not complete; finish hive.sh install first'
   source_certificate=$(jq -er .bootstrap.certificateFile <<< "$input"); source_key=$(jq -er .bootstrap.privateKeyFile <<< "$input")
   deployed_certificate="$directory/config/ingress/console.crt"; deployed_key="$directory/config/ingress/console.key"

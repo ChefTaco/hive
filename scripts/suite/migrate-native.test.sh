@@ -437,14 +437,16 @@ refused 'must be owner-only' hive status "$temporary/remote.json"
   hive_native_issue_token() { :; }
   ordered() { tr '\n' ' ' < "$calls"; }
   : > "$calls"; ( hive_native_cutover control false ) >/dev/null 2>&1 || fail 'A passing cutover'
-  [[ $(ordered) == 'native-stop native-capture native-migrate native-preserve native-status registry-begin host-activate host-complete native-verify ' ]] || fail "Preservation must run before the suite starts: $(ordered)"
+  [[ $(ordered) == 'native-stop native-capture native-migrate native-preserve native-status registry-begin host-activate host-complete native-verify native-baseline ' ]] || fail "Preservation must run before the suite starts, and the baseline is recorded once it serves: $(ordered)"
+  : > "$calls"; ( FAIL_AT=native-baseline hive_native_cutover control false ) > "$temporary/order.out" 2>&1 || fail 'A cutover whose baseline could not be recorded must still complete'
+  grep -q 'admin-access adopt-baseline' "$temporary/order.out" || fail 'An unrecorded baseline must name adopt-baseline'
   : > "$calls"; if ( FAIL_AT=native-preserve hive_native_cutover control false ) > "$temporary/order.out" 2>&1; then fail 'A preservation failure was accepted'; fi
   [[ $(ordered) == 'native-stop native-capture native-migrate native-preserve native-rollback ' ]] || fail "A preservation failure must roll back without serving: $(ordered)"
   grep -q 'rolled back before any client reached the suite' "$temporary/order.out" || fail 'Preservation failure message'
   : > "$calls"; if ( FAIL_AT=native-preserve hive_native_cutover control true ) >/dev/null 2>&1; then fail 'A held preservation failure was accepted'; fi
   [[ $(ordered) == 'native-stop native-capture native-migrate native-preserve ' ]] || fail "--hold-on-failure must start nothing and roll nothing back: $(ordered)"
   : > "$calls"; if ( FAIL_AT=native-verify hive_native_cutover control false ) >/dev/null 2>&1; then fail 'A serving failure was accepted'; fi
-  [[ $(ordered) == *'host-activate host-complete native-verify native-rollback ' ]] || fail "A serving failure must roll back: $(ordered)"
+  [[ $(ordered) == *'host-activate host-complete native-verify native-rollback ' ]] || fail "A serving failure must roll back, without a baseline: $(ordered)"
 ) || exit 1
 grep -q 'verify) hive_native_action "$host" native-verify-live;;' "$ROOT/scripts/suite/migrate-native.sh" || fail 'The standalone verify must run the live checks'
 
@@ -597,6 +599,49 @@ jq '.schema=1|.passed=true|.failures=[]' "$vdir/migration/verification.json" > "
 v_action native-verify-live >/dev/null 2>&1 || fail 'The standalone check accepts an exact verification by an earlier cutover'
 jq -e '.receipt.kind=="exact-cutover-verification"' "$vdir/migration/live-verification.json" >/dev/null || fail 'Legacy receipt kind'
 refused 'No valid preservation receipt' v_action native-verify
+# ---- The configuration baseline: an initializer-equivalent record of the environment files. ----
+baseline_receipt="$vdir/config/.initializer/receipt.json"
+baseline() { v_input native-baseline | jq -c --argjson baseline "$1" 'if $baseline!=null then .adminAccess={baseline:$baseline} else . end' | PATH="$vbin:$temporary/bin:$PATH" bash "$ROOT/scripts/suite/migrate-native-host.sh"; }
+# The cutover verification the suite started from passed (the last check above refused one).
+jq '.passed=true|.failures=[]' "$vdir/migration/verification.json" > "$temporary/passed.json"; mv "$temporary/passed.json" "$vdir/migration/verification.json"
+refused 'The suite is not active here' baseline '{"mode":"preview"}'
+jq -n '{version:"0.1.0",plan:("a"*64)}' > "$vdir/receipt.json"; jq -n '{schema:1,phase:"apply"}' > "$vdir/transaction.json"
+refused 'A suite transaction is held' baseline '{"mode":"preview"}'
+jq -n '{schema:1,phase:"complete"}' > "$vdir/transaction.json"
+mv "$vdir/migration/verification.json" "$temporary/verification.keep"
+refused 'No passed cutover verification' baseline '{"mode":"preview"}'
+mv "$temporary/verification.keep" "$vdir/migration/verification.json"
+baseline '{"mode":"preview"}' > "$temporary/baseline.json" 2>"$temporary/baseline.err" || { cat "$temporary/baseline.err" >&2; fail 'The baseline preview'; }
+[[ ! -e "$baseline_receipt" ]] || fail 'The preview recorded a baseline'
+jq -e --arg c "$vdir/config" '.adopted==false and .installation=="primary" and .host=="control" and .browserIssuer==.consoleIssuer
+  and (.files|keys)==([$c+"/emberpath.env",$c+"/hivemem.env",$c+"/hiveskills.env",$c+"/ingress.env",$c+"/oathweave.env"]) and (.filesSHA256|test("^[a-f0-9]{64}$"))' "$temporary/baseline.json" >/dev/null ||
+  { cat "$temporary/baseline.json" >&2; fail 'The baseline preview lists the product environment files'; }
+refused 'changed since the preview' baseline '{"mode":"adopt","filesSHA256":"0000000000000000000000000000000000000000000000000000000000000000"}'
+cp "$vdir/config/oathweave.env" "$temporary/oathweave.keep"
+sed -i "s|^IAM_BROWSER_ISSUER=.*|IAM_BROWSER_ISSUER='https://other.example.com/api/oathweave'|" "$vdir/config/oathweave.env"
+refused "signs in with the console's issuer" baseline "$(jq -c '{mode:"adopt",filesSHA256}' "$temporary/baseline.json")"
+cp "$temporary/oathweave.keep" "$vdir/config/oathweave.env"
+[[ ! -e "$baseline_receipt" ]] || fail 'A refused adoption recorded a baseline'
+baseline "$(jq -c '{mode:"adopt",filesSHA256}' "$temporary/baseline.json")" > "$temporary/adopted.json" 2>/dev/null || fail 'Adopting the previewed baseline'
+jq -e --slurpfile preview "$temporary/baseline.json" '.schema==1 and .installation=="primary" and .host=="control" and .phase=="complete" and .source=="migrate-native"
+  and .recordedBy=="adopt-baseline" and .files==$preview[0].files and (has("inputsSHA256")|not)' "$baseline_receipt" >/dev/null || { cat "$baseline_receipt" >&2; fail 'The adopted baseline is an initializer-equivalent record'; }
+[[ $(stat -c %a "$baseline_receipt") == 600 && $(stat -c %a "$vdir/config/.initializer") == 700 ]] || fail 'The baseline is not private'
+while IFS=$'\t' read -r path digest; do [[ $(sha256sum "$path" | cut -d ' ' -f1) == "$digest" ]] || fail "The baseline of $path is not its content"; done < <(jq -r '.files|to_entries[]|[.key,.value]|@tsv' "$baseline_receipt")
+before=$(sha256sum "$baseline_receipt")
+baseline "$(jq -c '{mode:"adopt",filesSHA256}' "$temporary/baseline.json")" 2>/dev/null | jq -e '.adopted and .recordedBy=="adopt-baseline"' >/dev/null || fail 'A repeated adoption'
+[[ $(sha256sum "$baseline_receipt") == "$before" ]] || fail 'A repeated adoption rewrote the baseline'
+baseline '{"mode":"preview"}' 2>/dev/null | jq -e '.adopted and .recordedBy=="adopt-baseline"' >/dev/null || fail 'The preview reports the adopted baseline'
+# Cutover records it again from the files it just verified.
+baseline null 2>/dev/null | jq -e '.recordedBy=="cutover"' >/dev/null || fail 'Cutover records the baseline'
+# A fresh initializer's receipt is never replaced.
+jq 'del(.source)' "$baseline_receipt" > "$temporary/fresh.json"; cp "$baseline_receipt" "$temporary/baseline.keep"; cp "$temporary/fresh.json" "$baseline_receipt"
+refused 'that migrate-native did not write' baseline '{"mode":"preview"}'
+refused 'that migrate-native did not write' baseline null
+cp "$temporary/baseline.keep" "$baseline_receipt"
+# The fresh-only paths still refuse a migrated baseline.
+grep -q "jq -e '.phase==\"complete\" and .source==null' \"\$initializer\"" "$ROOT/scripts/suite/magnus-agent-host.sh" || fail 'Ardent review must keep requiring a fresh initializer'
+grep -q "jq -e '.source==null' \"\$receipt\" >/dev/null || die 'No fresh initialization receipt on this host" "$ROOT/scripts/suite/initialize-host.sh" || fail 'The console certificate refresh must keep refusing a migrated installation'
+
 # ---- refresh-memory-token copies a renewed native value into the suite, never printing it. ----
 grep -v '^HIVE_ROUTER_MEMORY_PROXY_TOKEN=' "$vdir/config/emberpath.env" > "$temporary/ember.before"
 printf 'HIVE_ROUTER_MEMORY_PROXY_TOKEN=fake-renewed-proxy-token-1\n' >> "$source_root/opt/hive-router/shared/.env"
@@ -604,6 +649,7 @@ printf 'HIVE_ROUTER_MEMORY_PROXY_TOKEN=fake-renewed-proxy-token-1\n' >> "$source
 v_action native-refresh-memory-token > "$temporary/refresh.out" 2>&1 || { cat "$temporary/refresh.out" >&2; fail 'refresh-memory-token'; }
 [[ $(sed -n "s/^HIVE_ROUTER_MEMORY_PROXY_TOKEN='\(.*\)'$/\1/p" "$vdir/config/emberpath.env") == fake-renewed-proxy-token-1 ]] || fail 'The renewed token reaches the suite'
 [[ $(stat -c %a "$vdir/config/emberpath.env") == 600 ]] || fail 'The environment file stays owner-only'
+[[ $(jq -r --arg path "$vdir/config/emberpath.env" '.files[$path]' "$baseline_receipt") == $(sha256sum "$vdir/config/emberpath.env" | cut -d ' ' -f1) ]] || fail 'The baseline follows the renewed environment file'
 cmp -s "$temporary/ember.before" <(grep -v '^HIVE_ROUTER_MEMORY_PROXY_TOKEN=' "$vdir/config/emberpath.env") || fail 'Only the memory proxy token changes'
 grep -q 'compose -f .*compose.json up -d --wait --wait-timeout 180 --no-deps --force-recreate emberpath' "$stub/docker.calls" || fail 'Emberpath must be recreated to read the token'
 ! grep -q fake-renewed "$temporary/refresh.out" "$stub/docker.calls" || fail 'The token must never be printed or passed'
@@ -614,6 +660,10 @@ rm "$vdir/compose.json"
 refused 'The suite is not active here' v_action native-refresh-memory-token
 sed -i '/^HIVE_ROUTER_MEMORY_PROXY_TOKEN=/d' "$source_root/opt/hive-router/shared/.env"; touch "$vdir/compose.json"
 refused 'has no memory proxy token' v_action native-refresh-memory-token
+# Rollback sets the baseline aside with the suite it described.
+touch "$temporary/native-running"
+v_action native-rollback > "$temporary/vrollback.out" 2>&1 || { cat "$temporary/vrollback.out" >&2; fail 'Rollback of the verification fixture'; }
+[[ ! -e "$baseline_receipt" ]] && jq -e '.source=="migrate-native"' "$(jq -r .suiteDataRetainedAt "$vdir/migration/last-rollback.json")/configuration-baseline.json" >/dev/null || fail 'Rollback must set the baseline aside'
 unset VSTUB
 
 # The runtime bundle carries everything the host needs.

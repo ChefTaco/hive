@@ -23,18 +23,23 @@ hive_admin_access_uuid() {
 hive_admin_access() (
   set -Eeuo pipefail
   umask 077
-  local command=${1:-setup} username=${2:-} identity_host account administrators index=1 choice identity request inspection state environments='{}' host result plan native_receipts='{}' host_identities='{}' component local_ids='{}' operation_id expected_subject terminal_included resolve_mode=resolve
+  local command=${1:-setup} username=${2:-} identity_host account administrators index=1 choice identity request inspection state environments='{}' host result plan native_receipts='{}' host_identities='{}' component local_ids='{}' operation_id expected_subject terminal_included resolve_mode=resolve initial migrated=false
   local -a hosts=() products=()
-  (($#<=2)) || hive_die 'Use: admin-access setup|status USERNAME | list'
-  case "$command" in setup|status|list) ;; *) hive_die 'Use: admin-access setup|status USERNAME | list';; esac
-  jq -e '.components.oathweave!=null and .console!=null and .bootstrap!=null' "$HIVE_CONFIG" >/dev/null || hive_die 'Guided administrator access needs a suite-managed Oathweave console and its installation records'
+  (($#<=2)) || hive_die 'Use: admin-access setup|status USERNAME | list | adopt-baseline'
+  case "$command" in setup|status|list) ;; adopt-baseline) (($#==1)) || hive_die 'Use: admin-access adopt-baseline'; hive_admin_access_adopt_baseline; return;; *) hive_die 'Use: admin-access setup|status USERNAME | list | adopt-baseline';; esac
+  # A fresh installation has the records of its initializer (bootstrap); one moved with
+  # migrate-native has the equivalent baseline its cutover or adopt-baseline recorded.
+  jq -e '.components.oathweave!=null and .console!=null and (.bootstrap!=null or .nativeMigration!=null)' "$HIVE_CONFIG" >/dev/null || hive_die 'Guided administrator access needs a suite-managed Oathweave console and its installation records'
+  if jq -e '.bootstrap==null' "$HIVE_CONFIG" >/dev/null; then migrated=true; fi
+  # The operator account setup created, or the one the migration names, already has its product access.
+  initial=$(jq -r '.bootstrap.adminUsername // .nativeMigration.adminAccount.username // ""' "$HIVE_CONFIG")
   jq -e '.external.magnus==null' "$HIVE_CONFIG" >/dev/null || hive_die 'Guided access cannot change an external Magnus without its owning host; use a suite-managed Magnus for this flow'
   identity_host=$(jq -er .components.oathweave.host "$HIVE_CONFIG")
   if [[ "$command" == list || -z "$username" ]]; then
     administrators=$(hive_admin_access_action "$identity_host" list)
     if [[ "$command" == list ]]; then jq -r '.administrators[]|[.username,.email,.subject]|@tsv' <<< "$administrators"; return; fi
     [[ "$command" == setup && "${HIVE_ADMIN_ACCESS_INTERACTIVE:-true}" == true && -t 0 ]] || hive_die 'Choose an exact account with admin-access setup USERNAME, or list administrators with admin-access list'
-    administrators=$(jq -c --arg initial "$(jq -r .bootstrap.adminUsername "$HIVE_CONFIG")" '.administrators|map(select(.username!=$initial))' <<< "$administrators")
+    administrators=$(jq -c --arg initial "$initial" '.administrators|map(select(.username!=$initial))' <<< "$administrators")
     [[ $(jq length <<< "$administrators") != 0 ]] || hive_die 'Create your administrator in Oathweave > Users first, then run ./hive.sh admin-access setup'
     printf 'Administrators:\n'
     while IFS= read -r account; do printf '  %d) %s (%s)\n' "$index" "$(jq -r .username <<< "$account")" "$(jq -r .email <<< "$account")"; index=$((index+1)); done < <(jq -c '.[]' <<< "$administrators")
@@ -42,7 +47,7 @@ hive_admin_access() (
     [[ "$choice" =~ ^[1-9][0-9]*$ ]] && ((choice<index)) || hive_die 'No administrator selected'
     username=$(jq -er --argjson index "$((choice-1))" '.[$index].username' <<< "$administrators")
   fi
-  [[ "$username" != "$(jq -r .bootstrap.adminUsername "$HIVE_CONFIG")" ]] || hive_die 'The initial operator already has product access. Choose your new administrator'
+  [[ -z "$initial" || "$username" != "$initial" ]] || hive_die 'The initial operator already has product access. Choose your new administrator'
   request=$(jq -nc --arg username "$username" '{username:$username}')
   [[ "$command" != status ]] || resolve_mode=status
   account=$(hive_admin_access_action "$identity_host" "$resolve_mode" "$request") || hive_die 'The exact administrator account could not be resolved; setup needs an active, unlocked account. Retained receipts are preserved'
@@ -72,6 +77,9 @@ hive_admin_access() (
   fi
   for host in "${hosts[@]}"; do
     result=$(hive_admin_access_action "$host" inspect "$request")
+    if [[ "$migrated" == true ]] && ! jq -e '.initializerReceipt==true' <<< "$result" >/dev/null; then
+      hive_die 'This installation was moved with migrate-native and has no configuration baseline yet. Review and record it with ./hive.sh admin-access adopt-baseline, then repeat setup (deployment/MIGRATE_NATIVE.md#administrator-access)'
+    fi
     host_identities=$(jq -c --arg host "$host" --arg uuid "$(jq -er .installationUUID <<< "$result")" '.+{($host):$uuid}' <<< "$host_identities")
     environments=$(jq -c --argjson next "$(jq -c .environments <<< "$result")" '.+$next' <<< "$environments")
   done
@@ -118,6 +126,45 @@ hive_admin_access() (
   fi
   printf 'Administrator %s is ready. Sign out of HiveXUI and sign in with that account.\n' "$username"
 )
+
+# The configuration baseline of an installation moved with migrate-native before its cutover
+# recorded one: the host lists the product environment files, the operator reviews them, and the
+# host records them only while they are still the files shown (migrate-native-host.sh native-baseline).
+hive_admin_access_baseline_action() { # HOST MODE [FILES_SHA256]
+  local host=$1 mode=$2 expected=${3:-} target request
+  request=$(jq -nc --arg mode "$mode" --arg expected "$expected" '{baseline:({mode:$mode}+(if $expected!="" then {filesSHA256:$expected} else {} end))}')
+  target=$(jq -r --arg host "$host" '.hosts[$host].target' "$HIVE_CONFIG")
+  local HIVE_HOST_SUDO_FILE=${HIVE_ADMIN_ACCESS_SUDO_FILE:-${HIVE_HOST_SUDO_FILE:-}}
+  if [[ "$target" == local && $(id -u) != 0 ]]; then
+    HIVE_HOST_LOCAL_SUDO=true HIVE_HOST_ACTION=native-baseline HIVE_ADMIN_ACCESS_INPUT=$request hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/migrate-native-host.sh")"
+  else
+    HIVE_HOST_REMOTE_SUDO=true HIVE_HOST_ACTION=native-baseline HIVE_ADMIN_ACCESS_INPUT=$request hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/migrate-native-host.sh")"
+  fi
+}
+hive_admin_access_adopt_baseline() {
+  local host preview result
+  jq -e '.nativeMigration!=null and .bootstrap==null' "$HIVE_CONFIG" >/dev/null ||
+    hive_die 'adopt-baseline is for an installation moved with migrate-native; a fresh installation has its initializer records'
+  host=$(hive_native_host)
+  preview=$(hive_admin_access_baseline_action "$host" preview) || hive_die 'The configuration baseline could not be read; nothing was recorded'
+  if jq -e '.adopted==true' <<< "$preview" >/dev/null; then
+    printf 'Installation %s already has its configuration baseline (recorded by %s at %s). Nothing to do; continue with ./hive.sh admin-access setup.\n' \
+      "$HIVE_ID" "$(jq -r '.recordedBy // "migrate-native"' <<< "$preview")" "$(jq -r '.recordedAt // "an earlier run"' <<< "$preview")"
+    return
+  fi
+  jq -e '.browserIssuer==.consoleIssuer' <<< "$preview" >/dev/null ||
+    hive_die "Guided administrator access signs in with the console's issuer $(jq -r .consoleIssuer <<< "$preview"), but this installation's browser issuer is $(jq -r '.browserIssuer|if .=="" then "unset" else . end' <<< "$preview"); nothing was recorded"
+  printf 'Configuration baseline for %s on %s. These environment files become the reviewed state that\n' "$HIVE_ID" "$host"
+  printf 'guided administrator access and the other configuration writers check before they change one:\n'
+  jq -r '.files|to_entries[]|"  \(.key)  sha256:\(.value)"' <<< "$preview"
+  printf 'Nothing else changes: no file is rewritten and no service restarts. Review them first if anyone edited them by hand since cutover.\n'
+  if [[ "${HIVE_CONFIRMED:-false}" != true ]]; then
+    [[ "${HIVE_ADMIN_ACCESS_INTERACTIVE:-true}" == true && -t 0 ]] && hive_confirm 'Record this configuration baseline?' || hive_die 'Cancelled; unattended changes need --yes'
+  fi
+  result=$(hive_admin_access_baseline_action "$host" adopt "$(jq -r .filesSHA256 <<< "$preview")") || hive_die 'The configuration baseline was not recorded; see above'
+  jq -e '.adopted==true' <<< "$result" >/dev/null || hive_die 'The host did not confirm the configuration baseline'
+  printf 'Recorded the configuration baseline of %s. Next: ./hive.sh admin-access setup\n' "$HIVE_ID"
+}
 
 # Older entry points already know upgrade --release latest. Offer the new flow from that
 # signed controller, so an upgrade can guide access without hand-editing or replacing the launcher.

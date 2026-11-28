@@ -272,6 +272,14 @@ write_env() {
   temporary=$(mktemp "$directory/config/.env.XXXXXX")
   jq -r --arg sq "'" 'to_entries|sort_by(.key)[]|.key+"="+$sq+.value+$sq' <<< "$json" > "$temporary"
   chown "$user" "$temporary"; chmod 600 "$temporary"; mv -T -- "$temporary" "$file"
+  rerecord "$file"
+}
+# The configuration baseline (see action_baseline) follows a file this script rewrites after cutover.
+rerecord() {
+  local receipt="$directory/config/.initializer/receipt.json"
+  if [[ -f "$receipt" && ! -L "$receipt" ]] && jq -e --arg path "$1" '.source=="migrate-native" and .files[$path]!=null' "$receipt" >/dev/null; then
+    jq --arg path "$1" --arg sha "$(sha "$1")" '.files[$path]=$sha' "$receipt" | atomic "$receipt"
+  fi
 }
 publish_copy() {
   # publish_copy COMPONENT DESTINATION SOURCE [MODE]
@@ -1030,6 +1038,66 @@ action_refresh_memory_token() {
   log 'Emberpath was recreated with the renewed memory proxy token'
 }
 
+# ---- The configuration baseline. ----
+# A fresh installation's initializer records every file it wrote in config/.initializer/receipt.json,
+# and later writers (administrator access, memory credentials, audit collection, browser sign-in,
+# add) check and move that record. A migrated installation gets the same record, marked
+# source "migrate-native", over the product environment files the migration wrote: cutover records
+# it once the serving checks passed, and `hive.sh admin-access adopt-baseline` records it for an
+# installation migrated before this release. Fresh-only paths (Ardent review, the console
+# certificate refresh) still refuse it.
+#   .adminAccess.baseline.mode: cutover (the default) records it now; preview reads only;
+#   adopt records it when the files are still the previewed ones (.filesSHA256).
+baseline_files() {
+  local file
+  while IFS= read -r -d '' file; do
+    [[ -f "$file" && ! -L "$file" && $(stat -c %h -- "$file") == 1 ]] || continue
+    jq -n --arg path "$file" --arg sha "$(sha "$file")" '{key:$path,value:$sha}'
+  done < <(find "$directory/config" -mindepth 1 -maxdepth 2 -name '*.env' -not -path "$directory/config/.*" -print0 | sort -z) | jq -sc from_entries
+}
+action_baseline() {
+  local mode receipt="$directory/config/.initializer/receipt.json" files digest existing=null issuer console
+  mode=$(jq -r '.adminAccess.baseline.mode // "cutover"' <<< "$input")
+  [[ "$mode" =~ ^(cutover|preview|adopt)$ ]] || die 'Unknown baseline mode'
+  check_binding
+  [[ -f "$state/binding.json" ]] || die 'This installation directory was not prepared by migrate-native'
+  [[ -f "$directory/compose.json" && -f "$directory/receipt.json" ]] || die 'The suite is not active here'
+  jq -e '.phase|IN("complete","aborted")' "$directory/transaction.json" >/dev/null 2>&1 || die 'A suite transaction is held; recover it first'
+  jq -e '.passed==true and (.mode // "cutover")=="cutover"' "$state/verification.json" >/dev/null 2>&1 ||
+    die 'No passed cutover verification: the baseline is recorded only for a suite that cutover started and verified'
+  [[ "$manager" != systemd || -f "$marker" ]] || die 'The native services are not retired to the suite on this host'
+  [[ ! -L "$directory/config/.initializer" && ! -L "$receipt" ]] || die 'Unsafe configuration baseline path'
+  if [[ -e "$receipt" ]]; then
+    existing=$(jq -ce 'select(.schema==1)' "$receipt" 2>/dev/null) || die 'The configuration baseline is unreadable; review it'
+    jq -e --arg id "$installation" '.source=="migrate-native" and .installation==$id' <<< "$existing" >/dev/null ||
+      die 'This installation already has an initialization receipt that migrate-native did not write; there is nothing to adopt'
+  fi
+  [[ ! -L "$directory/controller.lock" ]] || die 'Unsafe controller lock'
+  exec 9>"$directory/controller.lock"
+  flock -n 9 || die 'Another controller holds this host'
+  files=$(baseline_files)
+  jq -e --arg file "$directory/config/oathweave.env" '.[$file]!=null' <<< "$files" >/dev/null || die 'The Oathweave environment is missing'
+  digest=$(jq -cS . <<< "$files" | sha256sum | cut -d ' ' -f1)
+  # Guided access signs administrators in with the console's own issuer.
+  issuer=$(env_json "$directory/config/oathweave.env" | jq -r '.IAM_BROWSER_ISSUER // ""'); console="$origin/api/oathweave"
+  if [[ "$mode" == preview ]]; then
+    jq -n --arg id "$installation" --arg host "$(get .host)" --argjson files "$files" --arg digest "$digest" --argjson existing "$existing" --arg issuer "$issuer" --arg console "$console" \
+      '{installation:$id,host:$host,adopted:($existing!=null),recordedBy:($existing.recordedBy // null),recordedAt:($existing.recordedAt // null),files:$files,filesSHA256:$digest,browserIssuer:$issuer,consoleIssuer:$console}'
+    return
+  fi
+  if [[ "$mode" == adopt ]]; then
+    [[ "$existing" == null ]] || { jq -c '{adopted:true,recordedBy,recordedAt}' <<< "$existing"; return; }
+    [[ "$issuer" == "$console" ]] || die "Guided administrator access signs in with the console's issuer $console, but this installation's browser issuer is ${issuer:-unset}; nothing was recorded"
+    [[ "$(jq -r '.adminAccess.baseline.filesSHA256 // ""' <<< "$input")" == "$digest" ]] || die 'The environment files changed since the preview; nothing was recorded. Review them again'
+  fi
+  install -d -m 700 "$directory/config/.initializer"
+  jq -n --arg id "$installation" --arg host "$(get .host)" --arg by "$([[ "$mode" == adopt ]] && printf adopt-baseline || printf cutover)" --arg at "$(date -u +%FT%TZ)" --argjson files "$files" \
+    '{schema:1,installation:$id,host:$host,phase:"complete",source:"migrate-native",recordedBy:$by,recordedAt:$at,files:$files}' | atomic "$receipt"
+  sync -f "$directory/config/.initializer"
+  log "Recorded the configuration baseline of $(jq length <<< "$files") environment files"
+  jq -c '{adopted:true,recordedBy,recordedAt}' "$receipt"
+}
+
 # ---- Rollback. Native data was never written after the stop, so it is simply restarted. ----
 action_rollback() {
   check_binding
@@ -1066,6 +1134,10 @@ action_rollback() {
   [[ ! -d "$directory/data" ]] || mv -T -- "$directory/data" "$attempt/data"
   [[ ! -d "$state/baseline" ]] || mv -T -- "$state/baseline" "$attempt/baseline"
   for name in compose.json receipt.json data-formats.json transaction.json; do [[ ! -f "$directory/$name" ]] || mv -T -- "$directory/$name" "$attempt/$name"; done
+  # The configuration baseline described the suite that was set aside.
+  if [[ -f "$directory/config/.initializer/receipt.json" ]] && jq -e '.source=="migrate-native"' "$directory/config/.initializer/receipt.json" >/dev/null 2>&1; then
+    mv -T -- "$directory/config/.initializer/receipt.json" "$attempt/configuration-baseline.json"
+  fi
   [[ ! -f "$steps/captured.json" ]] || cp -- "$steps/captured.json" "$attempt/"
   jq -n --arg attempt "$attempt" --arg at "$(date -u +%FT%TZ)" --argjson writes "$writes" --argjson vectors "$vectors" --slurpfile copied <(jq -c '.detail.qdrant // null' "$steps/captured.json" 2>/dev/null || printf 'null') --argjson nativeBytes "$current" '
     {schema:1,rolledBackAt:$at,suiteDataRetainedAt:$attempt,nativeBytesUnchangedSinceStop:true,nativeHashes:$nativeBytes,
@@ -1105,6 +1177,7 @@ case "$action" in
   native-tls-refresh) action_tls_refresh;;
   native-refresh-memory-token) action_refresh_memory_token;;
   native-rollback) action_rollback;;
+  native-baseline) action_baseline;;
   native-status) action_status;;
   *) die 'Unknown migration action';;
 esac

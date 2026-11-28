@@ -109,6 +109,10 @@ hive_native_cutover() {
     hive_native_rollback "$host"
     hive_die 'Verification failed, so this installation was rolled back. Evidence is in the migration directory.'
   fi
+  # The configuration baseline, as a fresh initializer leaves it, so guided administrator access
+  # and the other configuration writers work here as on a fresh installation.
+  hive_native_action "$host" native-baseline >/dev/null ||
+    printf 'Hive: the configuration baseline was not recorded; the suite serves. Record it later with ./hive.sh admin-access adopt-baseline.\n' >&2
   if jq -e '.nativeMigration.adminAccount!=null' "$HIVE_CONFIG" >/dev/null; then
     if [[ ! -e $(jq -r .nativeMigration.adminAccount.tokenFile "$HIVE_CONFIG") ]]; then hive_native_issue_token "$host"; fi
   fi

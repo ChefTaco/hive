@@ -12,6 +12,7 @@ cat > "$temporary/fixture.sh" <<'FIXTURE'
 set -Eeuo pipefail
 source "$TEST_ROOT/scripts/suite/controller.sh"
 source "$TEST_ROOT/scripts/suite/admin-access.sh"
+source "$TEST_ROOT/scripts/suite/migrate-native.sh"
 HIVE_ROOT=$TEST_ROOT HIVE_CONFIG=$TEST_CASE/installation.json HIVE_ID=example-suite
 HIVE_CONFIRMED=${TEST_CONFIRMED:-true} HIVE_ADMIN_ACCESS_INTERACTIVE=false
 hive_admin_access_action() {
@@ -19,6 +20,7 @@ hive_admin_access_action() {
   (($#<3)) || request=$3
   node "$TEST_ACTION" "$1" "$2" "$request"
 }
+hive_admin_access_baseline_action() { node "$TEST_ACTION" "$1" "baseline-$2" "$(jq -nc --arg digest "${3:-}" '{filesSHA256:$digest}')"; }
 hive_checklist_recorded() { return 1; }
 hive_admin_access "$@"
 FIXTURE
@@ -56,7 +58,17 @@ try {
     }
     case 'inspect':
       answer({ state: host === 'identity' ? model.state : null, installationUUID: model.hosts[host].uuid,
-        environments: model.hosts[host].environments }); break;
+        environments: model.hosts[host].environments, initializerReceipt: model.hosts[host].initializerReceipt ?? true }); break;
+    case 'baseline-preview':
+      answer({ installation: 'example-suite', host, adopted: model.hosts[host].initializerReceipt === true,
+        recordedBy: model.hosts[host].initializerReceipt ? 'adopt-baseline' : null, recordedAt: null,
+        files: { '/opt/example-suite/config/oathweave.env': 'a'.repeat(64), '/opt/example-suite/config/hivemem.env': 'b'.repeat(64) },
+        filesSHA256: 'c'.repeat(64), consoleIssuer: model.identity.issuer,
+        browserIssuer: process.env.TEST_OTHER_ISSUER === 'true' ? 'https://other.example.com/api/oathweave' : model.identity.issuer }); break;
+    case 'baseline-adopt':
+      assert.equal(request.filesSHA256, 'c'.repeat(64), 'Adoption must name the previewed files');
+      if (!model.hosts[host].initializerReceipt) { model.hosts[host].initializerReceipt = true; record('write.baseline'); save(); }
+      answer({ adopted: true, recordedBy: 'adopt-baseline' }); break;
     case 'preview':
       assert.equal(host, 'identity'); answer(planAdminAccess(request.plan, { preview: true })); break;
     case 'init':
@@ -253,4 +265,46 @@ run failure -- setup alice
 [[ $(sha256sum "$case_directory/model.json") == "$before" ]] || fail 'A conflicting existing grant was overwritten or enrolled'
 no_mutations
 
-printf 'Passed: guided administrator confirmation, read-only status/list, exact host and account ownership, native proof before publication, all-host publication before IAM role grant, stable retries and policy-conflict refusal.\n'
+# ---- An installation moved with migrate-native: no bootstrap, one host, the migration's operator. ----
+migrated_fixture() {
+  fixture "$1"
+  jq '.bootstrap=null | del(.bootstrap) | .nativeMigration={schema:1,adminAccount:{subject:"migrated-operator-id",username:"migrated-operator"}}
+    | .hosts={identity:.hosts.identity} | .components={oathweave:.components.oathweave,hivemem:.components.hivemem}' "$case_directory/installation.json" > "$case_directory/changed.json"
+  mv "$case_directory/changed.json" "$case_directory/installation.json"
+  jq '.hosts={identity:(.hosts.identity+{initializerReceipt:false})} | .components={oathweave:.components.oathweave,hivemem:.components.hivemem}' "$case_directory/model.json" > "$case_directory/changed.json"
+  mv "$case_directory/changed.json" "$case_directory/model.json"
+}
+migrated_fixture migrated
+# Without a baseline, setup stops before any change and names adopt-baseline.
+run failure -- setup alice
+grep -q 'admin-access adopt-baseline' "$case_directory/result" || { cat "$case_directory/result" >&2; fail 'A migrated installation without a baseline was not sent to adopt-baseline'; }
+no_mutations
+# The operator account the migration names is the initial operator.
+: > "$case_directory/calls.jsonl"
+run failure -- setup migrated-operator
+grep -q 'initial operator already has product access' "$case_directory/result" || fail 'The migration'"'"'s operator account was not treated as the initial operator'
+[[ ! -s "$case_directory/calls.jsonl" ]] || fail 'The migration'"'"'s operator reached account resolution'
+# adopt-baseline shows the files and records nothing without confirmation.
+run failure TEST_CONFIRMED=false -- adopt-baseline
+grep -q '/opt/example-suite/config/oathweave.env' "$case_directory/result" && grep -q -- '--yes' "$case_directory/result" || { cat "$case_directory/result" >&2; fail 'The unconfirmed baseline was not shown or explained'; }
+no_mutations
+# Another browser issuer: guided access could not sign in, so nothing is recorded.
+run failure TEST_OTHER_ISSUER=true -- adopt-baseline
+grep -q "signs in with the console's issuer" "$case_directory/result" || fail 'An issuer mismatch was not explained'
+no_mutations
+run 0 -- adopt-baseline
+grep -q 'Recorded the configuration baseline' "$case_directory/result" || fail 'The adopted baseline was not reported'
+jq -es '[.[]|select(.event=="write.baseline")]|length==1' "$case_directory/calls.jsonl" >/dev/null || fail 'The baseline was not recorded once'
+: > "$case_directory/calls.jsonl"
+run 0 -- adopt-baseline
+grep -q 'already has its configuration baseline' "$case_directory/result" || fail 'A repeated adoption did not report the existing baseline'
+no_mutations
+run 0 -- setup alice
+assert_model '.state.phase=="complete" and .suiteAdministrator and (.state.hostIdentities|keys)==["identity"] and (.state.localIds|keys)==["hivemem"]' 'Guided access did not complete on the migrated installation'
+# A fresh installation has its initializer records: there is nothing to adopt.
+fixture fresh-adopt
+run failure -- adopt-baseline
+grep -q 'is for an installation moved with migrate-native' "$case_directory/result" || fail 'adopt-baseline accepted a fresh installation'
+[[ ! -s "$case_directory/calls.jsonl" ]] || fail 'adopt-baseline reached a fresh installation'"'"'s host'
+
+printf 'Passed: migrated installations adopt a reviewed configuration baseline before guided access, and the migration'"'"'s operator is the initial operator; guided administrator confirmation, read-only status/list, exact host and account ownership, native proof before publication, all-host publication before IAM role grant, stable retries and policy-conflict refusal.\n'
