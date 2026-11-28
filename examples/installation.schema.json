@@ -719,8 +719,7 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "origin",
-            "credentialFile"
+            "origin"
           ],
           "properties": {
             "origin": {
@@ -728,7 +727,8 @@
               "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$"
             },
             "credentialFile": {
-              "$ref": "#/$defs/path"
+              "$ref": "#/$defs/path",
+              "description": "The registry's static Magnus executor credential (deprecated). Required unless the release gives HiveSkills its own Oathweave executor client (Magnus after 3.6.0, HiveSkills after 1.11.1, HiveSkills on the Oathweave host); with both, HiveSkills prefers the client and falls back to it (deployment/SKILLS_DEPLOYMENT.md)."
             },
             "caFile": {
               "$ref": "#/$defs/path"

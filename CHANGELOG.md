@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Security
+
+- CI enforces immutable pins in every workflow: `npm run actions:check`
+  (`scripts/check-action-pins.sh`, run by Hive CI) fails on a third-party Action not pinned by
+  its full commit SHA with a `# vX.Y.Z` comment, or on a `docker://` action or job container image
+  not pinned by digest. Every workflow, the publish jobs included, already met it.
+
 ### Fixed
 
 - `hive.sh add chattermost` generates the operator's ChatterMost account ID with 26 characters, as
@@ -33,6 +40,11 @@ All notable changes to this project are documented in this file. The format is b
   `DRAIN_EVIDENCE_UNAVAILABLE` (`supervisor-unverified`) until they were stopped by hand. Only units
   whose worker runs from that agent's directory go (resolved as the agent resolves it, so
   `/opt/./magnus-agent` is still its own); other `magnus-exec` units stay and are reported.
+- Release contracts: a suite pinning HiveSkills 1.12.0 or later declares its storage format
+  `hiveskills-managed-format-6` (from `hiveskills-managed-format-5`), so the upgrade runs
+  HiveSkills's `migrate` with `--allow-migrations` instead of HiveSkills refusing to start, and a
+  code-only rollback to a release on format-5 is refused (HiveSkills 1.12.0 refuses that
+  downgrade). Releases pinning older HiveSkills are unchanged.
 - Removing the Magnus host agent (`uninstall`, `uninstall --purge`, `magnus-agent remove`) stops
   before deleting anything when systemctl cannot list the agent's command units (`list-units` or
   `show` fails), or when one of them is still loaded after it was stopped and reset. A failed
@@ -67,6 +79,19 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- The HiveSkills registry's own Oathweave client for the Magnus executor routes, for a release
+  whose Magnus is later than 3.6.0 (server and fleet gateway) and whose HiveSkills is later than
+  1.11.1. Fresh setup with `skillsDeployment` and HiveSkills on the Oathweave host declares the
+  machine client `hiveskills-magnus-executor` (audience `magnus`, permission `magnus:hiveskills`,
+  browser issuer) with a generated secret, gives HiveSkills the secret as
+  `/config/skills-executor-client-secret`, and links the client in Magnus and the gateway with
+  role `HIVESKILLS_SERVICE` for the registry ID. `skills-prepare` proposes the executor's
+  `oathweave` settings beside the static credential, which HiveSkills keeps as its fallback, and
+  verifies target readiness with a client-credentials token first. `executor.credentialFile` is
+  optional there: without it Magnus's grant has no `tokenSha256`. `admin-access` keeps
+  `HIVESKILLS_SERVICE` links. Older releases and existing installations keep the static
+  credential only. See
+  [the executor client](deployment/SKILLS_DEPLOYMENT.md#the-registrys-oathweave-executor-client).
 - `hive.sh add` adds `magnus` (with its PostgreSQL and Redis, and with `--agent-port PORT` the host
   agent port), `magnus-gateway` (`--ssh-user NAME --ssh-key FILE [--grant-terminal]`; needs
   Magnus), `ardentstudio` (needs Magnus or an external Magnus, and HiveMem), `embermend` (with its

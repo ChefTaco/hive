@@ -100,6 +100,26 @@ test('Magnus server and gateway receive identical person and service maps', () =
   refusal(input, 'ADMIN_ACCESS_PAIRED_POLICY_MISMATCH');
 });
 
+test('Magnus service links, the HiveSkills executor included, are kept as they are; Cindertrace has none', () => {
+  const skills = { issuer, subject: 'hiveskills-magnus-executor', localUserId: 'example-registry', role: 'HIVESKILLS_SERVICE' };
+  const input = fixture(['magnus', 'magnus-gateway']);
+  const links = json([...JSON.parse(input.environments.magnus.MAGNUS_OATHWEAVE_IDENTITIES_JSON), skills]);
+  input.environments.magnus.MAGNUS_OATHWEAVE_IDENTITIES_JSON = links; input.environments['magnus-gateway'].MAGNUS_OATHWEAVE_IDENTITIES_JSON = links;
+  const result = planAdminAccess(input);
+  for (const product of ['magnus', 'magnus-gateway']) {
+    const planned = JSON.parse(result.environments[product].MAGNUS_OATHWEAVE_IDENTITIES_JSON);
+    assert.deepEqual(planned.filter(row => row.role.endsWith('_SERVICE')).map(row => row.subject), ['ardentstudio-magnus', 'hiveskills-magnus-executor']);
+    assert.ok(planned.some(row => row.subject === identity.subject && row.role === 'ADMIN'));
+  }
+  const security = fixture(['cindertrace']);
+  security.environments.cindertrace.CINDERTRACE_OATHWEAVE_IDENTITIES_JSON = json([{ ...skills }]);
+  refusal(security, 'ADMIN_ACCESS_POLICY_INVALID');
+  const unknown = fixture(['magnus', 'magnus-gateway']);
+  const other = json([...JSON.parse(unknown.environments.magnus.MAGNUS_OATHWEAVE_IDENTITIES_JSON), { ...skills, role: 'SKILLS_SERVICE' }]);
+  unknown.environments.magnus.MAGNUS_OATHWEAVE_IDENTITIES_JSON = other; unknown.environments['magnus-gateway'].MAGNUS_OATHWEAVE_IDENTITIES_JSON = other;
+  refusal(unknown, 'ADMIN_ACCESS_POLICY_INVALID');
+});
+
 test('Embermend API and worker receive initializer permissions and no application, target or execution grant', () => {
   const input = fixture(), result = planAdminAccess(input);
   const api = result.environments.embermend.EMBERMEND_IDENTITY_GRANTS;

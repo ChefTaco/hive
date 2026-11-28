@@ -90,12 +90,18 @@ hive_full_configuration() {
   done
   # The gateway and the server must hold the same links.
   # Ardent Project Studio's Magnus client is a service link: role ARDENT_SERVICE, subject = client ID.
+  # The HiveSkills registry's executor client is one too: role HIVESKILLS_SERVICE, subject = client
+  # ID, local user = the registry ID (a key of MAGNUS_HIVESKILLS_DEPLOYMENTS_JSON), only for a Magnus
+  # and gateway that know the role (skillsExecutorOathweave): an older one refuses it at startup.
   # An external Magnus holds the same links; the identity host writes them for the operator.
   # hive.sh add magnus-gateway gives the gateway the links its Magnus already holds.
   magnus_identities=${magnus_identities_override:-}
   if [[ -z "$magnus_identities" ]] && { has_component magnus || { [[ -n "$external_magnus" ]] && has_component oathweave; }; }; then
     magnus_identities=$(jq -nc --arg issuer "$issuer" --arg subject "$subject" --arg id "$(secret magnus-id)" '[{issuer:$issuer,subject:$subject,localUserId:$id,role:"ADMIN"}]')
     if selected ardentstudio; then magnus_identities=$(jq -c --argjson link "$(hive_full_studio_magnus_link "$issuer")" '. + [$link]' <<< "$magnus_identities"); fi
+    if [[ "${skills_executor_oathweave:-false}" == true ]]; then
+      magnus_identities=$(jq -c --arg issuer "$issuer" --arg subject "${skills_executor_client:-hiveskills-magnus-executor}" --arg registry "$(jq -r '.skillsDeployment.registryId // empty' <<< "$input")" '. + [{issuer:$issuer,subject:$subject,localUserId:$registry,role:"HIVESKILLS_SERVICE"}]' <<< "$magnus_identities")
+    fi
   fi
   if has_component magnus; then
     {

@@ -76,8 +76,8 @@ jobs:
       - name: Production dependency audit
         run: npm run audit:production
 
-      - name: Shell syntax and TLS bypass checks
-        run: npm run scripts:check && npm run tls:check
+      - name: Shell syntax, TLS bypass and workflow pin checks
+        run: npm run scripts:check && npm run tls:check && npm run actions:check
 
       - name: Typecheck
         run: npm run typecheck

@@ -26,6 +26,11 @@ co_located() { has_component "$1"; }
 magnus_memory=$(jq -r '.magnusMemoryIdentity==true' <<< "$input")
 # A release pinning Magnus 3.0.0 or later: Magnus authenticates nodes by their own keys only.
 magnus_node_keys_only=$(jq -r '.magnusNodeKeysOnly==true' <<< "$input")
+# The HiveSkills registry's own Oathweave client for the Magnus executor routes, when the release's
+# Magnus and HiveSkills support it and skillsDeployment runs HiveSkills beside Oathweave
+# (hive_skills_executor_oathweave). Its secret is generated there and given only to HiveSkills.
+skills_executor_client=hiveskills-magnus-executor
+skills_executor_oathweave=$(jq -r '.skillsExecutorOathweave==true' <<< "$input")
 distributed=$(jq -r '.bootstrap.productEndpoints!=null' <<< "$input")
 # A Magnus outside this installation (deployment/FULL.md#external-magnus): the console and Studio
 # use it as their Magnus, and Hive writes the entries it needs for the operator to add there.
@@ -229,6 +234,7 @@ for component in magnus magnus-gateway cindertrace chattermost emberfold emberme
   if has_component "$component"; then while IFS= read -r name; do ensure_secret "$name"; done < <(hive_full_secret_names "$component"); fi
 done
 if [[ "$magnus_memory" == true ]] && has_component magnus; then ensure_secret magnus-hivemem-client; fi
+if [[ "$skills_executor_oathweave" == true ]] && has_component oathweave; then ensure_secret hiveskills-magnus-client; fi
 secret() { cat "$state/secrets/$1"; }
 ensure_key() {
   local path="$state/keys/$1.pem" pending="$state/keys/$1.pending"
@@ -366,6 +372,12 @@ if has_component oathweave; then
     machine_policies=$(jq -c --argjson clients "$clients" '. + ($clients|map_values(.policy))' <<< "$machine_policies")
     machine_secrets=$(hive_full_machine_secrets "$clients" "$machine_secrets")
   done
+  if [[ "$skills_executor_oathweave" == true ]]; then
+  # The registry's Magnus executor: tokens on the browser issuer, the one Magnus verifies, with only
+  # the HiveSkills executor permission. Magnus links the client to the registry (HIVESKILLS_SERVICE).
+  machine_policies=$(jq -c --arg client "$skills_executor_client" '. + {($client):{audience:"magnus",permissions:["magnus:hiveskills"],lifetimeSeconds:300,rotationOwner:"hive-suite",issuer:"browser"}}' <<< "$machine_policies")
+  machine_secrets=$(jq -c --arg client "$skills_executor_client" --rawfile secret "$state/secrets/hiveskills-magnus-client" '. + {($client):($secret|rtrimstr("\n"))}' <<< "$machine_secrets")
+  fi
   if [[ "$machine_policies" != '{}' ]]; then line IAM_MACHINE_CLIENT_POLICIES "$machine_policies"; line IAM_MACHINE_CLIENT_SECRETS "$machine_secrets"; fi
   if jq -e '.bootstrapServiceUsers.emberpath!=null and .bootstrapServiceUsers.hivemem!=null' <<< "$input" >/dev/null; then
   line IAM_ENROLLMENT_INSTALLATION_ID "$installation"
@@ -422,6 +434,9 @@ if has_component hiveskills; then
   line HIVE_SKILLS_TLS_CERT_FILE /config/tls.crt; line HIVE_SKILLS_TLS_KEY_FILE /config/tls.key
   line HIVESKILLS_OATHWEAVE_IDENTITIES_JSON "$(jq -nc --arg issuer "$issuer" --arg subject "$subject" --arg id "$username" '[{issuer:$issuer,subject:$subject,localId:$id}]')"
 } | publish_file hiveskills "$directory/config/hiveskills.env"
+# The executor client secret, as the file HiveSkills reads (/config/skills-executor-client-secret);
+# skills-prepare proposes the executor configuration that names it.
+if [[ "$skills_executor_oathweave" == true ]]; then publish_file hiveskills "$directory/config/hiveskills/skills-executor-client-secret" < "$state/secrets/hiveskills-magnus-client"; fi
 fi
 if has_component oathweave-redis; then
 {

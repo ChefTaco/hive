@@ -30,6 +30,19 @@ hive_emberpath_native_issuers() {
   [[ -n "${HIVE_MANIFEST:-}" && -f "$HIVE_MANIFEST" ]] || return 1
   jq -e '(.components.emberpath.version // "") as $v | ($v|type=="string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (($v|split(".")|map(tonumber)) >= [2,12,0])' "$HIVE_MANIFEST" >/dev/null 2>&1
 }
+# True when the release pins a Magnus later than 3.6.0 (and a fleet gateway as new, when it pins one)
+# and a HiveSkills later than 1.11.1. That Magnus accepts Oathweave service tokens on its HiveSkills
+# executor routes (link role HIVESKILLS_SERVICE, permission magnus:hiveskills) and refuses the role
+# at startup before; that HiveSkills prefers the token and falls back to its static credential.
+# Hosts receive the answer as skillsExecutorOathweave (host-request.jq), for an installation whose
+# skillsDeployment runs HiveSkills beside Oathweave. A release pinning older ones keeps the static
+# executor credential only, exactly as before.
+hive_skills_executor_oathweave() {
+  [[ -n "${HIVE_MANIFEST:-}" && -f "$HIVE_MANIFEST" ]] || return 1
+  jq -e 'def after($component; $floor): ($component.version // "") as $v | ($v|type=="string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (($v|split(".")|map(tonumber)) > $floor);
+    after(.components.magnus; [3,6,0]) and after(.components.hiveskills; [1,11,1]) and
+    (.components["magnus-gateway"]==null or after(.components["magnus-gateway"]; [3,6,0]))' "$HIVE_MANIFEST" >/dev/null 2>&1
+}
 # The release's ingress configuration, base64-encoded for the host actions that install it:
 # deployment/Caddyfile as it is, except that with Magnus 3.0.0 or later the agent port no longer
 # relays the shared node secret (x-node-token) to Magnus. Its signature headers, the token
@@ -843,6 +856,7 @@ hive_host() {
     --arg ingressTemplate "${HIVE_BOOTSTRAP_INGRESS:-}" \
     --argjson magnusNodeKeysOnly "${HIVE_MAGNUS_NODE_KEYS_ONLY:-false}" \
     --argjson emberpathNativeIssuers "$(if hive_emberpath_native_issuers; then printf true; else printf false; fi)" \
+    --argjson skillsExecutorOathweave "$(if hive_skills_executor_oathweave; then printf true; else printf false; fi)" \
     --arg integrityScript "$(base64 -w0 "$HIVE_ROOT/scripts/suite/check-data.mjs")" \
     --arg snapshotTool "${HIVE_SNAPSHOT_TOOL:-}" \
     --arg skillsManifest "${HIVE_SKILLS_MANIFEST:-}" \

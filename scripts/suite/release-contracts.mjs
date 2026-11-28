@@ -158,10 +158,12 @@ const PRODUCT_FORMATS = Object.freeze({
     { since: '2.6.0', storageFormat: 'emberpath-managed-format-3', from: 'emberpath-managed-format-2' },
   ]),
   // HiveSkills 1.10.0 adds managed-format-4 and -5 (two additive tables); its migrate applies both
-  // in one run, so the suite names only the newest.
+  // in one run, so the suite names only the newest. HiveSkills 1.12.0 adds managed-format-6 and
+  // refuses to be downgraded across it, so a code-only rollback from it is refused too.
   hiveskills: Object.freeze([
     { since: '1.5.0', storageFormat: 'hiveskills-managed-format-3', from: 'hiveskills-v1' },
     { since: '1.10.0', storageFormat: 'hiveskills-managed-format-5', from: 'hiveskills-managed-format-3' },
+    { since: '1.12.0', storageFormat: 'hiveskills-managed-format-6', from: 'hiveskills-managed-format-5' },
   ]),
   // Oathweave 2.5.0 and 2.6.0 add five SQLite migrations, one of which drops a column, and refuse to
   // start with any of them pending while HIVE_AUTO_MIGRATE is false; no earlier Oathweave reads the
