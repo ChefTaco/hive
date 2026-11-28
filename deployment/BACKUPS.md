@@ -558,6 +558,49 @@ backups. A scheduled backup is not rehearsed: rehearse it (`./hive.sh rehearse -
 before you rely on it for a restore. Controllers of 3.14.3 and earlier refuse `retention.backup`;
 remove it before running one, for example for a rollback.
 
+### Scheduled off-host copies
+
+A backup on the host it protects is lost with that host. From the next release the daily run can
+also copy each scheduled backup off the host, with `retention.backup.copy`:
+
+```json
+"retention": {
+  "schedule": "03:40",
+  "backup": {
+    "keep": 7,
+    "copy": { "to": "deploy@backup.example.com:/srv/hive", "encrypt": "age1...", "keep": 14 }
+  }
+}
+```
+
+- `to` is a directory on the controller machine (for example a mounted share, `/mnt/backup/hive`)
+  or `USER@HOST:/PATH` over SSH. It is an [export](#off-host-copies) of that backup, made by this
+  controller's own `backups export` after the backup succeeds.
+- `encrypt` (optional, recommended) is an age recipient or SSH public key; it needs `age` on the
+  controller machine. Without it the copy holds product secrets in the clear and every run says so.
+- `keep` (optional, 1 to 365) keeps the newest `keep` verified scheduled copies of this installation
+  at the destination and removes older ones. A copy counts only when it is a directory named
+  `hive-backup-ID-scheduled-*` whose manifest names this installation and that backup and this
+  controller recorded it as verified after the copy; a broken, partial or foreign copy is neither
+  counted nor removed. An older copy goes by the files its manifest lists only; one holding
+  anything else is kept, with a warning. Without `keep` copies are never removed. Manual exports
+  and anything else there are never touched.
+
+Every copy is written as `NAME.partial`, read back where it landed and compared, file by file, with
+what the controller sent (`sha256sum` there, over SSH), and only then renamed to `NAME`; a copy that
+does not match is removed and fails the run. SSH waits are bounded (`ConnectTimeout=20`,
+`ServerAliveInterval=15`, `ServerAliveCountMax=4`), so a destination that stops answering fails
+the run instead of hanging it. The log shows
+`scheduled copy end: ARCHIVE verified at DESTINATION`. A failed copy fails the run but keeps the
+backup, and the run still prunes.
+
+Hive never creates or asks for a credential for the destination. Over SSH it uses the controller
+account's own keys and known hosts, with `BatchMode=yes` and `StrictHostKeyChecking=yes`: add the
+destination's host key (`ssh-keyscan`, or one interactive `ssh`) and a key it accepts before
+enabling. `backups schedule enable` checks the destination: a local directory must exist and pass
+the export's checks, and an SSH destination must answer with a writable directory. A mounted share
+must be mounted by the operating system; Hive does not mount it.
+
 ## Off-host copies
 
 An archive holds product secrets, keys and certificates, and a backup on the host it protects is
@@ -575,7 +618,12 @@ into a new owner-only directory `hive-backup-INSTALLATION-ARCHIVE` (one `HOST.ta
 `--encrypt` takes an [age](https://age-encryption.org) recipient (`age1...`) or an SSH public key
 and needs `age` on the controller; without it the copy is not encrypted, and `export` says so.
 Over SSH the destination path is created with fixed commands and the files travel on standard
-input; nothing is overwritten. `backups list` shows what this machine exported.
+input; nothing is overwritten. From the next release every export is written as `NAME.partial`,
+read back after the copy and compared with what was sent, and renamed to `NAME` only then; a copy
+that fails is removed. It refuses unsafe destinations: a symbolic link, a directory another account
+owns or any account may write (even with the sticky bit, such as `/tmp`), the system's own trees
+(`/etc`, `/usr`, `/proc` and the like, also over SSH), and the installation's own directories. `backups list` shows what this
+machine exported.
 
 `import` takes an export directory on the controller (copy one made over SSH back first). It needs
 an export of this installation with exactly its hosts, checks every file against the manifest

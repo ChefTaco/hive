@@ -27,6 +27,10 @@ All notable changes to this project are documented in this file. The format is b
   it named a private term: `grep -q` exited early and the resulting SIGPIPE read as "no match". An
   unreadable denylist, message file or staged file, or an invalid pattern, now stops the check
   (exit 2) instead of passing.
+- Hive Registry: a product's `consolePath` and `browserPrefix` (and capability paths) may no
+  longer start with `//` or `/\`, which a browser reads as another host. The registry refuses such
+  a sync (422), and the browser contract refuses them on parsing, as HiveXUI does. The contract's
+  shape and version (5) are unchanged; HiveXUI vendors the new file.
 - The pre-push hook checks outgoing commits only: a new branch is compared with the push target's
   remote-tracking branches, so a commit that removes an already-published term can be pushed
   without bypassing the hooks.
@@ -64,6 +68,22 @@ All notable changes to this project are documented in this file. The format is b
   `POST /api/magnus/discovery/scan` (the nodes page), which the Magnus release that publishes
   their contracts reclassifies from machine to browser. They answered 404 at the ingress. The
   Caddyfile is part of the controller, so this changes the controller digest, not an image.
+
+### Changed
+
+- Scheduled off-host copies. With `"retention": {"backup": {"copy": {"to": DESTINATION}}}` the
+  daily run exports each scheduled backup to a directory on the controller machine (such as a
+  mounted share) or `USER@HOST:/PATH` over SSH, optionally encrypted (`encrypt`, an age recipient),
+  and with `keep` keeps the newest verified copies there, removing only older scheduled copies of
+  this installation by the files their manifest lists. Hive uses the controller account's own SSH
+  keys and known hosts and never creates a credential; `backups schedule enable` checks the
+  destination and `status` shows the copy rule. See
+  [scheduled off-host copies](deployment/BACKUPS.md#scheduled-off-host-copies).
+- `backups export` writes each copy as `NAME.partial`, reads every file back where it landed and
+  compares it with what was sent, and only then renames it; a copy that fails is removed. It
+  refuses unsafe destinations: a symbolic link, a directory another account owns or any account
+  may write, the system's own trees and the installation's own directories. See
+  [off-host copies](deployment/BACKUPS.md#off-host-copies).
 
 ### Added
 

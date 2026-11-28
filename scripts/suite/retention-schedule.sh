@@ -107,6 +107,43 @@ hive_retention_schedule_rules() {
   if jq -e '.retention.backup' "$HIVE_CONFIG" >/dev/null 2>&1; then
     printf 'each run first takes an online backup (backups/scheduled-*) and keeps the newest %s of them\n' "$(hive_retention_backup_keep)"
   fi
+  if jq -e '.retention.backup.copy' "$HIVE_CONFIG" >/dev/null 2>&1; then
+    jq -r '.retention.backup.copy | "and copies it to \(.to)" + (if .encrypt then ", encrypted to \(.encrypt)" else ", not encrypted" end) +
+      ", verified after the copy; " + (if .keep then "the newest \(.keep) scheduled copies are kept there" else "copies there are never removed" end)' "$HIVE_CONFIG"
+  fi
+}
+
+# The off-host copy a scheduled run makes of its backup (retention.backup.copy), checked when the
+# schedule is enabled: a local directory must pass the export's checks, and a host must answer
+# over SSH with this account's own keys and known hosts. No credential is created or asked for.
+hive_retention_schedule_copy_check() {
+  local to checked remote path
+  jq -e '.retention.backup.copy' "$HIVE_CONFIG" >/dev/null 2>&1 || return 0
+  to=$(jq -r .retention.backup.copy.to "$HIVE_CONFIG")
+  checked=$(hive_backup_destination "$to") || return 1
+  remote=${checked%%$'\t'*} path=${checked#*$'\t'}
+  if [[ -n "$remote" ]]; then
+    ssh "${hive_backup_ssh_options[@]}" -- "$remote" "test -d '$path' && test -w '$path'" < /dev/null || {
+      printf 'Hive: %s did not answer over SSH with a writable %s. The copy uses this account'"'"'s SSH keys and known hosts (BatchMode, StrictHostKeyChecking): add the host key with ssh-keyscan or a first ssh login, and a key the destination accepts\n' "$remote" "$path" >&2; return 1; }
+  fi
+  if jq -e '.retention.backup.copy.encrypt' "$HIVE_CONFIG" >/dev/null && ! command -v age >/dev/null; then
+    printf 'Hive: retention.backup.copy.encrypt needs the age tool on this machine (https://age-encryption.org)\n' >&2; return 1
+  fi
+}
+
+# The scheduled backup's off-host copy: this controller's own backups export, which checks the
+# backup on every host and reads the copy back; then, with copy.keep, the older scheduled copies there.
+hive_retention_schedule_copy() { # CONFIG ARCHIVE
+  local to encrypt keep
+  to=$(jq -r .retention.backup.copy.to "$HIVE_CONFIG"); encrypt=$(jq -r '.retention.backup.copy.encrypt // empty' "$HIVE_CONFIG"); keep=$(jq -r '.retention.backup.copy.keep // empty' "$HIVE_CONFIG")
+  local -a options=(--to "$to"); [[ -z "$encrypt" ]] || options+=(--encrypt "$encrypt")
+  printf '%s scheduled copy start: %s to %s\n' "$(date -u +%FT%TZ)" "$2" "$to"
+  if ! "$HIVE_ROOT/hive.sh" backups export "$2" "${options[@]}" --config "$1" --non-interactive; then
+    printf '%s scheduled copy end: failed; see above. The backup itself is kept\n' "$(date -u +%FT%TZ)"
+    return 1
+  fi
+  printf '%s scheduled copy end: %s verified at %s\n' "$(date -u +%FT%TZ)" "$2" "$to"
+  [[ -z "$keep" ]] || hive_backup_exports_prune "$to" "$keep" || { printf '%s scheduled copy: older copies were not pruned; see above\n' "$(date -u +%FT%TZ)"; return 1; }
 }
 
 # The release and controller the installation's receipt names. Read under the host lock.
@@ -185,6 +222,7 @@ hive_retention_schedule_enable() {
   if [[ -z "$time" ]]; then time=$(jq -r --arg default "$hive_retention_default_schedule" '.retention.schedule // $default' "$HIVE_CONFIG"); fi
   [[ "$time" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || hive_die '--at is a 24-hour local time such as 03:40'
   rules=$(hive_retention_schedule_rules) || return 1
+  hive_retention_schedule_copy_check || hive_die 'retention.backup.copy names a destination this machine cannot copy to; the schedule was not changed'
   command -v crontab >/dev/null || hive_die 'crontab is not available on this machine; install cron to schedule pruning'
   # Only the controller the installation runs may prune it on a schedule.
   installed=$(hive_retention_schedule_installed) || hive_die 'The installation could not be checked; the schedule was not changed. See above'
@@ -276,11 +314,13 @@ hive_retention_schedule_status() {
   fi
 }
 
+hive_retention_schedule_archive() { printf 'scheduled-%s-%s\n' "$(date -u +%Y%m%d%H%M%S)" "$(openssl rand -hex 4)"; }
+
 # The online backup a scheduled run takes first when the installation file sets retention.backup:
 # this controller's own backup command, as an operator would run it, under its own transaction.
-hive_retention_schedule_backup() { # CONFIG
-  local archive
-  archive="scheduled-$(date -u +%Y%m%d%H%M%S)-$(openssl rand -hex 4)"
+hive_retention_schedule_backup() { # CONFIG [ARCHIVE]
+  local archive=${2:-}
+  [[ -n "$archive" ]] || archive=$(hive_retention_schedule_archive)
   printf '%s scheduled backup start: %s\n' "$(date -u +%FT%TZ)" "$archive"
   if "$HIVE_ROOT/hive.sh" backup --config "$1" --archive "$archive" --yes --non-interactive; then
     printf '%s scheduled backup end: %s verified\n' "$(date -u +%FT%TZ)" "$archive"
@@ -290,15 +330,20 @@ hive_retention_schedule_backup() { # CONFIG
   fi
 }
 
-# The command the crontab line runs. It backs up when retention.backup asks, then prunes, with the
-# installation file's settings only.
+# The command the crontab line runs. It backs up when retention.backup asks, copies the backup off
+# the host when retention.backup.copy asks, then prunes, with the installation file's settings only.
+# A failed backup or copy fails the run, which still prunes.
 hive_retention_schedule_run() (
-  local digest status=0 backup_status=0 config
+  local digest status=0 backup_status=0 config archive
   config=$(hive_retention_schedule_config) || hive_die 'The installation file cannot be resolved'
   digest=$(hive_controller_digest)
   printf '%s scheduled prune start: installation %s, %s, controller %s (%s)\n' "$(date -u +%FT%TZ)" "$(jq -r .installation "$HIVE_CONFIG")" "$config" "$(realpath -e -- "$HIVE_ROOT/hive.sh")" "${digest:0:12}"
   if ! hive_retention_automatic 'every day'; then status=1
-  elif jq -e '.retention.backup' "$HIVE_CONFIG" >/dev/null && ! hive_retention_schedule_backup "$config"; then backup_status=1; fi
+  elif jq -e '.retention.backup' "$HIVE_CONFIG" >/dev/null; then
+    archive=$(hive_retention_schedule_archive)
+    if ! hive_retention_schedule_backup "$config" "$archive"; then backup_status=1
+    elif jq -e '.retention.backup.copy' "$HIVE_CONFIG" >/dev/null && ! hive_retention_schedule_copy "$config" "$archive"; then backup_status=1; fi
+  fi
   if ((status != 0)); then :
   elif HIVE_RETENTION_APPLY=true HIVE_RETENTION_KEEP='' HIVE_RETENTION_KEEP_DAYS='' HIVE_RETENTION_KEEP_FULL='' HIVE_RETENTION_CONTROLLER=$digest HIVE_RETENTION_TRIGGER=schedule \
       hive_backups_command prune; then status=0; else status=$?; fi

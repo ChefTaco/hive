@@ -9,7 +9,8 @@ const version = z.string().regex(/^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/);
 const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const hex64 = z.string().regex(/^[a-f0-9]{64}$/);
 const image = z.string().regex(/^[a-zA-Z0-9./:_-]+@sha256:[a-f0-9]{64}$/).max(512);
-const localPath = z.string().regex(/^\/[A-Za-z0-9._~/-]*$/).max(256).refine((value) => !value.split('/').includes('..'));
+// A path on the console origin. `//` or `/\` would make a browser read it as another host.
+const localPath = z.string().regex(/^\/(?![/\\])[A-Za-z0-9._~/-]*$/).max(256).refine((value) => !value.split('/').includes('..'));
 
 function safeUrl(protocols: string[]) {
   return z.string().max(2048).refine((value) => {
