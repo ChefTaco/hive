@@ -23,6 +23,10 @@ All notable changes to this project are documented in this file. The format is b
   it named a private term: `grep -q` exited early and the resulting SIGPIPE read as "no match". An
   unreadable denylist, message file or staged file, or an invalid pattern, now stops the check
   (exit 2) instead of passing.
+- Hive Registry: a product's `consolePath` and `browserPrefix` (and capability paths) may no
+  longer start with `//` or `/\`, which a browser reads as another host. The registry refuses such
+  a sync (422), and the browser contract refuses them on parsing, as HiveXUI does. The contract's
+  shape and version (5) are unchanged; HiveXUI vendors the new file.
 - The pre-push hook checks outgoing commits only: a new branch is compared with the push target's
   remote-tracking branches, so a commit that removes an already-published term can be pushed
   without bypassing the hooks.

@@ -10,9 +10,11 @@ import { z } from 'zod';
 export const registryBrowserContractVersion = 5;
 
 const productId = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
+// A path on the console origin. `//` or `/\` would make a browser read it as another host, as
+// HiveXUI refuses too.
 const localPath = z
   .string()
-  .regex(/^\/[A-Za-z0-9._~/-]*$/)
+  .regex(/^\/(?![/\\])[A-Za-z0-9._~/-]*$/)
   .max(256)
   .refine((value) => !value.split('/').includes('..'));
 const publicUrl = z
