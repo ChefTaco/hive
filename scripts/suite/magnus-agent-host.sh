@@ -521,6 +521,49 @@ host_key() {
   ssh-keygen -lf "$file" | awk '{print $2}' | jq -Rc '{fingerprint:.}'
 }
 
+# The agent's Magnus command units. Its execution supervisor runs each Magnus command in a transient
+# unit, magnus-exec-HASH.service, whose worker runs from ROOT/.magnus/execution-supervisor/HASH and
+# which stays loaded after the command ends (RemainAfterExit). A new agent's enrollment drain counts
+# every loaded magnus-exec unit it does not own as unfinished work, and holds the enrollment
+# (DRAIN_EVIDENCE_UNAVAILABLE supervisor-unverified). So the agent's removal stops and unloads its
+# own units: only one whose name, description and worker path are this agent's. Any other unit,
+# such as one of another agent on this host, is left as it is and reported.
+command_units() { # Prints "ours NAME" or "other NAME" for each loaded magnus-exec unit.
+  local supervisor="${root%/}/.magnus/execution-supervisor" name rest hash properties description start
+  while read -r name rest; do
+    [[ "$name" == magnus-exec-*.service ]] || continue
+    if [[ "$name" =~ ^magnus-exec-([0-9a-f]{64})\.service$ ]]; then
+      hash=${BASH_REMATCH[1]}
+      properties=$(systemctl show --property=Description --property=ExecStart -- "$name" 2>/dev/null || true)
+      description=$(sed -n 's/^Description=//p' <<< "$properties")
+      start=$(sed -n 's/^ExecStart=//p' <<< "$properties")
+      if [[ "$description" == 'Magnus execution '* && "$start" == *"argv[]="*" $supervisor/$hash/execution-supervisor-worker.js $supervisor/$hash ;"* ]]; then
+        printf 'ours %s\n' "$name"; continue
+      fi
+    fi
+    printf 'other %s\n' "$name"
+  done < <(systemctl list-units --all --plain --no-legend --no-pager 'magnus-exec-*.service' 2>/dev/null || true)
+}
+stop_command_units() {
+  local kind name stopped=0 others=0
+  local -a left=()
+  while read -r kind name; do
+    if [[ "$kind" == ours ]]; then
+      systemctl stop -- "$name" >/dev/null 2>&1 || true
+      # A command that failed leaves its unit loaded as failed until this.
+      systemctl reset-failed -- "$name" >/dev/null 2>&1 || true
+      stopped=$((stopped + 1))
+    else others=$((others + 1)); fi
+  done < <(command_units)
+  while read -r kind name; do [[ "$kind" != ours ]] || left+=("$name"); done < <(command_units)
+  if ((${#left[@]})); then
+    kept_item command-units "${#left[@]} Magnus command units of this agent (${left[*]})" 'systemctl could not stop them; stop them with systemctl stop before installing an agent here again'
+  elif ((stopped)); then removed_item "$stopped Magnus command units of this agent (magnus-exec-*.service)"; fi
+  if ((others)); then
+    kept_item other-command-units "$others other loaded Magnus command units (magnus-exec-*.service)" "their worker does not run from this agent's directory $root, so they are not this agent's"
+  fi
+}
+
 # Removes what this installation's installer set up on this host, and nothing else. The ownership
 # record beside the agent directory (ROOT.native-owner.json) must name this installation:
 # - the agent (its service, unit and directory) and its staged Ardent packages (ROOT-artifacts)
@@ -602,9 +645,10 @@ remove_agent() {
     fi
   fi
 
-  # The agent: its service, unit and directory.
+  # The agent: its service, its Magnus command units, its unit and its directory.
   if [[ "$present" == true && "$agent" == true ]]; then
     systemctl disable --now magnus-agent >/dev/null 2>&1 || true
+    stop_command_units
     rm -f -- "$unit"
     systemctl daemon-reload
     rm -rf --one-file-system -- "$root"
@@ -958,8 +1002,9 @@ ardent_review() {
   if [[ -d "$native_home/profiles" ]]; then profiles=$(find "$native_home/profiles" -mindepth 1 -maxdepth 1 | wc -l); fi
   processes=$(ps -o comm= -u "$uid" | jq -Rsc 'split("\n")|map(gsub("^ +| +$";""))|map(select(length>0))')
   config=$(jq -er .configurationDirectory <<< "$request")
+  # A migrated installation's baseline (source migrate-native) is no fresh initialization.
   initializer="$config/.initializer/receipt.json"
-  [[ -f "$initializer" && ! -L "$initializer" ]] && jq -e '.phase=="complete"' "$initializer" >/dev/null || die 'A completed fresh initializer is required'
+  [[ -f "$initializer" && ! -L "$initializer" ]] && jq -e '.phase=="complete" and .source==null' "$initializer" >/dev/null || die 'A completed fresh initializer is required'
   if jq -e '.gatewaySelected==true' <<< "$request" >/dev/null; then
     container=$(docker compose -f "$(jq -er .compose <<< "$request")" ps -q magnus-gateway)
     [[ -n "$container" ]] || die 'The selected web terminal gateway is not running'

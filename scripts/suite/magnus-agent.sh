@@ -189,7 +189,8 @@ hive_magnus_agent_enroll() (
 # record on that host proves it (magnus-agent-host.sh remove_agent): the agent, its staged
 # packages, and the native account with its home unless that holds Ardent profiles and
 # DELETE_PROFILES is not true. Prints what was removed and what was kept, with the reason. Fails
-# when something was kept for any reason but its profiles, so the operator sees what is left.
+# when something was kept for any reason but its profiles (or another agent's command units), so
+# the operator sees what is left.
 hive_magnus_agent_remove_owned() { # DELETE_PROFILES
   local result
   result=$(hive_magnus_agent_action "$HIVE_AGENT_HOST" magnus-agent-remove \
@@ -201,7 +202,7 @@ hive_magnus_agent_remove_owned() { # DELETE_PROFILES
   fi
   jq -r --arg host "$HIVE_AGENT_HOST" '.removed[] | "Removed \(.) on \($host)."' <<< "$result"
   jq -r --arg host "$HIVE_AGENT_HOST" '.kept[] | "Kept \(.what) on \($host): \(.reason)."' <<< "$result" >&2
-  if jq -e '[.kept[]|select(.code!="profiles" and .code!="record-guard")]|length>0' <<< "$result" >/dev/null; then
+  if jq -e '[.kept[]|select(.code|IN("profiles","record-guard","other-command-units")|not)]|length>0' <<< "$result" >/dev/null; then
     printf 'Hive: Hive removes only what the ownership record on %s shows this installation created. Remove what is left with the tooling that installed it, or by hand as deployment/README.md#uninstalling describes.\n' "$HIVE_AGENT_HOST" >&2
     return 1
   fi
