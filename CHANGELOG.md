@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Security
+
+- CI enforces immutable pins in every workflow: `npm run actions:check`
+  (`scripts/check-action-pins.sh`, run by Hive CI) fails on a third-party Action not pinned by
+  its full commit SHA with a `# vX.Y.Z` comment, or on a `docker://` action or job container image
+  not pinned by digest. Every workflow, the publish jobs included, already met it.
+
 ### Fixed
 
 - `uninstall`, `uninstall --purge` and `magnus-agent remove` stop and unload the Magnus command
