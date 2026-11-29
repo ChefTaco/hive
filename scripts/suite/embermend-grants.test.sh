@@ -29,7 +29,7 @@ grants=$(jq -nc --argjson earlier "$earlier" --argjson scope "$scope" '[
 widened=$(jq -c '.[0].permissions+=["jobs:recover"]' <<< "$grants")
 setup() { # GRANTS
   rm -rf -- "$directory"; mkdir -p -m 700 "$config/.initializer"
-  for name in embermend embermend-worker; do printf "EMBERMEND_PORT=4180\nEMBERMEND_IDENTITY_GRANTS='%s'\n" "$1" > "$config/$name.env"; done
+  for name in embermend embermend-worker; do printf 'EMBERMEND_PORT=4180\nEMBERMEND_IDENTITY_GRANTS=%s\nEMBERMEND_WORKER_CONCURRENCY=2\n' "$1" > "$config/$name.env"; done
   chmod 600 "$config/"*.env
   jq -n --arg c "$config" '{services:{embermend:{env_file:[($c+"/embermend.env")]},"embermend-worker":{env_file:[($c+"/embermend-worker.env")]}}}' > "$directory/candidate.json"
   cp "$directory/candidate.json" "$directory/compose.json"
@@ -45,6 +45,15 @@ setup "$grants"; request true upgrade
 (hive_memory_identity_relink "$directory/candidate.json" "$temporary/manifest.json") 2> "$temporary/log" || { cat "$temporary/log" >&2; fail 'The upgrade alignment failed'; }
 for name in embermend embermend-worker; do [[ $(value "$config/$name.env" EMBERMEND_IDENTITY_GRANTS) == "$widened" ]] || fail "$name.env was not widened exactly"; done
 grep -qx 'EMBERMEND_PORT=4180' "$config/embermend.env" && pinned && recorded || fail 'The widened files were not pinned and recorded, or another setting changed'
+# The line is replaced where it is, unquoted as fresh setup wrote it, before the setting after it.
+[[ $(sed -n 2p "$config/embermend.env") == "EMBERMEND_IDENTITY_GRANTS=$widened" && $(sed -n 3p "$config/embermend.env") == EMBERMEND_WORKER_CONCURRENCY=2 ]] || { cat "$config/embermend.env" >&2; fail 'The grant line moved or changed its quoting'; }
+# Widening and then narrowing gives back exactly the bytes fresh setup wrote.
+original=$(printf 'EMBERMEND_PORT=4180\nEMBERMEND_IDENTITY_GRANTS=%s\nEMBERMEND_WORKER_CONCURRENCY=2\n' "$grants" | sha256sum)
+request false rollback
+(hive_embermend_grant_rollback "$directory/candidate.json") 2>/dev/null || fail 'The narrowing after a widening failed'
+for name in embermend embermend-worker; do [[ $(sha256sum < "$config/$name.env") == "$original" ]] || { cat "$config/$name.env" >&2; fail "$name.env is not byte for byte as fresh setup wrote it after a round trip"; }; done
+request true upgrade
+(hive_memory_identity_relink "$directory/candidate.json" "$temporary/manifest.json") 2>/dev/null || fail 'The second widening failed'
 [[ ! -e "$directory/memory-identity.$plan.json" && -z $(find "$config" -name '*.memory-identity-staged*') ]] || fail 'Staged files or the journal were left'
 grep -q 'now includes jobs:recover' "$temporary/log" || fail 'The change was not reported'
 sums=$(sha256sum "$config/"*.env "$directory/deployment-inputs.$plan.json")
@@ -89,14 +98,36 @@ jq -n '{components:{embermend:{version:"0.6.1"}}}' > "$directory/releases/1.0.0/
 for name in embermend embermend-worker; do hive_identity_receipt_update "$config/$name.env"; done
 backup="$directory/backups/pre-upgrade"
 jq -n --arg sha "$(tree_digest "$config")" '{configSHA256:$sha,release:{version:"1.0.0"}}' > "$backup/receipt.json"
-# The upgrade then widened the grant and recorded it.
-for name in embermend embermend-worker; do printf "EMBERMEND_PORT=4180\nEMBERMEND_IDENTITY_GRANTS='%s'\n" "$widened" > "$config/$name.env"; hive_identity_receipt_update "$config/$name.env"; done
+# The upgrade then widened the grant (as its migration step does) and recorded it.
+request true upgrade; pin_deployment_inputs "$directory/candidate.json"
+(hive_memory_identity_relink "$directory/candidate.json" "$temporary/manifest.json") 2>/dev/null || fail 'The fixture upgrade failed'
+request false restore
 [[ $(tree_digest "$config") != "$(jq -r .configSHA256 "$backup/receipt.json")" ]] || fail 'The fixture did not change the configuration'
 (hive_embermend_grant_restore 1.0.0) 2> "$temporary/log" || { cat "$temporary/log" >&2; fail 'The restore alignment failed'; }
 [[ $(tree_digest "$config") == "$(jq -r .configSHA256 "$backup/receipt.json")" ]] || fail 'The narrowed configuration does not match the archive'
 [[ ! -e "$directory/restore-grants.$plan" ]] || fail 'The saved copies were left'
+# An interrupted narrowing left its saved copies: the next run puts them back first, then narrows.
+narrowed=$(cd "$config" && find . -type f -exec sha256sum {} + | sort)
+saved="$directory/restore-grants.$plan"; mkdir -p -m 700 "$saved"
+for name in embermend embermend-worker; do
+  file="$config/$name.env"; key=$(printf '%s' "$file" | sha256sum | cut -d ' ' -f1)
+  sed "s|^EMBERMEND_IDENTITY_GRANTS=.*|EMBERMEND_IDENTITY_GRANTS=$widened|" "$file" > "$saved/$key"; printf '%s' "$file" > "$saved/$key.path"
+done
+cp "$config/.initializer/receipt.json" "$saved/receipt.json"
+(hive_embermend_grant_restore 1.0.0) 2> "$temporary/log" || { cat "$temporary/log" >&2; fail 'An interrupted narrowing was not resumed'; }
+grep -q 'interrupted restore left' "$temporary/log" && [[ ! -e "$saved" && $(cd "$config" && find . -type f -exec sha256sum {} + | sort) == "$narrowed" ]] || fail 'The interrupted narrowing did not end as a complete one'
+# An archive taken once the grant had changed (it holds the widened grant): the configuration check
+# passes as it is, and after the restore the grant is narrowed for the restored release.
+request true upgrade
+for name in embermend embermend-worker; do sed -i "s|^EMBERMEND_IDENTITY_GRANTS=.*|EMBERMEND_IDENTITY_GRANTS=$widened|" "$config/$name.env"; hive_identity_receipt_update "$config/$name.env"; done
+jq --arg sha "$(tree_digest "$config")" '.configSHA256=$sha' "$backup/receipt.json" > "$temporary/receipt" && mv "$temporary/receipt" "$backup/receipt.json"
+request false restore
+(hive_embermend_grant_restore 1.0.0 compare) 2>/dev/null && [[ $(tree_digest "$config") == "$(jq -r .configSHA256 "$backup/receipt.json")" ]] || fail 'A matching widened configuration was changed before the check'
+(hive_embermend_grant_restore 1.0.0 after) 2>/dev/null && [[ $(value "$config/embermend.env" EMBERMEND_IDENTITY_GRANTS) == "$grants" && $(value "$config/embermend-worker.env" EMBERMEND_IDENTITY_GRANTS) == "$grants" ]] && recorded || fail 'The restored release did not get the narrow grant'
+grep -q 'hive_embermend_grant_restore "$(jq -r '"'"'.release.version // empty'"'"' "$backup/receipt.json")" after' "$ROOT/scripts/suite/host-runtime.sh" || fail 'Restore does not narrow after placing the archive'
+jq -n --arg sha "$(tree_digest "$config")" '{configSHA256:$sha,release:{version:"1.0.0"}}' > "$backup/receipt.json"
 # Configuration that differs otherwise is put back exactly, and restore refuses as before.
-for name in embermend embermend-worker; do printf "EMBERMEND_PORT=4180\nEMBERMEND_IDENTITY_GRANTS='%s'\n" "$widened" > "$config/$name.env"; hive_identity_receipt_update "$config/$name.env"; done
+for name in embermend embermend-worker; do sed -i "s|^EMBERMEND_IDENTITY_GRANTS=.*|EMBERMEND_IDENTITY_GRANTS=$widened|" "$config/$name.env"; hive_identity_receipt_update "$config/$name.env"; done
 printf 'other\n' > "$config/other.txt"
 before=$(cd "$config" && find . -type f -exec sha256sum {} + | sort)
 (hive_embermend_grant_restore 1.0.0) 2>/dev/null || fail 'The restore alignment failed on other changes'

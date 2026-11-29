@@ -15,6 +15,20 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- A rerun of a held upgrade or rollback continues from the pre-change backup its first attempt
+  took (the open transaction records it) instead of taking a new one. A new one would hold what the
+  first attempt already changed, such as an upgrade's identity, issuer or Embermend grant changes,
+  beside the earlier release, which that release may refuse to start with after a restore.
+- Environment changes made during an upgrade, rollback or restore (memory identity, Emberpath
+  issuer, Embermend grant) replace the setting where it is, in its own quoting, so a change and its
+  reverse give back the same bytes; a restore's Embermend narrowing then matches the archive's
+  configuration as intended. An interrupted restore narrowing is put back and redone automatically,
+  and a restore of an archive that already holds the widened grant narrows it for the restored
+  release.
+- The security inventory and audit collection steps refresh the initializer's record of a file only
+  when it still has the bytes they wrote (a pending marker), never over a hand edit.
+- Stale partial backup copies are removed only when they carry this installation's owner marker,
+  so an installation whose ID starts with this one's plus a hyphen keeps its own.
 - The pre-push hook also skips commits the push target already has when the remote branch
   exists, so a branch rebased onto, or merged with, a main that holds an already-published
   flagged commit can be pushed. New commits in the push are still checked. Repository tooling

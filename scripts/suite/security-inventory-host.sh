@@ -36,7 +36,11 @@ get() {
 }
 # Replaces or appends KEY='VALUE' lines for the changed keys only, keeping every other line, the
 # owner and the mode, and the initializer's record of the file.
-# The initializer's record of FILE follows its content, when it records FILE at all.
+# The initializer's record of FILE follows its content, when it records FILE at all. Only bytes this
+# step wrote are recorded: before it moves a file into place it notes the new file's SHA-256 in a
+# pending marker, and an interrupted run's next attempt records the file only while it still has
+# exactly those bytes. A hand edit is never recorded, so the fingerprint checks still see it.
+pending_marker() { printf '%s/.initializer/.pending-%s\n' "$config" "$(printf '%s' "$1" | sha256sum | cut -c1-32)"; }
 record_receipt() {
   local file=$1 receipt="$config/.initializer/receipt.json" sha
   [[ -f "$receipt" && ! -L "$receipt" ]] || return 0
@@ -45,24 +49,33 @@ record_receipt() {
   jq --arg path "$file" --arg sha "$sha" '.files[$path]=$sha' "$receipt" > "$receipt.new"
   chmod 600 -- "$receipt.new"; mv -T -- "$receipt.new" "$receipt"
 }
+resume_receipt() { # FILE
+  local marker
+  marker=$(pending_marker "$1")
+  [[ -e "$marker" || -L "$marker" ]] || return 0
+  [[ -f "$marker" && ! -L "$marker" ]] || die 'Unsafe pending record marker'
+  if [[ -f "$1" && $(sha256sum -- "$1" | cut -d ' ' -f1) == "$(cat -- "$marker")" ]]; then record_receipt "$1"; fi
+  rm -f -- "$marker"
+}
 changed=()
 update() {
   local file=$1 wanted=$2 current changes keys temporary
+  resume_receipt "$file"
   # Current and wanted values travel on standard input, never in a command line, where any
   # account could read the bearer.
   current=$(printf '%s' "$wanted" | jq -c --rawfile env "$file" --arg sq "'" '
     ($env|split("\n")) as $lines | with_entries(.key as $key | .value=([$lines[]|select(startswith($key+"="))|.[($key|length)+1:]|
       if length>1 and ((startswith("\"") and endswith("\"")) or (startswith($sq) and endswith($sq))) then .[1:-1] else . end]|last // ""))')
   changes=$(printf '%s\n%s\n' "$wanted" "$current" | jq -cs '.[1] as $current | .[0]|with_entries(select(.value!=$current[.key]))')
-  # Already as wanted: only the initializer's record may lag, after an interrupted earlier run
-  # that moved the file but did not record it.
-  if [[ "$changes" == '{}' ]]; then record_receipt "$file"; return 0; fi
+  [[ "$changes" != '{}' ]] || return 0
   jq -e --arg sq "'" 'all(to_entries[]; (.key|test("^[A-Z][A-Z0-9_]*$")) and (.value|type)=="string" and (.value|contains($sq)|not) and (.value|test("[\n\r]")|not))' <<< "$changes" >/dev/null || die 'A value cannot be represented in an environment file'
   keys=$(jq -r 'keys|join("|")' <<< "$changes")
   temporary=$(mktemp "${file%/*}/.security-inventory.XXXXXX")
   { grep -vE "^($keys)=" -- "$file" || true; jq -r --arg sq "'" 'to_entries[]|.key+"="+$sq+.value+$sq' <<< "$changes"; } > "$temporary"
-  chown --reference="$file" -- "$temporary"; chmod 600 -- "$temporary"; sync -f "$temporary"; mv -T -- "$temporary" "$file"
-  record_receipt "$file"
+  chown --reference="$file" -- "$temporary"; chmod 600 -- "$temporary"; sync -f "$temporary"
+  if [[ -f "$config/.initializer/receipt.json" ]]; then sha256sum -- "$temporary" | cut -d ' ' -f1 > "$(pending_marker "$file")"; fi
+  mv -T -- "$temporary" "$file"
+  record_receipt "$file"; rm -f -- "$(pending_marker "$file")"
   changed+=("${file#"$config"/}")
 }
 digest() { jq -er '.sha256|select(type=="string" and test("^[0-9a-f]{64}$"))' <<< "$request" || die 'Invalid inventory bearer digest'; }

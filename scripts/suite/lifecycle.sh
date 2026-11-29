@@ -27,6 +27,11 @@ hive_action() {
   HIVE_HOST_ACTION=$2 hive_host "$host" "$script"
 }
 
+# The pre-change archive the open transaction of this plan already took (on the first host), if any.
+hive_transaction_archive() {
+  hive_action "$(jq -r '.hosts|keys[0]' "$HIVE_CONFIG")" transaction-archive 2>/dev/null | tail -n 1
+}
+
 hive_all() {
   local host
   HIVE_FAILED_HOST=''
@@ -182,6 +187,15 @@ hive_lifecycle() {
         hive_all initialize-data || hive_hold
       fi
       if [[ "$operation" != install ]]; then
+        # A rerun of a held change continues from the archive its first attempt took before anything
+        # changed: a new one would hold what that attempt already changed (an upgrade's migration
+        # step) beside the earlier release. Every host shares the first host's choice.
+        if [[ -z "${HIVE_ARCHIVE:-}" ]]; then
+          HIVE_ARCHIVE=$(hive_transaction_archive) || HIVE_ARCHIVE=''
+          if [[ "$HIVE_ARCHIVE" =~ ^pre-$operation-[0-9]{14}-[0-9a-f]{8}$ ]]; then
+            printf 'Continuing the held %s with the backup its first attempt took: %s\n' "$operation" "$HIVE_ARCHIVE" >&2
+          else HIVE_ARCHIVE=''; fi
+        fi
         HIVE_ARCHIVE=${HIVE_ARCHIVE:-"pre-$operation-$(date -u +%Y%m%d%H%M%S)-$(openssl rand -hex 4)"}
         hive_native_begin_all
         hive_all quiesce || hive_hold

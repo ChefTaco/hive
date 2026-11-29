@@ -217,12 +217,19 @@ jq -nc --arg base "$temporary" '{installation:"example-suite",release:"0.1.0",or
   tail -1 "$XDG_STATE_HOME/hive/example-suite/exports.jsonl" | jq -e --arg d "deploy@backup.example.com:$temporary/dropped/hive-backup-example-suite-manual-one" '.destination==$d and .verified==true' >/dev/null || exit 4
   for place in local remote; do
     destination=$temporary/stale-$place; mkdir -p "$destination"
-    mkdir -p "$destination/hive-backup-example-suite-old.partial" "$destination/hive-backup-example-suite-fresh.partial" "$destination/hive-backup-other-suite-old.partial"
+    # Ours (old and fresh), one of the installation "example-suite-two", whose name our prefix
+    # matches, and an old one without an owner marker.
+    for name in example-suite-old example-suite-fresh example-suite-two-old example-suite-unmarked other-suite-old; do mkdir -p "$destination/hive-backup-$name.partial"; done
+    for name in example-suite-old example-suite-fresh; do printf 'example-suite\n' > "$destination/hive-backup-$name.partial/.hive-export-owner"; done
+    printf 'example-suite-two\n' > "$destination/hive-backup-example-suite-two-old.partial/.hive-export-owner"
+    printf 'other-suite\n' > "$destination/hive-backup-other-suite-old.partial/.hive-export-owner"
     printf 'x\n' > "$destination/hive-backup-example-suite-old.partial/a.tar"
-    touch -d '2 days ago' "$destination/hive-backup-example-suite-old.partial" "$destination/hive-backup-other-suite-old.partial"
+    for name in example-suite-old example-suite-two-old example-suite-unmarked other-suite-old; do touch -d '2 days ago' "$destination/hive-backup-$name.partial"; done
     to=$destination; [[ $place == local ]] || to="deploy@backup.example.com:$destination"
     HIVE_BACKUP_TO=$to hive_backups_export manual-one > /dev/null 2> "$temporary/stale.err" || { cat "$temporary/stale.err" >&2; exit 5; }
-    [[ ! -e "$destination/hive-backup-example-suite-old.partial" && -d "$destination/hive-backup-example-suite-fresh.partial" && -d "$destination/hive-backup-other-suite-old.partial" && -d "$destination/hive-backup-example-suite-manual-one" ]] || { ls -A "$destination" >&2; exit 6; }
+    [[ ! -e "$destination/hive-backup-example-suite-old.partial" && -d "$destination/hive-backup-example-suite-fresh.partial" && -d "$destination/hive-backup-example-suite-two-old.partial" && -d "$destination/hive-backup-example-suite-unmarked.partial" && -d "$destination/hive-backup-other-suite-old.partial" && -d "$destination/hive-backup-example-suite-manual-one" ]] || { ls -A "$destination" >&2; exit 6; }
+    # A finished copy carries no owner marker.
+    [[ ! -e "$destination/hive-backup-example-suite-manual-one/.hive-export-owner" ]] || exit 6
     grep -q 'removed stale partial copies' "$temporary/stale.err" || exit 7
   done
   # A remote path is checked as the destination host sees it: this machine's links mean nothing there.

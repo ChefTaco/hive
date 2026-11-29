@@ -77,10 +77,19 @@ find "$cfg" -type f -exec sha256sum {} + | sort > "$temporary/before"
 hive_security_inventory_provision > /dev/null 2>&1 || fail 'A repeat failed'
 find "$cfg" -type f -exec sha256sum {} + | sort > "$temporary/after"
 cmp -s "$temporary/before" "$temporary/after" || fail 'A repeat changed a file or rotated the bearer'
-# A run interrupted after the file moved but before it was recorded: the next run records it.
-jq --arg path "$cfg/cindertrace.env" '.files[$path]="stale"' "$cfg/.initializer/receipt.json" > "$temporary/receipt" && mv "$temporary/receipt" "$cfg/.initializer/receipt.json"
+# A run interrupted after the file moved but before it was recorded left its pending marker: the
+# next run records exactly those bytes. A record that differs without a matching marker is a hand
+# edit and stays as it is, so the fingerprint checks still see it.
+marker() { printf '%s/.initializer/.pending-%s' "$cfg" "$(printf '%s' "$1" | sha256sum | cut -c1-32)"; }
+stale() { jq --arg path "$cfg/cindertrace.env" '.files[$path]="stale"' "$cfg/.initializer/receipt.json" > "$temporary/receipt" && mv "$temporary/receipt" "$cfg/.initializer/receipt.json"; }
+stale; sha256sum "$cfg/cindertrace.env" | cut -d ' ' -f1 > "$(marker "$cfg/cindertrace.env")"
 hive_security_inventory_provision > /dev/null 2>&1 || fail 'The rerun after an interruption failed'
-jq -e --arg path "$cfg/cindertrace.env" --arg sha "$(sha256sum "$cfg/cindertrace.env" | cut -d ' ' -f1)" '.files[$path]==$sha' "$cfg/.initializer/receipt.json" >/dev/null || fail 'A stale record was not refreshed'
+jq -e --arg path "$cfg/cindertrace.env" --arg sha "$(sha256sum "$cfg/cindertrace.env" | cut -d ' ' -f1)" '.files[$path]==$sha' "$cfg/.initializer/receipt.json" >/dev/null && [[ ! -e "$(marker "$cfg/cindertrace.env")" ]] || fail 'The interrupted change was not recorded'
+stale; hive_security_inventory_provision > /dev/null 2>&1 || fail 'A run beside a hand edit failed'
+jq -e --arg path "$cfg/cindertrace.env" '.files[$path]=="stale"' "$cfg/.initializer/receipt.json" >/dev/null || fail 'A hand edit was recorded'
+printf 'x' > "$(marker "$cfg/cindertrace.env")"; hive_security_inventory_provision > /dev/null 2>&1 || fail 'A run with a stale marker failed'
+jq -e --arg path "$cfg/cindertrace.env" '.files[$path]=="stale"' "$cfg/.initializer/receipt.json" >/dev/null && [[ ! -e "$(marker "$cfg/cindertrace.env")" ]] || fail 'A marker for other bytes recorded the file'
+jq --arg path "$cfg/cindertrace.env" --arg sha "$(sha256sum "$cfg/cindertrace.env" | cut -d ' ' -f1)" '.files[$path]=$sha' "$cfg/.initializer/receipt.json" > "$temporary/receipt" && mv "$temporary/receipt" "$cfg/.initializer/receipt.json"
 # Lifecycle runs it on install and upgrade.
 grep -q 'install|upgrade) hive_security_inventory_provision' "$ROOT/scripts/suite/lifecycle.sh" || fail 'Install and upgrade do not configure the inventory'
 grep -q 'source "$HIVE_ROOT/scripts/suite/security-inventory.sh"' "$ROOT/hive.sh" || fail 'hive.sh does not load the step'

@@ -106,14 +106,30 @@ hive_identity_env_get() {
   jq -Rrs --arg key "$2" --arg sq "'" 'split("\n")|map(select(startswith($key+"="))|.[($key|length)+1:]|
     if length>1 and ((startswith("\"") and endswith("\"")) or (startswith($sq) and endswith($sq))) then .[1:-1] else . end)|last // empty' "$1"
 }
-# Stages one KEY='VALUE' replacement of an environment file next to it, keeping every other line,
-# the owner and the mode. Nothing live changes until hive_identity_commit moves the staged files.
+# Stages one KEY=VALUE replacement of an environment file next to it, keeping every other line,
+# the owner and the mode. The line that applies (the last KEY= line) is replaced where it is, in its
+# own quoting, so a change and its reverse give back the same bytes; earlier KEY= lines go, and a
+# new key is appended single-quoted. An unquoted value stays unquoted only while it needs no quotes
+# (no whitespace, $, # or leading quote); otherwise it is single-quoted. The value never reaches a
+# command line. Nothing live changes until hive_identity_commit moves the staged files.
 hive_identity_env_stage() {
   local file=$1 key=$2 value=$3 source staged="$1.memory-identity-staged"
   [[ "$key" =~ ^[A-Z][A-Z0-9_]*$ && "$value" != *"'"* && "$value" != *$'\n'* && "$value" != *$'\r'* ]] || die 'A value cannot be represented in an environment file'
   [[ ! -L "$staged" ]] || die 'Unsafe staged environment file'
   source=${hive_identity_staged[$file]:-$file}
-  { grep -vE "^$key=" -- "$source" || true; printf "%s='%s'\n" "$key" "$value"; } > "$staged.next" &&
+  jq -Rjs --arg key "$key" --arg sq "'" --rawfile value <(printf '%s' "$value") '
+    (if endswith("\n") then .[:-1] else . end | if .=="" then [] else split("\n") end) as $lines |
+    [range(0; $lines|length) | select($lines[.]|startswith($key+"="))] as $hits |
+    if ($hits|length)==0 then $lines + [$key+"="+$sq+$value+$sq]
+    else
+      ($lines[$hits[-1]][($key|length)+1:]) as $old |
+      (if ($old|length)>1 and ($old|startswith($sq)) and ($old|endswith($sq)) then $sq+$value+$sq
+       elif ($old|length)>1 and ($old|startswith("\"")) and ($old|endswith("\"")) then
+         (if ($value|test("[\"\\\\$`]")) then $sq+$value+$sq else "\""+$value+"\"" end)
+       elif ($value|test("[\\s$#]|^[\"\u0027]")) then $sq+$value+$sq
+       else $value end) as $written |
+      [range(0; $lines|length) as $i | if $i==$hits[-1] then $key+"="+$written elif ($hits|index($i))!=null then empty else $lines[$i] end]
+    end | join("\n") + "\n"' "$source" > "$staged.next" &&
     chown --reference="$file" -- "$staged.next" && chmod 600 -- "$staged.next" && sync -f "$staged.next" && mv -T -- "$staged.next" "$staged" ||
     die 'The environment file could not be staged'
   hive_identity_staged[$file]=$staged
@@ -258,18 +274,38 @@ hive_embermend_grant_rollback_check() { # DEFINITION
     [[ -z "$left" ]] || die "The target release's Embermend refuses the jobs:recover permission, which the grant of $left in $file still names (changed by hand, so Hive does not narrow it). Remove jobs:recover from that grant, then repeat the rollback; nothing was stopped"
   done < <(hive_embermend_grant_env_files "$1")
 }
-# A restore of an archive whose release pins an Embermend without jobs:recover: the reviewed
-# grant is narrowed first, so the configuration matches the archive's again and that Embermend can
-# start. When the configuration still differs, every file is put back and restore refuses as before.
-hive_embermend_grant_restore() { # ARCHIVED_RELEASE_VERSION
-  local release=$1 manifest want file current next saved="$directory/restore-grants.$plan" changed=()
+# A restore of an archive whose release pins an Embermend without jobs:recover. Before the
+# configuration check (MODE compare), the reviewed grant is narrowed, so a configuration that differs
+# from the archive's only by it matches again; when it still differs, every file is put back and
+# restore refuses as before. After the check passed (MODE after), a grant that is still widened
+# (an archive taken once the grant had changed) is narrowed too, so that Embermend can start. Each
+# file is saved, with its path, outside the configuration first; copies left by an interrupted run
+# are put back before anything else.
+hive_embermend_grant_restore_saved() { # SAVED: puts every saved file back, then removes SAVED
+  local saved=$1 record
+  [[ -d "$saved" && ! -L "$saved" ]] || return 0
+  for record in "$saved"/*.path; do
+    [[ -f "$record" ]] || continue
+    [[ -f "${record%.path}" && ! -L "${record%.path}" ]] || die "The saved copy for $(cat -- "$record") in $saved is missing; put it back by hand"
+    mv -T -- "${record%.path}" "$(cat -- "$record")"; rm -f -- "$record"
+  done
+  if [[ -f "$saved/receipt.json" ]]; then mv -T -- "$saved/receipt.json" "$directory/config/.initializer/receipt.json"; fi
+  rmdir -- "$saved" || die "$saved holds other files; review it by hand, then repeat the restore"
+}
+hive_embermend_grant_restore() { # ARCHIVED_RELEASE_VERSION [compare|after]
+  local release=$1 mode=${2:-compare} manifest want file current next name saved="$directory/restore-grants.$plan" changed=()
+  local receipt="$directory/config/.initializer/receipt.json"
   jq -e '.placements.embermend!=null' <<< "$input" >/dev/null || return 0
   [[ -f "$directory/compose.json" ]] || return 0
+  [[ ! -L "$saved" ]] || die "Unsafe saved grant directory $saved"
+  if [[ -e "$saved" ]]; then
+    printf 'Embermend grants: an interrupted restore left %s; its files are put back first\n' "$saved" >&2
+    hive_embermend_grant_restore_saved "$saved"
+  fi
   manifest="$directory/releases/$release/manifest"
   [[ "$release" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && -f "$manifest" && ! -L "$manifest" ]] || return 0
   want=$(jq -r '(.components.embermend.version // "") as $v | ($v|test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (($v|split(".")|map(tonumber)) >= [0,7,0])' "$manifest")
   [[ "$want" == false ]] || return 0
-  [[ ! -e "$saved" && ! -L "$saved" ]] || die "An interrupted grant alignment left $saved; put its files back by hand, then repeat the restore"
   while IFS= read -r file; do
     [[ -n "$file" && -f "$file" && ! -L "$file" ]] || continue
     current=$(hive_identity_env_get "$file" EMBERMEND_IDENTITY_GRANTS)
@@ -277,20 +313,17 @@ hive_embermend_grant_restore() { # ARCHIVED_RELEASE_VERSION
     next=$(hive_embermend_grant_aligned "$current" false)
     [[ "$next" != "$(jq -c . <<< "$current")" ]] || continue
     install -d -m 700 -- "$saved"
-    cp -p -- "$file" "$saved/$(printf '%s' "$file" | sha256sum | cut -d ' ' -f1)"
+    if [[ ! -e "$saved/receipt.json" && -f "$receipt" && ! -L "$receipt" ]]; then cp -p -- "$receipt" "$saved/receipt.json"; fi
+    name=$(printf '%s' "$file" | sha256sum | cut -d ' ' -f1)
+    cp -p -- "$file" "$saved/$name"; printf '%s' "$file" > "$saved/$name.path"
     declare -gA hive_identity_staged=(); hive_identity_env_stage "$file" EMBERMEND_IDENTITY_GRANTS "$next"
     mv -T -- "$file.memory-identity-staged" "$file"
+    hive_identity_receipt_update "$file"
     changed+=("$file")
   done < <(hive_embermend_grant_env_files "$directory/compose.json")
   (( ${#changed[@]} )) || return 0
-  # The initializer's record follows, as the archive's records the narrowed grant.
-  local receipt="$directory/config/.initializer/receipt.json"
-  if [[ -f "$receipt" && ! -L "$receipt" ]]; then cp -p -- "$receipt" "$saved/receipt.json"; fi
-  for file in "${changed[@]}"; do hive_identity_receipt_update "$file"; done
-  if [[ $(tree_digest "$directory/config") != "$(jq -er .configSHA256 "$backup/receipt.json")" ]]; then
-    for file in "${changed[@]}"; do mv -T -- "$saved/$(printf '%s' "$file" | sha256sum | cut -d ' ' -f1)" "$file"; done
-    if [[ -f "$saved/receipt.json" ]]; then mv -T -- "$saved/receipt.json" "$receipt"; fi
-    rmdir -- "$saved"
+  if [[ "$mode" == compare && $(tree_digest "$directory/config") != "$(jq -er .configSHA256 "$backup/receipt.json")" ]]; then
+    hive_embermend_grant_restore_saved "$saved"
     return 0
   fi
   for file in "${changed[@]}"; do printf 'Embermend grants: the operator grant in %s no longer includes jobs:recover, as release %s expects\n' "$file" "$release" >&2; done
