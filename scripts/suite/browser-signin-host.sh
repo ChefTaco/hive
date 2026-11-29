@@ -188,7 +188,7 @@ while IFS= read -r change; do
   cp -p -- "$file" "$backup/$(jq -r .service <<< "$change").env"
   keys=$(jq -r 'keys|join("|")' <<< "$values")
   temporary=$(mktemp "$(dirname -- "$file")/.browser-signin.XXXXXX")
-  { grep -vE "^($keys)=" -- "$file" || true; jq -r --arg sq "'" 'to_entries[]|.key+"="+$sq+.value+$sq' <<< "$values"; } > "$temporary"
+  { LC_ALL=C grep -avE "^($keys)=" -- "$file" || true; jq -r --arg sq "'" 'to_entries[]|.key+"="+$sq+.value+$sq' <<< "$values"; } > "$temporary"
   chown --reference="$file" -- "$temporary"; chmod --reference="$file" -- "$temporary"; sync -f "$temporary"; mv -T -- "$temporary" "$file"
   if [[ -f "$initializer" && ! -L "$initializer" ]] && jq -e --arg path "$file" '.files[$path]!=null' "$initializer" >/dev/null; then
     jq --arg path "$file" --arg sha "$(sha256sum -- "$file" | cut -d ' ' -f1)" '.files[$path]=$sha' "$initializer" | replace_json "$initializer"

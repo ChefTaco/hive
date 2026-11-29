@@ -197,10 +197,14 @@ for operation in upgrade rollback; do
   host compatibility "$env_plan" '' "$operation" || { cat "$temporary/host.log" >&2; fail "A double-quoted escaped grant stopped the $operation"; }
   grant_line '"[{\"kind\":\"operator\",\"note\":\"a\nb\"}]"'
   if host compatibility "$env_plan" '' "$operation"; then fail "The $operation went on with a grant Hive cannot read as Compose does"; fi
-  grep -q 'EMBERMEND_IDENTITY_GRANTS in .* cannot be read as Docker Compose reads it' "$temporary/host.log" && grep -q 'Nothing was stopped or changed' "$temporary/host.log" || { cat "$temporary/host.log" >&2; fail 'The unreadable grant was not named'; }
+  grep -q '(EMBERMEND_IDENTITY_GRANTS): its double-quoted value has a backslash escape' "$temporary/host.log" && grep -q 'Nothing was stopped or changed' "$temporary/host.log" || { cat "$temporary/host.log" >&2; fail 'The unreadable grant was not named'; }
   grant_line "'{\"kind\":\"operator\"}'"
   if host compatibility "$env_plan" '' "$operation"; then fail "The $operation went on with a grant that is not a JSON array"; fi
   grep -q 'EMBERMEND_IDENTITY_GRANTS in .* is not a JSON array' "$temporary/host.log" || { cat "$temporary/host.log" >&2; fail 'The wrong JSON type was not named'; }
+  # The file itself: a byte that is not UTF-8 on another line, or a NUL byte, is refused too.
+  grant_line "$(jq -Rr '@json' <<< "$env_grants")"; printf 'SMTP_PASSWORD=caf\xe9\n' >> "$directory/config/embermend.env"
+  if host compatibility "$env_plan" '' "$operation"; then fail "The $operation went on with an environment file that is not UTF-8"; fi
+  grep -q 'embermend.env is not valid UTF-8' "$temporary/host.log" || { cat "$temporary/host.log" >&2; fail 'The invalid UTF-8 file was not named'; }
   [[ $(phase) == prepared ]] || fail "The refused $operation moved past prepared"
 done
 host abort "$env_plan" compatibility rollback || { cat "$temporary/host.log" >&2; fail 'The refused compatibility check did not abort'; }

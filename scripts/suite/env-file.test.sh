@@ -33,6 +33,11 @@ DOUBLE_ESCAPES="back\\\\slash \\"quote\\" \\\$dollar \$\$two"
 TRAILING="x" # trailing comment
 REPEATED=first
 REPEATED='second'
+COLON: colon value
+COLON_TIGHT:tight
+  INDENTED = '[{"kind":"z"}]' # indented
+export EXPORTED_COLON: "exported colon"
+TAB_HASH=v	# not a comment
 LAST=1
 EOF
 check() { # KEY EXPECTED
@@ -54,6 +59,11 @@ check DOUBLE_ESCAPES 'back\slash "quote" $dollar $two'
 check TRAILING x
 check REPEATED second
 check MISSING ''
+check COLON 'colon value'
+check COLON_TIGHT tight
+check INDENTED '[{"kind":"z"}]'
+check EXPORTED_COLON 'exported colon'
+check TAB_HASH "$(printf 'v\t# not a comment')"
 # Docker Compose itself reads the file the same way (docker compose config prints a literal $ as $$).
 if docker compose version >/dev/null 2>&1; then
   jq -n --arg file "$file" '{services:{probe:{image:"example.com/probe@sha256:'"$(printf 'a%.0s' {1..64})"'",env_file:[$file]}}}' > "$temporary/compose.json"
@@ -83,6 +93,13 @@ refuse "'x'y" 'text after its closing quote'
 refuse '$HOME' 'variable substitution'
 refuse '"${HOME}"' 'variable substitution'
 refuse "'a\\'" 'ends with a backslash'
+refuse_line() { # LINE REASON: the whole line, as written
+  printf 'BEFORE=1\n%s\nAFTER=2\n' "$1" > "$temporary/refused.env"
+  if hive_env_get "$temporary/refused.env" VALUE > "$temporary/out" 2> "$temporary/err"; then fail "[$1] was read as [$(cat "$temporary/out")]"; fi
+  grep -qF "$2" "$temporary/err" || { cat "$temporary/err" >&2; fail "[$1] was refused without the reason $2"; }
+}
+refuse_line 'VALUE' 'without a value'
+refuse_line 'export VALUE' 'without a value'
 hive_env_get "$file" 'lower' 2>/dev/null && fail 'An invalid key was accepted'
 # A value never reaches a command line (only the key and the program do).
 mkdir "$temporary/bin"
@@ -127,6 +144,43 @@ hive_env_render_set "$temporary/dup.env" NEW <(printf '%s' '[1]') > "$temporary/
 hive_env_render_unset "$temporary/dup.env" KEY > "$temporary/dup.next"
 [[ $(cat "$temporary/dup.next") == $'A=1\nB=2' ]] || fail 'Unset left a line of the key'
 hive_env_has "$file" EXPORTED && hive_env_has "$file" SPACED && ! hive_env_has "$file" MISSING || fail 'hive_env_has does not match lines as Compose does'
+
+# ---- Bytes: every other line stays as it is, invalid UTF-8 and a missing final newline included. ----
+printf 'SMTP_PASSWORD=caf\xe9\nIAM_TOKEN_ISSUER=https://issuer.example.com\nKEY=old\nTAIL=t\xff' > "$temporary/bytes.env"
+[[ $(hive_env_get "$temporary/bytes.env" IAM_TOKEN_ISSUER) == https://issuer.example.com && $(hive_env_get "$temporary/bytes.env" KEY) == old ]] || fail 'A line after an invalid UTF-8 byte was misread'
+if hive_env_get "$temporary/bytes.env" SMTP_PASSWORD > /dev/null 2> "$temporary/err"; then fail 'A value with an invalid UTF-8 byte was read'; fi
+grep -q 'not valid UTF-8' "$temporary/err" || fail 'The invalid UTF-8 value was not explained'
+others() { LC_ALL=C grep -av '^KEY=' "$1" | od -An -tx1; }
+hive_env_render_set "$temporary/bytes.env" KEY <(printf '%s' 'new-value') > "$temporary/bytes.set"
+[[ $(others "$temporary/bytes.set") == "$(others "$temporary/bytes.env")" && $(LC_ALL=C grep -a '^KEY=' "$temporary/bytes.set") == "KEY=new-value" ]] || { od -c "$temporary/bytes.set" >&2; fail 'Setting a key changed another line'; }
+[[ $(tail -c 1 "$temporary/bytes.set" | od -An -tx1) == ' ff' ]] || fail 'Setting a key added a final newline'
+hive_env_render_set "$temporary/bytes.set" KEY <(printf '%s' old) | cmp -s - "$temporary/bytes.env" || fail 'Setting a key back is not byte-exact around invalid UTF-8'
+hive_env_render_unset "$temporary/bytes.env" IAM_TOKEN_ISSUER > "$temporary/bytes.unset"
+cmp -s "$temporary/bytes.unset" <(printf 'SMTP_PASSWORD=caf\xe9\nKEY=old\nTAIL=t\xff') || { od -c "$temporary/bytes.unset" >&2; fail 'Unset corrupted another line or merged lines'; }
+hive_env_render_unset "$temporary/bytes.env" TAIL | cmp -s - <(printf 'SMTP_PASSWORD=caf\xe9\nIAM_TOKEN_ISSUER=https://issuer.example.com\nKEY=old\n') || fail 'Unset of the last line did not keep the line before it whole'
+hive_env_render_set "$temporary/bytes.env" NEW <(printf '%s' v) | cmp -s - <(printf 'SMTP_PASSWORD=caf\xe9\nIAM_TOKEN_ISSUER=https://issuer.example.com\nKEY=old\nTAIL=t\xff\nNEW=%sv%s\n' "'" "'") || fail 'Appending to a file without a final newline was not exact'
+# The forms Compose accepts are rewritten in place, in their form.
+printf '  COLON : "a"  # note\nexport TIGHT:b\n' > "$temporary/forms.env"
+hive_env_render_set "$temporary/forms.env" COLON <(printf '%s' 'x y') > "$temporary/forms.mid"
+hive_env_render_set "$temporary/forms.mid" TIGHT <(printf '%s' c) > "$temporary/forms.next"
+[[ $(cat "$temporary/forms.next") == $'  COLON : "x y"  # note\nexport TIGHT:c' ]] || { cat "$temporary/forms.next" >&2; fail 'A colon or export line lost its form'; }
+# A NUL byte is refused by every reader and writer.
+printf 'KEY=a\nOTHER=b\000c\n' > "$temporary/nul.env"
+if hive_env_get "$temporary/nul.env" KEY >/dev/null 2>&1 || hive_env_render_set "$temporary/nul.env" KEY <(printf x) >/dev/null 2>&1 || hive_env_render_unset "$temporary/nul.env" KEY >/dev/null 2>&1; then fail 'A file with a NUL byte was read or rewritten'; fi
+# The whole-file check the upgrade runs before anything stops.
+hive_env_check_file "$file" || fail 'The forms Compose accepts failed the file check'
+for bad in 'nul' 'utf8' 'multi' 'substitution' 'bare' 'after'; do
+  case $bad in
+    nul) printf 'A=1\nB=\000\n' > "$temporary/check.env";;
+    utf8) printf 'A=1\nB=caf\xe9\n' > "$temporary/check.env";;
+    multi) printf 'A="one\ntwo"\n' > "$temporary/check.env";;
+    substitution) printf 'A=${HOME}/x\n' > "$temporary/check.env";;
+    bare) printf 'A=1\nB\n' > "$temporary/check.env";;
+    after) printf "A='x'y\n" > "$temporary/check.env";;
+  esac
+  if hive_env_check_file "$temporary/check.env" 2> "$temporary/err"; then fail "The file check accepted a file with $bad"; fi
+  grep -q 'Hive:' "$temporary/err" || fail "The file check did not explain $bad"
+done
 
 # ---- Administrator access publication reads its own double-quoted form the same way. ----
 (

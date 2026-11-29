@@ -112,7 +112,7 @@ if [[ "$changes" != '{}' ]]; then
   if [[ -n "$plan" && -f "$inputs" && -f "$definition" ]] && [[ $(deployment_inputs_digest "$definition") == "$(jq -r .sha256 "$inputs")" ]]; then repin=true; fi
   keys=$(jq -r 'keys|join("|")' <<< "$changes")
   temporary=$(mktemp "$config/.cindertrace.XXXXXX")
-  { grep -vE "^($keys)=" -- "$environment" || true; jq -r --arg sq "'" 'to_entries[]|.key+"="+$sq+.value+$sq' <<< "$changes"; } > "$temporary"
+  { LC_ALL=C grep -avE "^($keys)=" -- "$environment" || true; jq -r --arg sq "'" 'to_entries[]|.key+"="+$sq+.value+$sq' <<< "$changes"; } > "$temporary"
   chown --reference="$environment" -- "$temporary"; chmod 600 -- "$temporary"; sync -f "$temporary"; mv -T -- "$temporary" "$environment"
   if [[ -f "$receipt" && ! -L "$receipt" ]] && jq -e --arg path "$environment" '.files[$path]!=null' "$receipt" >/dev/null; then
     jq --arg path "$environment" --arg sha "$(sha256sum -- "$environment" | cut -d ' ' -f1)" '.files[$path]=$sha' "$receipt" > "$receipt.new"
@@ -141,7 +141,8 @@ if [[ -n "$running" ]]; then
   sources_file="$store/$running.sources.env" collector_env="$config/cindertrace-collector.env" collector_config="$config/cindertrace-collector"
   [[ -f "$sources_file" && ! -L "$sources_file" ]] || die "The source settings of $running are missing: $sources_file"
   (( (8#$(stat -c %a "$sources_file") & 077)==0 )) || die "$sources_file must be owner-only"
-  # Each value as Docker Compose reads it (env-file-host.sh).
+  # Each value as Docker Compose reads it (env-file-host.sh), from a file that is whole UTF-8.
+  hive_env_nul_free "$sources_file" && iconv -f UTF-8 -t UTF-8 < "$sources_file" >/dev/null 2>&1 || die "$sources_file holds a NUL byte or is not valid UTF-8"
   settings=$(jq -Rn "$hive_env_jq"'[inputs|select(test("^[ \t]*(#|$)")|not)|
       if test("^[A-Z][A-Z0-9_]*=") then (capture("^(?<key>[A-Z][A-Z0-9_]*)=").key) as $key | {key:$key,value:(hive_env_parse($key).value)} else error("Lines are KEY=VALUE") end]|from_entries' < "$sources_file") ||
     die "$sources_file has a line that is not KEY=VALUE, or a value that cannot be read as Docker Compose reads it"

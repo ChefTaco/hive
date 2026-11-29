@@ -64,19 +64,22 @@ resume_receipt() { # FILE
 }
 changed=()
 update() {
-  local file=$1 wanted=$2 current changes keys temporary
+  local file=$1 wanted=$2 current changes keys temporary key value
   resume_receipt "$file"
   # Current and wanted values travel on standard input or are read from the file, never in a
   # command line, where any account could read the client secrets.
   # Each current value as Docker Compose reads it (env-file-host.sh).
-  current=$(printf '%s' "$wanted" | jq -c --rawfile env "$file" "$hive_env_jq"'with_entries(.key as $key | .value=($env|hive_env_value($key)))') ||
-    die "${file##*/} has a value that cannot be read as Docker Compose reads it; fix it by hand first"
+  current='{}'
+  while IFS= read -r key; do
+    value=$(hive_env_get "$file" "$key") || die "$key in ${file##*/} cannot be read as Docker Compose reads it; fix it by hand first"
+    current=$(jq -c --arg key "$key" --rawfile value <(printf '%s' "$value") '.+{($key):$value}' <<< "$current")
+  done < <(jq -r 'keys[]' <<< "$wanted")
   changes=$(printf '%s\n%s\n' "$wanted" "$current" | jq -cs '.[1] as $current | .[0]|with_entries(select(.value!=$current[.key]))')
   [[ "$changes" != '{}' ]] || return 0
   jq -e --arg sq "'" 'all(to_entries[]; (.key|test("^[A-Z][A-Z0-9_]*$")) and (.value|type)=="string" and (.value|contains($sq)|not) and (.value|test("[\n\r]")|not))' <<< "$changes" >/dev/null || die 'A value cannot be represented in an environment file'
   keys=$(jq -r 'keys|join("|")' <<< "$changes")
   temporary=$(mktemp "$config/.audit-collection.XXXXXX")
-  { grep -vE "^($keys)=" -- "$file" || true; jq -r --arg sq "'" 'to_entries[]|.key+"="+$sq+.value+$sq' <<< "$changes"; } > "$temporary"
+  { LC_ALL=C grep -avE "^($keys)=" -- "$file" || true; jq -r --arg sq "'" 'to_entries[]|.key+"="+$sq+.value+$sq' <<< "$changes"; } > "$temporary"
   chown --reference="$file" -- "$temporary"; chmod 600 -- "$temporary"; sync -f "$temporary"
   if [[ -f "$config/.initializer/receipt.json" ]]; then
     [[ ! -L "$directory/.pending-records" ]] || die 'Unsafe pending record directory'

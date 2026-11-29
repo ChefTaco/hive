@@ -49,7 +49,7 @@ update() { # FILE JSON-OBJECT
   jq -e --arg sq "'" 'all(.[]|strings; (contains($sq)|not) and (test("[\n\r]")|not))' <<< "$changes" >/dev/null || die 'A value cannot be represented in an environment file'
   keys=$(jq -r 'keys|join("|")' <<< "$changes")
   temporary=$(mktemp "$config/.edit.XXXXXX")
-  { grep -vE "^($keys)=" -- "$file" || true; jq -r --arg sq "'" 'to_entries[]|select(.value!=null)|.key+"="+$sq+.value+$sq' <<< "$changes"; } > "$temporary"
+  { LC_ALL=C grep -avE "^($keys)=" -- "$file" || true; jq -r --arg sq "'" 'to_entries[]|select(.value!=null)|.key+"="+$sq+.value+$sq' <<< "$changes"; } > "$temporary"
   chown --reference="$file" -- "$temporary"; chmod --reference="$file" -- "$temporary"; sync -f "$temporary"; mv -T -- "$temporary" "$file"
   rerecord "$file"
   changed+=("${file#"$config"/}")

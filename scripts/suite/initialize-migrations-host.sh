@@ -206,7 +206,8 @@ hive_emberpath_issuer_files() {
 }
 # Before anything stops (the compatibility step of an upgrade or a rollback): every environment
 # value that the migrate and activate steps, and the post-upgrade steps after them, read or change
-# must be one Hive reads exactly as Docker Compose does, with the JSON type they need. Those steps
+# must be one Hive reads exactly as Docker Compose does, with the JSON type they need, in a file
+# without a NUL byte, in valid UTF-8 and with every line one Hive reads as Compose does. Those steps
 # run after one-way migrations, so a value they cannot read is refused here, while every service
 # still runs and nothing was changed. Read-only; no value is printed. A step that starts reading or
 # changing another setting adds it to hive_env_preflight_keys.
@@ -227,6 +228,8 @@ hive_env_preflight() { # CANDIDATE
   while IFS=$'\t' read -r component key type; do keys[$component]+="$key:$type "; done < <(hive_env_preflight_keys)
   while IFS=$'\t' read -r component file; do
     [[ -n "${keys[$component]:-}" && -f "$file" && ! -L "$file" ]] || continue
+    # The whole file: these steps rewrite it in place, so every line must read as Compose reads it.
+    hive_env_check_file "$file" || { failed=true; continue; }
     for key in ${keys[$component]}; do
       type=${key#*:}; key=${key%%:*}
       if ! value=$(hive_env_get "$file" "$key"); then failed=true; continue; fi
