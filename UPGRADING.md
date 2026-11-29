@@ -20,7 +20,9 @@ an installation with a suite-managed Magnus (the full profile) moving from a rel
 moving from a release before 3.15.0 to 3.15.0 or later (Oathweave 2.6.0's and HiveSkills 1.11.1's
 data formats; see [Suite 3.15.0](#suite-3150-product-security-round)), and an installation with
 a suite-managed Magnus moving from a release before 3.15.2 to 3.15.2 or later (one Magnus
-migration; see [Suite 3.15.2](#suite-3152-emberpath-client-keys-for-agents-and-step-up-only-before-a-change)). An
+migration; see [Suite 3.15.2](#suite-3152-emberpath-client-keys-for-agents-and-step-up-only-before-a-change)), and
+every installation moving from a release before 3.17.0 to 3.17.0 or later (HiveSkills 1.12.0's data
+format; see [Suite 3.17.0](#suite-3170-hiveskills-format-6-cindertraces-magnus-inventory-and-embermend-jobsrecover)). An
 installation that runs Magnus moves to 3.9.0 or later (Magnus 3) from 3.8.1 only, after its nodes
 have their keys; see [Suite 3.9.0](#suite-390-magnus-301-node-keys-only). A failed or uncertain step
 holds its transaction for recovery, as described in
@@ -28,7 +30,7 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
-## Embermend `jobs:recover` (a release pinning Embermend 0.7.0 or later)
+## Embermend `jobs:recover` (from 3.17.0)
 
 The upgrade gives the operator's Embermend grant `jobs:recover` when the grant is exactly the one
 fresh setup or `admin-access` wrote (kind operator, the reviewed permissions, this installation's
@@ -45,7 +47,7 @@ and refuses before anything stops while a grant you wrote by hand still names it
 first). A restore of an archive of such a release does the same before it compares the
 configuration with the archive's.
 
-## Cindertrace's Magnus inventory (next release)
+## Cindertrace's Magnus inventory (from 3.17.0)
 
 Upgrading an installation that runs Cindertrace and Magnus configures Cindertrace's Magnus inventory
 and recreates both; nothing to do. With an external Magnus, the upgrade prints where the new
@@ -53,7 +55,7 @@ and recreates both; nothing to do. With an external Magnus, the upgrade prints w
 Cindertrace reports its inventory sync as failing. If you set up the inventory by hand before, it is
 kept. See [Cindertrace's Magnus inventory](deployment/FULL.md#cindertraces-magnus-inventory).
 
-## Adding and removing products (next release)
+## Adding and removing products (from 3.17.0)
 
 `hive.sh add` now also adds `magnus` (with `--agent-port PORT` for the host agent port),
 `magnus-gateway` (`--ssh-user NAME --ssh-key FILE [--grant-terminal]`), `ardentstudio`, `embermend`
@@ -68,7 +70,7 @@ yours did: restore the `pre-add-chattermost-...` backup it took (`hive.sh restor
 `config/.additions/chattermost` on the console host and `additions/chattermost.json` beside the
 installation file, then run `add chattermost` again with this release.
 
-## Guided administrator access on migrated installations (next release)
+## Guided administrator access on migrated installations (from 3.17.0)
 
 An installation moved with `migrate-native` can now use `admin-access setup`. It needs a
 configuration baseline, which cutover records from this release on. An installation migrated
@@ -84,7 +86,7 @@ records them; it changes no file and restarts nothing. Review the files first if
 by hand since cutover. See [Administrator access](deployment/MIGRATE_NATIVE.md#administrator-access).
 Nothing changes for fresh installations.
 
-## Magnus command units after uninstall (next release)
+## Magnus command units after uninstall (from 3.17.0)
 
 `uninstall` and `magnus-agent remove` now stop the agent's Magnus command units
 (`magnus-exec-*.service`). A host uninstalled with an earlier release can still have some loaded,
@@ -303,6 +305,110 @@ first, on the stopped store, after a backup.
 **Rolling back across this release.** A rollback restores the pre-upgrade backup, which holds the
 data and the credential settings from before the rename, so they stay consistent. A code-only
 rollback keeps the renamed data, which older HiveMem versions read, and the re-linked settings.
+
+## Suite 3.17.0: HiveSkills format 6, Cindertrace's Magnus inventory and Embermend `jobs:recover`
+
+3.17.0 pins Hive Registry 1.6.1 (image 2.0.15), Oathweave 2.9.0, HiveSkills 1.12.0, HiveXUI
+0.17.0, Magnus 3.7.0 (server, fleet gateway and host agent), Cindertrace 0.12.0, ChatterMost
+0.12.0 and its migrator, and Embermend 0.7.0. Emberpath, HiveMem, Emberfold, Ardent Project
+Studio, the ingress and the datastore profile are those of 3.16.0. From 3.15.3 or earlier, also
+read the sections of the releases in between.
+
+**Every upgrade to 3.17.0 needs `--allow-migrations`**, and its way back is the pre-upgrade backup:
+
+- HiveSkills 1.12.0 adds `managed-format-6` (three additive tables, readable only by 1.12.0 and
+  later). The suite declares `hiveskills-managed-format-6`: the upgrade runs HiveSkills' `migrate`
+  on the rehearsal copy, then once on the stopped live store. It is one-way: a code-only `rollback`
+  from 3.17.0 is refused, and `./hive.sh restore` of the verified pre-upgrade backup is the way
+  back. On first start the registry creates its transparency log key in its data directory, so
+  backups taken from now on hold that private key: keep them as protected as the rest of the
+  installation's secrets.
+- On a full installation, Cindertrace 0.12.0 applies one additive migration
+  (`20261128000000_inventory_skipped_targets`) and ChatterMost 0.12.0 one expansion-only migration
+  (`202611280000_runtime_entity`), each through its signed initialization, verified on the restored
+  copy first. ChatterMost's first start then copies its history into per-entity rows before it
+  reports ready; its database grows by about the size of its current state, so keep at least
+  twice the size of ChatterMost's part of the last backup free on its host.
+- Oathweave 2.9.0, HiveXUI 0.17.0, Magnus 3.7.0, Embermend 0.7.0 and the Hive Registry 1.6.1 have
+  no migration.
+
+What else changes:
+
+- **Embermend `jobs:recover`.** The upgrade widens the operator's reviewed Embermend grant after
+  the pre-upgrade backup; `post-upgrade` widens the `hivexui-embermend` browser policy and adds
+  `embermend:jobs:recover` to `SUITE_ADMIN`. Sign out of the console and in again afterwards, so
+  your token carries it. See [Embermend `jobs:recover`](#embermend-jobsrecover-from-3170).
+- **Cindertrace's Magnus inventory.** Where the suite runs Cindertrace and Magnus, the upgrade
+  configures it. With an external Magnus it writes `SECURITY_INVENTORY_TOKEN_SHA256` to
+  `config/.initializer/external-magnus.env` instead: copy that one line into the external Magnus's
+  environment and restart Magnus, or Cindertrace reports its inventory sync as failing. See
+  [Cindertrace's Magnus inventory](#cindertraces-magnus-inventory-from-3170).
+- **Oathweave 2.9.0 refuses at startup a policy keyed `oathweave-enrollment` in
+  `IAM_TOKEN_EXCHANGE_POLICIES`**; that name is reserved for identity enrollment. The suite never
+  writes `IAM_TOKEN_EXCHANGE_POLICIES`. If you added it to `config/oathweave.env` yourself, check
+  for that key before upgrading:
+
+  ```bash
+  sudo grep -c '^IAM_TOKEN_EXCHANGE_POLICIES=.*"oathweave-enrollment"' DIRECTORY/config/oathweave.env
+  ```
+
+  `0` means nothing to do. Token-exchange refusals of a presented token now answer
+  `invalid_request` instead of `invalid_grant`; no suite product calls token exchange.
+- **HiveXUI 0.17.0 serves `/theme-boot.js`**, loaded before the app. The suite's ingress forwards
+  every non-API path to HiveXUI, so nothing changes there; a proxy of your own in front of the
+  console that allows only listed paths must allow it. The light theme is the default for viewers
+  whose system prefers it; the theme menu in the top bar pins either theme.
+- **Cindertrace's Proser audit source.** Cindertrace 0.12.0 can collect Proser's audit export
+  (source `proser`). The suite does not configure it. To use it on an existing installation, first
+  add `proser` to that collector's `allowedSources` in `SECURITY_FUSION_COLLECTOR_CREDENTIALS_JSON`
+  (`config/cindertrace.env`), then configure the source in `SECURITY_COLLECTOR_AUDIT_SOURCES_JSON`.
+  It needs a Proser release with the audit export.
+- **Magnus 3.7.0.** A supervised host agent refuses a command outside its completion registry with
+  409 `UNREGISTERED_COMMAND` before anything starts. Leases earlier agents left `unknown` that way
+  are not settled by the upgrade: an ADMIN can now settle each from the console or the API. Still
+  pins Ardent 3.6.0, so Ardent profiles need no update.
+- **The HiveSkills registry's Oathweave client for Magnus.** 3.17.0 is the first release whose
+  Magnus and HiveSkills support it: fresh setup with `skillsDeployment` declares
+  `hiveskills-magnus-executor`. Existing installations keep the static executor credential, which
+  keeps working; see [the executor client](deployment/SKILLS_DEPLOYMENT.md#the-registrys-oathweave-executor-client).
+
+**Steps.** `ID` is your installation.
+
+1. Where the installation manages the Magnus host agent (the full profile, or an installation that
+   ran `magnus-agent install`), install the 3.7.0 agent first:
+
+   ```bash
+   ./hive.sh magnus-agent install --config ~/.config/hive/ID/installation.json --release 3.17.0
+   ```
+
+2. Plan, then upgrade:
+
+   ```bash
+   ./hive.sh plan --config ~/.config/hive/ID/installation.json --release 3.17.0 --allow-migrations
+   ./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release 3.17.0 --allow-migrations
+   ```
+
+3. Run `./hive.sh post-upgrade --config ~/.config/hive/ID/installation.json --release 3.17.0`
+   (or `console-clients add`), then sign out of the console and in again.
+4. With an external Magnus, copy `SECURITY_INVENTORY_TOKEN_SHA256` from
+   `config/.initializer/external-magnus.env` into that Magnus's environment and restart it.
+5. Check with `./hive.sh doctor --config ...` and `./hive.sh console-clients check --config ...`
+   (exit 0).
+
+**An external Magnus** (`external.magnus`) is not upgraded by the suite: upgrade that Magnus fleet
+on its own host, agents first, as Magnus's own notes for 3.7.0 describe. Cindertrace 0.12.0 reports
+skipped inventory nodes only with Magnus 3.7.0 or later; with an earlier Magnus its inventory sync
+works as in 0.11.0.
+
+**Rolling back.** A code-only `rollback` to 3.16.0 is refused: HiveSkills' data format changed.
+Keep the `pre-upgrade-*` backup the upgrade takes; the way back is a restore of it, from the 3.17.0
+release checkout. The upgrade and `post-upgrade` change the configuration (the Embermend grant and
+browser policy, Cindertrace's inventory settings), so put the archive's configuration back while
+the services are held, between `restore --prepare-reconciliation` and `restore --reconciliation`,
+exactly as [the 3.15.1 notes](#suite-3151-browser-sign-in-on-every-installation-no-password-relay)
+show. A restore of a 3.16.0 archive takes `jobs:recover` out of the reviewed Embermend grant before
+Embermend 0.6.1 starts. To upgrade again afterwards, set a new `configurationRevision` in
+`installation.json` first.
 
 ## Suite 3.16.0: HiveCommon 0.11 across the suite
 

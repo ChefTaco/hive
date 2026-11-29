@@ -560,7 +560,7 @@ remove it before running one, for example for a rollback.
 
 ### Scheduled off-host copies
 
-A backup on the host it protects is lost with that host. From the next release the daily run can
+A backup on the host it protects is lost with that host. From 3.17.0 the daily run can
 also copy each scheduled backup off the host, with `retention.backup.copy`:
 
 ```json
@@ -622,7 +622,7 @@ into a new owner-only directory `hive-backup-INSTALLATION-ARCHIVE` (one `HOST.ta
 `--encrypt` takes an [age](https://age-encryption.org) recipient (`age1...`) or an SSH public key
 and needs `age` on the controller; without it the copy is not encrypted, and `export` says so.
 Over SSH the destination path is created with fixed commands and the files travel on standard
-input; nothing is overwritten. From the next release every export is written as `NAME.partial`,
+input; nothing is overwritten. From 3.17.0 every export is written as `NAME.partial`,
 read back after the copy and compared with what was sent, and renamed to `NAME` only then; a copy
 that fails is removed. It refuses unsafe destinations: a symbolic link, a directory another account
 owns or any account may write (even with the sticky bit, such as `/tmp`), the system's own trees

@@ -6,6 +6,59 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [3.17.0] - 2026-11-29
+
+Cindertrace reads the Magnus fleet inventory, the operator can reconcile an Embermend job with
+the narrower `jobs:recover`, HiveSkills keeps a signed transparency log, and `hive.sh add` and
+`hive.sh remove` cover every optional product. Pins Hive Registry 1.6.1 (image 2.0.15), Oathweave
+2.9.0, HiveSkills 1.12.0, HiveXUI 0.17.0, Magnus 3.7.0 (server, fleet gateway and host agent; it
+still stages Ardent 3.6.0), Cindertrace 0.12.0, ChatterMost 0.12.0 and its migrator, and Embermend
+0.7.0. Emberpath, HiveMem, Emberfold, Ardent Project Studio, the ingress and the datastore profile
+are those of 3.16.0. HiveSkills 1.12.0 changes its data format one way, and Cindertrace and
+ChatterMost each apply a migration, so the upgrade from 3.16.0 always needs `--allow-migrations`
+and the way back is the pre-upgrade backup. Install the 3.7.0 host agent first. Read
+`UPGRADING.md`, "Suite 3.17.0", first.
+
+### Products
+
+- **Hive Registry 1.6.1** (image `hive-registry` 2.0.15, from 1.6.0 and 2.0.14): refuses a
+  product's `consolePath`, `browserPrefix` and capability paths starting with `//` or `/\` (see
+  Fixed). No data change.
+- **Oathweave 2.9.0** (from 2.8.0): RFC 8693 token exchange gains actor tokens, refresh-token
+  subjects and an audit record for every exchange; refusals of a presented token now answer
+  `invalid_request` instead of `invalid_grant`. Identity enrollment delegations are minted by the
+  same engine and now carry `act`. A policy keyed `oathweave-enrollment` in
+  `IAM_TOKEN_EXCHANGE_POLICIES` stops Oathweave at startup; the suite never writes
+  `IAM_TOKEN_EXCHANGE_POLICIES`. No migration.
+- **HiveSkills 1.12.0** (from 1.11.1): signed revocation lists, an append-only transparency log of
+  releases and a signature overview for HiveXUI. Its `managed-format-6` migration adds three tables
+  that only 1.12.0 and later read, so the suite declares `hiveskills-managed-format-6` and a
+  code-only rollback across it is refused. The registry creates its transparency log key in its
+  data directory on first start, so backups now hold that private key. Re-uploading a version that
+  existed before is refused.
+- **HiveXUI 0.17.0** (from 0.16.0): a light theme that follows the viewer's system setting, with a
+  theme menu; chat unread and mention badges (ChatterMost 0.12.0); the HiveSkills Signatures
+  screen (HiveSkills 1.12.0); the rest of Embermend's operator API, including the Schedules list
+  (Embermend 0.7.0). It serves a new static file, `/theme-boot.js`; the suite's ingress forwards
+  every non-API path to HiveXUI, so it needs no change. No migration.
+- **Magnus 3.7.0** (from 3.6.0): a supervised host agent refuses a command outside its completion
+  registry with 409 `UNREGISTERED_COMMAND` before anything starts, an ADMIN can settle an unknown
+  non-Ardent command, the security inventory export lists the nodes it skips (`skipped[]`), the
+  HiveSkills executor routes accept the registry's Oathweave token (`HIVESKILLS_SERVICE` links), and
+  the console re-encrypts control-node credentials left under the legacy key. Still pins Ardent
+  3.6.0. No migration and no new setting.
+- **Cindertrace 0.12.0** (from 0.11.0): inventory sync status and skipped nodes, Embermend security
+  signals, host aliases from the Magnus inventory and Proser as a suite audit source. One additive
+  migration (`20261128000000_inventory_skipped_targets`); its schema profile stays
+  `cindertrace-v2`.
+- **ChatterMost 0.12.0** (from 0.11.0, migrator too): per-member unread and mention counts, and
+  history in per-entity PostgreSQL rows with a mirror kept for a rollback. One expansion-only
+  migration (`202611280000_runtime_entity`); the first start copies the history into rows before
+  it reports ready, and the database grows by about the size of its current state.
+- **Embermend 0.7.0** (from 0.6.1): the operator-only `jobs:recover` permission, the Ardent
+  `embermend_job_reconcile` tool and `GET /api/v1/schedules`. No migration; still Magnus
+  `embermendProtocol` 1.
+
 ### Security
 
 - CI enforces immutable pins in every workflow: `npm run actions:check`

@@ -1196,7 +1196,7 @@ installation's configuration, like every product's.
 Cindertrace reads Magnus's node inventory (`GET /api/v1/security-integration/inventory`) to list
 fleet nodes as targets and to join cases by a node's ID, name, host name and address: a Wazuh
 alert on the host name, an Embermend finding on the node ID and an IDS alert on the address then
-share one case. From the next release, install and upgrade configure it wherever the suite runs
+share one case. From 3.17.0, install and upgrade configure it wherever the suite runs
 Cindertrace and Magnus:
 
 - a bearer of 64 hex characters is generated once on Cindertrace's host
