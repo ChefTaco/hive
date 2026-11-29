@@ -12,6 +12,10 @@ source "$ROOT/scripts/suite/controller.sh"
 source "$ROOT/scripts/suite/magnus-agent.sh"
 calls=$temporary/calls
 HIVE_VERSION=9.9.9 HIVE_MANIFEST=$temporary/release.json
+# The controller loads the floor rule from its own checkout when it first needs it.
+loaded=$( ( unset -f hive_magnus_floor_met; HIVE_MANIFEST=/dev/null hive_magnus_upgrade_contract_decide '{"environment":{}}' '{"minUpgradeFrom":"3.7.0"}' 3.6.0 4.0.0 ) 2>&1 || true)
+grep -q 'moves from Magnus 3.7.0 or later only' <<< "$loaded" || fail 'The controller did not load the floor rule'
+source "$ROOT/scripts/suite/magnus-environment-host.sh"
 jq -n '{components:{magnus:{version:"3.0.1"}}}' > "$HIVE_MANIFEST"
 answer_json=
 hive_magnus_agent_action() { printf '%s %s %s\n' "$1" "$2" "$3" >> "$calls"; [[ -n "$answer_json" ]] && printf "%s\n" "$answer_json"; }
@@ -94,45 +98,82 @@ check "$local_magnus"
 [[ $status == 0 && ! -s "$calls" && ! -s "$temporary/output" ]] || fail 'A Magnus 2 release ran the check'
 printf 'Passed: the upgrade to a Magnus 3 release refuses a fleet that Magnus 3 would not start on, and names the ways out.\n'
 
-# A release pinning Magnus 4.0.0 carries its upgrade contract: the running Magnus must be at least
-# 3.7.0 and config/magnus.env must hold a JWT_SECRET of 32 characters or more. The removed settings
-# are named, the request asks the host for exactly those names, and nothing else changes.
-jq -n '{components:{magnus:{version:"4.0.0",upgrade:{minUpgradeFrom:"3.7.0",removedEnvironment:["IAM_CORE_URL","IAM_TOKEN_ISSUER","IAM_TOKEN_AUDIENCE","HIVE_ROUTER_ADMIN_URL","HIVE_ROUTER_CA_PATH"]}}}}' > "$HIVE_MANIFEST"
-contract() { # PINNED JWT REMOVED-JSON
-  answer_json=$(jq -nc --arg pinned "$1" --arg jwt "$2" --argjson removed "${3:-[]}" '{installed:true,release:"3.17.0",pinned:$pinned,running:true,mode:{set:false,value:""},fleet:null,environment:{jwtSecret:$jwt,removed:$removed},error:null}')
+# A release pinning Magnus 4.0.0 carries its upgrade contract. Before the plan, the running Magnus
+# must be at least 3.7.0 (a prerelease of it is not), and its configured environment file must read
+# as Compose reads it and hold what Magnus 4 starts with: no IAM_CORE_URL, an OATHWEAVE_ISSUER, and
+# a distinct JWT_SECRET of 32+ characters that the running container holds too. The removed
+# settings are named; the request asks the host for exactly those names, on the Magnus host, for
+# the envFile the installation configures.
+jq -n '{components:{magnus:{version:"4.0.0",upgrade:{minUpgradeFrom:"3.7.0",removedEnvironment:["IAM_CORE_URL","IAM_TOKEN_ISSUER","IAM_TOKEN_AUDIENCE","HIVE_ROUTER_ADMIN_URL","HIVE_ROUTER_CA_PATH"]}}},withdrawn:[{version:"3.17.2",action:"refuse",reason:"Fixture"}]}' > "$HIVE_MANIFEST"
+# Signed releases this checkout holds: the newest one pinning Magnus 3.7.0 that is not withdrawn is
+# the step named first.
+releases=$temporary/root; mkdir -p "$releases/releases"
+for pair in 3.16.0:3.6.0 3.17.0:3.7.0 3.17.1:3.7.0 3.17.2:3.7.0 3.17.10:3.7.1; do
+  printf '{"components":{"magnus":{"version":"%s"}}}\n' "${pair#*:}" > "$releases/releases/${pair%%:*}.json"
+  printf '{"products":{}}\n' > "$releases/releases/${pair%%:*}.inputs.json"
+done
+ready='{"present":true,"readable":true,"jwtSecret":"set","iamCoreUrl":"unset","oathweaveIssuer":"set","removed":[],"runningJwtSecret":"match"}'
+contract() { # PINNED [ENVIRONMENT-PATCH]
+  answer_json=$(jq -nc --arg pinned "$1" --argjson environment "$ready" '{installed:true,release:"3.17.1",pinned:$pinned,running:true,mode:{set:false,value:""},fleet:null,environment:$environment,error:null}' | jq -c "${2:-.}")
 }
-contract 3.7.0 set '["IAM_TOKEN_ISSUER","HIVE_ROUTER_ADMIN_URL"]'
-check "$local_magnus"
+magnus_host='.components={magnus:{host:"fleet",envFile:"/srv/hive/config/magnus/server.env"}} | .hosts={control:{target:"local",directory:"/opt/hive"},fleet:{target:"local",directory:"/srv/hive"}}'
+contract 3.7.0 '.environment.removed=["IAM_TOKEN_ISSUER","HIVE_ROUTER_ADMIN_URL"]'
+HIVE_ROOT=$releases check "$magnus_host"
 [[ $status == 0 ]] || { cat "$temporary/output" >&2; fail 'A Magnus 3.7.0 ready for Magnus 4 was refused'; }
-grep -qx 'control magnus-agent-upgrade-readiness {"directory":"/opt/hive","magnusEnvironment":"/opt/hive/config/magnus.env","removedEnvironment":\["IAM_CORE_URL","IAM_TOKEN_ISSUER","IAM_TOKEN_AUDIENCE","HIVE_ROUTER_ADMIN_URL","HIVE_ROUTER_CA_PATH"\]}' "$calls" || { cat "$calls" >&2; fail 'The host was not asked for the removed settings'; }
-grep -q 'Magnus 4.0.0 no longer reads IAM_TOKEN_ISSUER, HIVE_ROUTER_ADMIN_URL; the upgrade removes them from config/magnus.env after its pre-change backup' "$temporary/output" || fail 'The removed settings were not named'
+grep -qx 'fleet magnus-agent-upgrade-readiness {"directory":"/srv/hive","magnusEnvironment":"/srv/hive/config/magnus/server.env","removedEnvironment":\["IAM_CORE_URL","IAM_TOKEN_ISSUER","IAM_TOKEN_AUDIENCE","HIVE_ROUTER_ADMIN_URL","HIVE_ROUTER_CA_PATH"\],"magnusStart":true}' "$calls" || { cat "$calls" >&2; fail 'The Magnus host was not asked for its configured envFile and the removed settings'; }
+grep -qF 'Magnus 4.0.0 no longer reads IAM_TOKEN_ISSUER, HIVE_ROUTER_ADMIN_URL; the upgrade removes them from /srv/hive/config/magnus/server.env after its pre-change backup' "$temporary/output" || fail 'The removed settings were not named'
 grep -q 'runs no standalone Magnus console (HiveXUI is its console), so it holds no control-node credentials' "$temporary/output" || fail 'The console credential check was not explained'
-contract 3.9.1 set
+contract 3.9.1
 check "$local_magnus"
 [[ $status == 0 ]] && ! grep -q 'no longer reads' "$temporary/output" || fail 'A later Magnus 3 without removed settings was refused or named some'
-# Older than 3.7.0: refused, naming the signed suite release that pins 3.7.0 as the step to take first.
-for pinned in 3.6.0 3.1.5; do
-  contract "$pinned" set
-  check "$local_magnus"
+# Older than 3.7.0, or a prerelease of it: refused, naming the newest release pinning 3.7.0 that
+# the release being installed does not withdraw (3.17.1, not 3.17.0, nor the withdrawn 3.17.2).
+for pinned in 3.6.0 3.1.5 3.7.0-rc.1; do
+  contract "$pinned"
+  HIVE_ROOT=$releases check "$local_magnus"
   [[ $status != 0 ]] || fail "Magnus $pinned was moved to Magnus 4"
-  grep -qF "Magnus $pinned cannot move to 4.0.0 directly: Magnus 4.0.0 upgrades from Magnus 3.7.0 only. Upgrade to suite 3.17.0, a suite release that pins Magnus 3.7.0, first" "$temporary/output" || { cat "$temporary/output" >&2; fail "The refusal of Magnus $pinned does not name the step to take first"; }
-  grep -q 'Nothing was changed' "$temporary/output" || fail 'The refusal does not say nothing changed'
+  grep -qF "Magnus $pinned cannot move to 4.0.0 directly: Magnus 4.0.0 moves from Magnus 3.7.0 or later only. Upgrade to suite 3.17.1 first (it pins Magnus 3.7.0), then to 9.9.9. Nothing was changed" "$temporary/output" || { cat "$temporary/output" >&2; fail "The refusal of Magnus $pinned does not name the step to take first"; }
 done
+mkdir -p "$temporary/empty/releases"
+contract 3.6.0
+HIVE_ROOT=$temporary/empty check "$local_magnus"
+[[ $status != 0 ]] && grep -qF 'Upgrade to a suite release that pins Magnus 3.7.0 first, then to 9.9.9' "$temporary/output" || fail 'Without a signed release to name, the refusal does not say what to look for'
 # A Magnus 2.x fleet is refused by the contract first, whatever its node keys.
-answer '.pinned="2.10.2" | .fleet.version="2.10.2" | .environment={jwtSecret:"set",removed:[]}'
+answer ".pinned=\"2.10.2\" | .fleet.version=\"2.10.2\" | .environment=$ready"
 check "$local_magnus"
 [[ $status != 0 ]] && grep -q 'Magnus 2.10.2 cannot move to 4.0.0 directly' "$temporary/output" || fail 'A Magnus 2 fleet was moved to Magnus 4'
-# JWT_SECRET missing, short or unreadable: refused before anything changes.
-for jwt in missing short unknown; do
-  contract 3.7.0 "$jwt"
+# Each environment Magnus 4 cannot start from refuses before the plan, and says what to do.
+for case in \
+  '.environment.present=false|missing on its host' \
+  '.environment={present:true,readable:false,removed:[]}|cannot be read as Docker Compose reads it' \
+  '.environment.iamCoreUrl="set"|IAM_CORE_URL is set in /opt/hive/config/magnus.env: this Magnus uses the external IAM mode' \
+  '.environment.oathweaveIssuer="missing"|OATHWEAVE_ISSUER is not set' \
+  '.environment.jwtSecret="missing"|which has none' \
+  '.environment.jwtSecret="short"|which has a shorter one' \
+  '.environment.jwtSecret="reused"|same value as another Magnus secret' \
+  '.environment.runningJwtSecret="differs"|differs from the one the running Magnus holds' \
+  '.environment.runningJwtSecret="unavailable"|could not be compared' \
+  'del(.environment.runningJwtSecret)|could not be compared'; do
+  contract 3.7.0 "${case%%|*}"
   check "$local_magnus"
-  [[ $status != 0 ]] && grep -q 'JWT_SECRET' "$temporary/output" && grep -q 'othing was changed' "$temporary/output" || { cat "$temporary/output" >&2; fail "A JWT_SECRET that is $jwt was accepted"; }
+  [[ $status != 0 ]] && grep -qF "${case#*|}" "$temporary/output" && grep -q 'othing was changed' "$temporary/output" || { cat "$temporary/output" >&2; fail "An environment Magnus 4 cannot start from was accepted: ${case%%|*}"; }
 done
+# A rollback is also the way back from a Magnus that did not start: there, a running Magnus that
+# cannot be compared only warns; everything else refuses as for an upgrade.
+contract 4.0.0 '.environment.runningJwtSecret="unavailable"'
+HIVE_OPERATION=rollback check "$local_magnus"
+[[ $status == 0 ]] && grep -q 'the rollback starts Magnus with the JWT_SECRET in that file' "$temporary/output" || fail 'A rollback was refused while Magnus was down'
+contract 3.6.0
+HIVE_OPERATION=rollback check "$local_magnus"
+[[ $status != 0 ]] || fail 'A rollback into Magnus 4 from Magnus 3.6.0 was accepted'
+# The controller runs the check for a rollback into a release with the contract, and never for a
+# rollback into one without it.
+grep -qF '[[ "$command" == rollback ]] && jq -e '"'"'.components.magnus.upgrade!=null'"'"' "$HIVE_MANIFEST"' "$ROOT/scripts/suite/controller.sh" || fail 'A rollback into Magnus 4 is not checked before the plan'
 # An unidentified running Magnus is refused; a new installation or Magnus added now is not checked.
-answer_json='{"installed":true,"release":"3.17.0","pinned":null,"running":true,"mode":{"set":false,"value":""},"fleet":null,"environment":{"jwtSecret":"set","removed":[]},"error":null}'
+contract '' '.pinned=null'
 check "$local_magnus"
 [[ $status != 0 ]] && grep -q 'could not be identified' "$temporary/output" || fail 'An unidentified Magnus was moved to Magnus 4'
-answer_json='{"installed":true,"release":"3.17.0","pinned":null,"running":false,"mode":{"set":false,"value":""},"fleet":null,"environment":{"jwtSecret":"missing","removed":[]},"error":null}'
+contract '' '.pinned=null | .running=false | .environment.jwtSecret="missing"'
 check "$local_magnus"
 [[ $status == 0 ]] || fail 'Magnus added by the upgrade was checked against the contract'
 # An external Magnus gets the 4.0.0 preparation as a warning, the console credential check included.
@@ -143,7 +184,7 @@ for expected in 'Magnus 4.0.0 upgrades from Magnus 3.7.0 only' 'magnus-ui creden
   grep -qF -- "$expected" "$temporary/output" || { cat "$temporary/output" >&2; fail "The external Magnus warning does not say: $expected"; }
 done
 jq -n '{components:{magnus:{version:"3.0.1"}}}' > "$HIVE_MANIFEST"
-printf 'Passed: the upgrade to a Magnus 4 release refuses a Magnus older than 3.7.0 or without JWT_SECRET, and names the settings it removes.\n'
+printf 'Passed: the upgrade or rollback into a Magnus 4 release refuses, before the plan, a Magnus or an environment Magnus 4 cannot start from, and names the settings it removes.\n'
 
 # The Magnus host's side: the active release, the mode in magnus.env and the fleet as Magnus 3
 # counts it, from a fixture of Magnus 2.10.2's API.
@@ -175,11 +216,11 @@ globalThis.fetch = async (url, init) => {
 };
 EOF
 # docker compose -f FILE exec -T magnus node --input-type=module -e SCRIPT, in a fixture container.
-printf '#!/usr/bin/env bash\n[[ "$1 $2 $4 $5 $6 $7 $8 $9" == "compose -f exec -T magnus node --input-type=module -e" ]] || exit 99\nexec env API_SECRET=obviously-fake-api-secret node --import "%s" --input-type=module -e "${10}"\n' "$temporary/fetch.mjs" > "$temporary/bin/docker"
+printf '#!/usr/bin/env bash\n[[ "$1 $2 $4 $5 $6 $7 $8 $9" == "compose -f exec -T magnus node --input-type=module -e" ]] || exit 99\nexec env API_SECRET=obviously-fake-api-secret JWT_SECRET="${FIXTURE_JWT:-}" node --import "%s" --input-type=module -e "${10}"\n' "$temporary/fetch.mjs" > "$temporary/bin/docker"
 chmod +x "$temporary/bin/docker"
 host_action() { # REQUEST-PATCH
   jq -nc --arg directory "$directory" --arg file "$directory/config/magnus.env" '{action:"magnus-agent-upgrade-readiness",magnusAgent:{directory:$directory,magnusEnvironment:$file}}' | jq -c "${1:-.}" |
-    PATH="$temporary/bin:$PATH" bash "$ROOT/scripts/suite/magnus-agent-host.sh"
+    PATH="$temporary/bin:$PATH" bash <(cat "$ROOT/scripts/suite/env-file-host.sh" "$ROOT/scripts/suite/magnus-environment-host.sh" "$ROOT/scripts/suite/magnus-agent-host.sh")
 }
 result=$(host_action)
 jq -e '.installed==true and .release=="3.8.1" and .pinned=="2.10.2" and .running==true and .mode=={set:true,value:"compat"} and .error==null' <<< "$result" >/dev/null || fail "The active release or mode was misread: $result"
@@ -197,19 +238,36 @@ result=$(FIXTURE_DOWN=1 host_action)
 jq -e '.mode=={set:false,value:""} and .fleet==null and (.error|startswith("Magnus refused its version: HTTP 500"))' <<< "$result" >/dev/null || fail "An unreachable Magnus was not reported: $result"
 printf '{"components":{"magnus":{"version":"3.0.0"}}}\n' > "$directory/releases/3.8.1/manifest"
 jq -e '.pinned=="3.0.0" and .fleet==null and .error==null' <<< "$(FIXTURE_DOWN=1 host_action)" >/dev/null || fail 'A Magnus 3 host was read'
-# Magnus 4: JWT_SECRET's state and the removed settings the file still assigns, names only.
+# Magnus 4: the configured envFile as Compose reads it (export, blanks, KEY: VALUE, CRLF, inline
+# comments, double-quoted escapes), the removed settings it assigns, and the running container's
+# JWT_SECRET compared by digest. Names and states only.
 printf '{"components":{"magnus":{"version":"3.7.0"}}}\n' > "$directory/releases/3.8.1/manifest"
-printf "API_SECRET=obviously-fake-api-secret\nJWT_SECRET='obviously-fake-jwt-secret-0123456789abcdef'\nIAM_TOKEN_ISSUER=https://identity.example.com\nHIVE_ROUTER_CA_PATH=\nMAGNUS_ROUTER_URL=https://router.example.com\nHIVE_ROUTER_URL=https://router.example.com\n" > "$directory/config/magnus.env"
+jwt=obviously-fake-jwt-secret-0123456789abcdef
+custom=$directory/config/magnus/server.env; mkdir -p "$(dirname -- "$custom")"
+printf "API_SECRET=obviously-fake-api-secret\nexport JWT_SECRET = \"%s\" # current\r\nOATHWEAVE_ISSUER: https://hive.example.com/api/oathweave\n  IAM_TOKEN_ISSUER = https://identity.example.com\nexport HIVE_ROUTER_CA_PATH:\nIAM_CORE_URL=\nMAGNUS_ROUTER_URL=https://router.example.com\n" "$jwt" > "$custom"
 removed='["IAM_CORE_URL","IAM_TOKEN_ISSUER","IAM_TOKEN_AUDIENCE","HIVE_ROUTER_ADMIN_URL","HIVE_ROUTER_CA_PATH"]'
-result=$(host_action ".magnusAgent.removedEnvironment=$removed")
-jq -e '.environment=={jwtSecret:"set",removed:["IAM_TOKEN_ISSUER","HIVE_ROUTER_CA_PATH"]} and .pinned=="3.7.0"' <<< "$result" >/dev/null || fail "The Magnus 4 settings were misread: $result"
+start() { FIXTURE_JWT=${FIXTURE_JWT-$jwt} host_action ".magnusAgent.magnusEnvironment=\"$custom\" | .magnusAgent.removedEnvironment=$removed | .magnusAgent.magnusStart=true${1:+ | $1}"; }
+result=$(start)
+jq -e '.environment=={present:true,readable:true,jwtSecret:"set",iamCoreUrl:"unset",oathweaveIssuer:"set",removed:["IAM_CORE_URL","IAM_TOKEN_ISSUER","HIVE_ROUTER_CA_PATH"],runningJwtSecret:"match"} and .pinned=="3.7.0"' <<< "$result" >/dev/null || fail "The Magnus 4 settings were misread: $result"
 ! grep -q 'obviously-fake\|identity.example.com' <<< "$result" || fail 'A setting value left the Magnus host'
-jq -e '.environment.removed==[]' <<< "$(host_action)" >/dev/null || fail 'Removed settings were reported without being asked for'
-printf "JWT_SECRET=too-short\n" >> "$directory/config/magnus.env"
-jq -e '.environment.jwtSecret=="short"' <<< "$(host_action)" >/dev/null || fail 'A short JWT_SECRET was not reported'
-printf 'API_SECRET=obviously-fake-api-secret\nJWT_SECRET=""\n' > "$directory/config/magnus.env"
-jq -e '.environment.jwtSecret=="missing"' <<< "$(host_action)" >/dev/null || fail 'An empty JWT_SECRET was not reported as missing'
+jq -e '.environment.runningJwtSecret=="differs"' <<< "$(FIXTURE_JWT=obviously-fake-jwt-secret-edited-0123456789 start)" >/dev/null || fail 'A JWT_SECRET edited without a restart was not reported'
+jq -e '(.environment|has("runningJwtSecret")|not) and .environment.removed==[]' <<< "$(host_action ".magnusAgent.magnusEnvironment=\"$custom\"")" >/dev/null || fail 'The running Magnus was compared or removed settings reported without being asked for'
+printf 'IAM_CORE_URL: https://identity.example.com\n' >> "$custom"
+jq -e '.environment.iamCoreUrl=="set"' <<< "$(start)" >/dev/null || fail 'A set IAM_CORE_URL in KEY: VALUE form was not reported'
+printf 'IAM_CORE_URL=\nJWT_SECRET=too-short\n' >> "$custom"
+jq -e '.environment.jwtSecret=="short" and .environment.iamCoreUrl=="unset"' <<< "$(start)" >/dev/null || fail 'A short JWT_SECRET was not reported'
+printf 'JWT_SECRET="obviously-fake-api-secret"\n' >> "$custom"
+jq -e '.environment.jwtSecret=="reused"' <<< "$(start)" >/dev/null || fail 'A JWT_SECRET reused from API_SECRET was not reported'
+printf "JWT_SECRET=''\nexport OATHWEAVE_ISSUER=\n" >> "$custom"
+jq -e '.environment.jwtSecret=="missing" and .environment.oathweaveIssuer=="missing"' <<< "$(start)" >/dev/null || fail 'An empty JWT_SECRET or OATHWEAVE_ISSUER was not reported as missing'
+for bad in 'BROKEN=${HOME}\n' 'BROKEN=a\0b\n' 'BROKEN=\xff\n'; do
+  cp "$custom" "$custom.saved"; printf "$bad" >> "$custom"
+  jq -e '.environment.readable==false and (.environment|has("jwtSecret")|not)' <<< "$(start 2>/dev/null)" >/dev/null || fail "An unreadable environment file was not reported: $bad"
+  mv "$custom.saved" "$custom"
+done
+jq -e '.environment.present==false' <<< "$(host_action '.magnusAgent.magnusEnvironment="/nonexistent/magnus.env"')" >/dev/null || fail 'A missing environment file was not reported'
 if host_action '.magnusAgent.removedEnvironment=["bad name"]' 2>/dev/null; then fail 'An invalid removed setting name was accepted'; fi
+if host_action '.magnusAgent.magnusEnvironment="relative/magnus.env"' 2>/dev/null; then fail 'A relative environment file was accepted'; fi
 printf '{"components":{"magnus":{"version":"3.0.0"}}}\n' > "$directory/releases/3.8.1/manifest"
 rm "$directory/receipt.json"; printf '{"services":{}}\n' > "$directory/compose.json"
 jq -e '.installed==false and .running==false and .fleet==null' <<< "$(host_action)" >/dev/null || fail 'A new installation was read'

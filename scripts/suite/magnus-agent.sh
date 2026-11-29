@@ -49,9 +49,9 @@ hive_magnus_agent_action() {
   if [[ "$host" == "${HIVE_AGENT_HOST:-}" && -n "${HIVE_AGENT_SUDO_FILE:-}" ]]; then HIVE_HOST_SUDO_FILE=$HIVE_AGENT_SUDO_FILE; fi
   target=$(jq -r --arg host "$host" '.hosts[$host].target' "$HIVE_CONFIG")
   if [[ "$root" == true && "$target" == local && $(id -u) != 0 ]]; then
-    HIVE_HOST_LOCAL_SUDO=true HIVE_HOST_ACTION=$action HIVE_MAGNUS_AGENT_INPUT=$request hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/magnus-agent-host.sh")"
+    HIVE_HOST_LOCAL_SUDO=true HIVE_HOST_ACTION=$action HIVE_MAGNUS_AGENT_INPUT=$request hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/env-file-host.sh" "$HIVE_ROOT/scripts/suite/magnus-environment-host.sh" "$HIVE_ROOT/scripts/suite/magnus-agent-host.sh")"
   else
-    HIVE_HOST_ACTION=$action HIVE_MAGNUS_AGENT_INPUT=$request hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/magnus-agent-host.sh")"
+    HIVE_HOST_ACTION=$action HIVE_MAGNUS_AGENT_INPUT=$request hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/env-file-host.sh" "$HIVE_ROOT/scripts/suite/magnus-environment-host.sh" "$HIVE_ROOT/scripts/suite/magnus-agent-host.sh")"
   fi
 }
 
@@ -459,13 +459,16 @@ hive_magnus_upgrade_blocker() { # CODE COUNT
   esac
 }
 
-# The signed releases in this checkout that pin Magnus VERSION, oldest first, comma-separated.
-hive_magnus_releases_pinning() { # VERSION
+# The newest signed release in this checkout that pins Magnus VERSION and that the release being
+# installed does not withdraw (its cumulative withdrawn list); empty when there is none.
+hive_magnus_release_pinning() { # VERSION
   local file
   for file in "$HIVE_ROOT"/releases/*.json; do
     [[ "$file" =~ /([0-9]+\.[0-9]+\.[0-9]+)\.json$ && -f "$file" ]] || continue
-    jq -e --arg version "$1" '.components.magnus.version==$version' "$file" >/dev/null 2>&1 && printf '%s\n' "${BASH_REMATCH[1]}"
-  done | sort -V | paste -sd, - | sed 's/,/, /g'
+    jq -e --arg version "$1" '.components.magnus.version==$version' "$file" >/dev/null 2>&1 || continue
+    jq -e --arg release "${BASH_REMATCH[1]}" 'any((.withdrawn // [])[]; .version==$release)' "$HIVE_MANIFEST" >/dev/null 2>&1 && continue
+    printf '%s\n' "${BASH_REMATCH[1]}"
+  done | sort -V | tail -n 1
 }
 
 # Before an upgrade to a release that pins Magnus 3.0.0 or later: a suite-managed Magnus that runs
@@ -480,7 +483,7 @@ hive_magnus_releases_pinning() { # VERSION
 # hold the JWT_SECRET that Magnus 4 always requires. An external Magnus is upgraded outside this
 # installation, so it only gets a warning.
 hive_magnus_upgrade_check() {
-  local host directory readiness target contract
+  local host directory readiness target contract environment
   hive_magnus_node_keys_only || return 0
   target=$(jq -r .components.magnus.version "$HIVE_MANIFEST")
   contract=$(jq -c '.components.magnus.upgrade // empty' "$HIVE_MANIFEST")
@@ -497,35 +500,56 @@ hive_magnus_upgrade_check() {
   fi
   host=$(jq -r .components.magnus.host "$HIVE_CONFIG")
   directory=$(jq -r --arg host "$host" '.hosts[$host].directory' "$HIVE_CONFIG")
-  readiness=$(hive_magnus_agent_action "$host" magnus-agent-upgrade-readiness "$(jq -nc --arg directory "$directory" --arg file "$directory/config/magnus.env" --argjson removed "$(hive_magnus_removed_environment)" \
-    '{directory:$directory,magnusEnvironment:$file}+(if ($removed|length)>0 then {removedEnvironment:$removed} else {} end)')") ||
+  environment=$(jq -r --arg directory "$directory" '.components.magnus.envFile // ($directory+"/config/magnus.env")' "$HIVE_CONFIG")
+  readiness=$(hive_magnus_agent_action "$host" magnus-agent-upgrade-readiness "$(jq -nc --arg directory "$directory" --arg file "$environment" --argjson removed "$(hive_magnus_removed_environment)" --argjson start "$([[ -n "$contract" ]] && printf true || printf false)" \
+    '{directory:$directory,magnusEnvironment:$file}+(if ($removed|length)>0 then {removedEnvironment:$removed} else {} end)+(if $start then {magnusStart:true} else {} end)')") ||
     hive_die "The running Magnus on $host could not be checked before the upgrade to Magnus $target; nothing was changed"
-  hive_magnus_upgrade_decide "$readiness"
+  HIVE_MAGNUS_ENVIRONMENT_FILE=$environment hive_magnus_upgrade_decide "$readiness"
 }
 
-# The release's Magnus upgrade contract (CONTRACT) against the Magnus host's READINESS: the running
-# Magnus is at least minUpgradeFrom, and its environment holds a JWT_SECRET of 32 characters or
-# more. The settings the contract removed are named: the upgrade removes them after its pre-change
-# backup. Refuses before anything changes.
+# The release's Magnus upgrade contract (CONTRACT) against the Magnus host's READINESS, before the
+# plan is confirmed. The running Magnus is at least minUpgradeFrom (a prerelease of it is not), and
+# its environment file reads as Docker Compose reads it and holds what Magnus 4 starts with: a
+# JWT_SECRET of 32 or more characters, distinct from the other purpose secrets and the one the
+# running container holds (an edit not applied yet would change at the upgrade), an
+# OATHWEAVE_ISSUER, and no IAM_CORE_URL (the external IAM mode is gone; Hive does not move an IAM
+# Magnus by deleting it). The other removed settings are named: the upgrade removes them after its
+# pre-change backup. The Magnus host repeats these checks before anything stops.
 hive_magnus_upgrade_contract_decide() { # READINESS CONTRACT CURRENT TARGET
-  local readiness=$1 contract=$2 current=$3 target=$4 floor releases jwt removed
+  local readiness=$1 contract=$2 current=$3 target=$4 floor release removed file=${HIVE_MAGNUS_ENVIRONMENT_FILE:-config/magnus.env}
   floor=$(jq -r .minUpgradeFrom <<< "$contract")
+  # The same floor rule as the Magnus host's (magnus-environment-host.sh, a controller runtime file).
+  declare -F hive_magnus_floor_met >/dev/null || source "$HIVE_ROOT/scripts/suite/magnus-environment-host.sh"
   if [[ -z "$current" ]]; then
-    hive_die "The Magnus that runs on this installation could not be identified (its active release names no Magnus version), and Magnus $target upgrades from Magnus $floor only. Repair the active release first; nothing was changed"
+    hive_die "The Magnus that runs on this installation could not be identified (its active release names no Magnus version), and Magnus $target moves from Magnus $floor or later only. Repair the active release first; nothing was changed"
   fi
-  if ! hive_magnus_version_at_least "$current" "$floor"; then
-    releases=$(hive_magnus_releases_pinning "$floor")
-    hive_die "Magnus $current cannot move to $target directly: Magnus $target upgrades from Magnus $floor only. Upgrade to ${releases:+suite $releases, }a suite release that pins Magnus $floor, first, then upgrade to $HIVE_VERSION. Nothing was changed"
+  if ! hive_magnus_floor_met "$current" "$floor"; then
+    release=$(hive_magnus_release_pinning "$floor")
+    if [[ -n "$release" ]]; then
+      hive_die "Magnus $current cannot move to $target directly: Magnus $target moves from Magnus $floor or later only. Upgrade to suite $release first (it pins Magnus $floor), then to $HIVE_VERSION. Nothing was changed"
+    fi
+    hive_die "Magnus $current cannot move to $target directly: Magnus $target moves from Magnus $floor or later only. Upgrade to a suite release that pins Magnus $floor first, then to $HIVE_VERSION. Nothing was changed"
   fi
-  jwt=$(jq -r '.environment.jwtSecret // "unknown"' <<< "$readiness")
-  case "$jwt" in
+  jq -e '.environment.present==true' <<< "$readiness" >/dev/null || hive_die "Magnus's environment file $file is missing on its host; Magnus $target cannot start without it. Nothing was changed"
+  jq -e '.environment.readable==true' <<< "$readiness" >/dev/null || hive_die "Magnus's environment file $file cannot be read as Docker Compose reads it (the Magnus host names the lines). Fix it by hand, then repeat. Nothing was changed"
+  [[ $(jq -r .environment.iamCoreUrl <<< "$readiness") != set ]] || hive_die "IAM_CORE_URL is set in $file: this Magnus uses the external IAM mode, which Magnus $target removed, and it would refuse to start. Move it to Oathweave mode first (OATHWEAVE_ISSUER, OATHWEAVE_JWKS_URL, OATHWEAVE_USERINFO_URL, MAGNUS_OATHWEAVE_IDENTITIES_JSON), then remove IAM_CORE_URL, restart Magnus on the current release and repeat. Nothing was changed"
+  [[ $(jq -r .environment.oathweaveIssuer <<< "$readiness") == set ]] || hive_die "OATHWEAVE_ISSUER is not set in $file, so this Magnus does not run in Oathweave mode, the only sign-in mode Magnus $target has. Set it up (see deployment/FULL.md) and repeat. Nothing was changed"
+  case $(jq -r .environment.jwtSecret <<< "$readiness") in
     set) ;;
-    missing|short) hive_die "Magnus $target always requires JWT_SECRET, at least 32 characters, but config/magnus.env $([[ "$jwt" == missing ]] && printf 'sets none' || printf 'sets a shorter one'). Set a dedicated random value there (for example openssl rand -hex 32) and restart Magnus on the current release, then repeat the upgrade. Nothing was changed";;
-    *) hive_die "config/magnus.env could not be checked for the JWT_SECRET that Magnus $target always requires; nothing was changed";;
+    reused) hive_die "JWT_SECRET in $file has the same value as another Magnus secret; Magnus $target requires it distinct. Set a dedicated random value (for example openssl rand -hex 32), restart Magnus on the current release, then repeat. Nothing was changed";;
+    *) hive_die "Magnus $target always requires a JWT_SECRET of at least 32 characters in $file, which has $([[ $(jq -r .environment.jwtSecret <<< "$readiness") == short ]] && printf 'a shorter one' || printf 'none'). Set a dedicated random value (for example openssl rand -hex 32), restart Magnus on the current release, then repeat. Nothing was changed";;
+  esac
+  case $(jq -r '.environment.runningJwtSecret // "unavailable"' <<< "$readiness") in
+    match) ;;
+    differs) hive_die "JWT_SECRET in $file differs from the one the running Magnus holds: it was changed without a restart and would change at the upgrade. Restart Magnus on the current release (or put the running value back), then repeat. Nothing was changed";;
+    # A rollback is also the way back from a Magnus that did not start, so it only warns.
+    *) if [[ "${HIVE_OPERATION:-upgrade}" == rollback ]]; then
+         printf 'Magnus %s: the running Magnus could not be compared with %s; the rollback starts Magnus with the JWT_SECRET in that file.\n' "$target" "$file" >&2
+       else hive_die "The running Magnus could not be compared with $file before its move to $target. Start Magnus on the current release, then repeat. Nothing was changed"; fi;;
   esac
   removed=$(jq -r '(.environment.removed // [])|join(", ")' <<< "$readiness")
   if [[ -n "$removed" ]]; then
-    printf 'Magnus settings: Magnus %s no longer reads %s; the upgrade removes them from config/magnus.env after its pre-change backup, which keeps the old file.\n' "$target" "$removed" >&2
+    printf 'Magnus settings: Magnus %s no longer reads %s; the upgrade removes them from %s after its pre-change backup, which keeps the old file.\n' "$target" "$removed" "$file" >&2
   fi
   printf 'Magnus %s: the running Magnus %s may move to it. This installation runs no standalone Magnus console (HiveXUI is its console), so it holds no control-node credentials for magnus-ui credentials --check; a console you run yourself against this Magnus follows the Magnus %s upgrade notes.\n' "$target" "$current" "$target" >&2
 }

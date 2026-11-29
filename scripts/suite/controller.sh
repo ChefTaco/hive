@@ -86,7 +86,7 @@ hive_runtime_files() {
     scripts/suite/skills-integration.sh scripts/suite/skills-integration-host.sh scripts/suite/skills-preparation-host.sh \
     scripts/suite/adapters.sh scripts/suite/native-initialization-host.sh scripts/suite/adapters-host.sh scripts/suite/inference-registration.sh \
     scripts/suite/public-runtime.sh scripts/suite/preflight-host.sh scripts/suite/initialize.sh \
-    scripts/suite/initialize-host.sh scripts/suite/initialize-full-host.sh scripts/suite/env-file-host.sh scripts/suite/initialize-migrations-host.sh scripts/suite/integrity-host.sh scripts/suite/input-artifacts-host.sh scripts/suite/check-data.mjs \
+    scripts/suite/initialize-host.sh scripts/suite/initialize-full-host.sh scripts/suite/env-file-host.sh scripts/suite/magnus-environment-host.sh scripts/suite/initialize-migrations-host.sh scripts/suite/integrity-host.sh scripts/suite/input-artifacts-host.sh scripts/suite/check-data.mjs \
     scripts/suite/snapshot-host.sh scripts/suite/snapshot-data.mjs scripts/suite/native-backup-host.sh scripts/suite/native-backup-coordinator.mjs scripts/suite/restore-recovery-host.sh \
     scripts/suite/registry.sh scripts/suite/registry-host.sh \
     scripts/suite/memory-credential.sh scripts/suite/memory-credential-host.sh \
@@ -1348,9 +1348,9 @@ hive_main() {
   esac
   hive_need openssl; hive_need sha256sum; hive_manifest
   # Before the plan is confirmed and before anything changes: a Magnus 2.x that the pinned Magnus 3
-  # would refuse to start on, or a Magnus older than the pinned Magnus 4 upgrades from, stops the
-  # upgrade here.
-  if [[ "$command" == upgrade ]]; then hive_magnus_upgrade_check; fi
+  # would refuse to start on stops the upgrade here, and a Magnus or an environment that the pinned
+  # Magnus 4 cannot start from (its upgrade contract) stops an upgrade or a rollback into it.
+  if [[ "$command" == upgrade ]] || { [[ "$command" == rollback ]] && jq -e '.components.magnus.upgrade!=null' "$HIVE_MANIFEST" >/dev/null 2>&1; }; then hive_magnus_upgrade_check; fi
   hive_plan
   if [[ "$confirmed" != true ]]; then
     [[ "$interactive" == true && -t 0 ]] || hive_die 'Applying changes requires --yes or interactive confirmation'
