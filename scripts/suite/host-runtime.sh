@@ -459,6 +459,11 @@ case "$action" in
     [[ "$archive" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,95}$ ]] || die 'A backup ID is required'
     backup="$directory/backups/$archive"
     if [[ -e "$backup" ]]; then verify_archive; exit 0; fi
+    # This transaction already took this archive: retaking it now would archive what the first
+    # attempt changed since, beside the earlier release.
+    if jq -e --arg plan "$plan" --arg archive "$archive" '.plan==$plan and .archive==$archive' "$transaction" >/dev/null 2>&1; then
+      die "The pre-change backup $archive that this transaction took is missing from $directory/backups. Restore it there (backups import), or review the held change before starting another; it is not taken again from the changed state"
+    fi
     adapter_snapshot_profiles
     native_capture="$directory/native-capture.$plan.$archive"
     native_members=()

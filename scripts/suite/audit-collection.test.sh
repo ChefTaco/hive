@@ -112,7 +112,18 @@ jq -n '{schema:1,id:"edge",allowedSources:["tailscale"]}' > "$cfg/.credentials/c
 jq -n --arg d "$cfg" '{schema:1,phase:"complete",files:{($d+"/oathweave.env"):"stale",($d+"/cindertrace.env"):"stale",($d+"/hivemem.env"):"stale"}}' > "$cfg/.initializer/receipt.json"
 cp "$cfg/emberpath.env" "$temporary/emberpath.before"
 
-( hive_audit_collection_releases() { printf '%s\n' "$released"; }; hive_audit_collection_provision ) > "$temporary/provision.log" 2>&1 || { cat "$temporary/provision.log" >&2; fail 'Provisioning failed'; }
+# Every jq, openssl, sha256sum and cat command line is recorded: no secret may appear in one.
+mkdir -p "$temporary/argv-bin"
+for tool in jq openssl sha256sum cat; do
+  printf '#!/usr/bin/env bash\nprintf "%%s\\0" "$0" "$@" >> %q\nexec %q "$@"\n' "$temporary/argv.log" "$(command -v "$tool")" > "$temporary/argv-bin/$tool"
+  chmod 700 "$temporary/argv-bin/$tool"
+done
+( PATH="$temporary/argv-bin:$PATH"; hive_audit_collection_releases() { printf '%s\n' "$released"; }; hive_audit_collection_provision ) > "$temporary/provision.log" 2>&1 || { cat "$temporary/provision.log" >&2; fail 'Provisioning failed'; }
+[[ -s "$temporary/argv.log" ]] || fail 'The command lines were not recorded'
+while IFS= read -r secret_file; do
+  if grep -qaF "$(cat "$secret_file")" "$temporary/argv.log"; then fail "The secret in ${secret_file##*/} appeared in a command line"; fi
+done < <(find "$cfg/.credentials" -type f ! -name '*.json')
+if grep -qaF 'fake-studio-client-secret-0123456789abcdef' "$temporary/argv.log"; then fail 'An existing client secret appeared in a command line'; fi
 for product in hivemem hiveskills ardentstudio embermend; do
   secret_file="$cfg/.credentials/cindertrace-audit-$product"
   [[ $(cat "$secret_file") =~ ^[0-9a-f]{64}$ && $(stat -c %a "$secret_file") == 600 ]] || fail "The $product client secret is not a protected strong secret"
@@ -161,13 +172,15 @@ before=$(snapshot)
 [[ $(snapshot) == "$before" ]] || fail 'A repeat rewrote a file'
 # A run interrupted after a file moved but before it was recorded left its pending marker: the next
 # run records exactly those bytes; without the marker a differing record is a hand edit and stays.
-marker() { printf '%s/.initializer/.pending-%s' "$cfg" "$(printf '%s' "$1" | sha256sum | cut -c1-32)"; }
+marker() { mkdir -p -m 700 "$cfg/../.pending-records"; printf '%s/../.pending-records/%s' "$cfg" "$(printf '%s' "$1" | sha256sum | cut -c1-32)"; }
 jq --arg path "$cfg/oathweave.env" '.files[$path]="stale"' "$cfg/.initializer/receipt.json" > "$temporary/receipt" && mv "$temporary/receipt" "$cfg/.initializer/receipt.json"
 ( hive_audit_collection_releases() { printf '%s\n' "$released"; }; hive_audit_collection_provision ) > /dev/null 2>&1 || fail 'A run beside a hand edit failed'
 jq -e --arg path "$cfg/oathweave.env" '.files[$path]=="stale"' "$cfg/.initializer/receipt.json" >/dev/null || fail 'A hand edit was recorded'
 sha256sum "$cfg/oathweave.env" | cut -d ' ' -f1 > "$(marker "$cfg/oathweave.env")"
 ( hive_audit_collection_releases() { printf '%s\n' "$released"; }; hive_audit_collection_provision ) > /dev/null 2>&1 || fail 'The rerun after an interruption failed'
 jq -e --arg path "$cfg/oathweave.env" --arg sha "$(sha256sum "$cfg/oathweave.env" | cut -d ' ' -f1)" '.files[$path]==$sha' "$cfg/.initializer/receipt.json" >/dev/null && [[ ! -e "$(marker "$cfg/oathweave.env")" ]] || fail 'The interrupted change was not recorded'
+# Pending markers live outside config/, so a leftover one never changes the configuration digest.
+[[ -z $(find "$cfg" -name '.pending-*' -print -quit) ]] || fail 'A pending marker was written inside config/'
 # A configuration whose Oathweave secrets were rewritten gets the same secrets back.
 secret=$(cat "$cfg/.credentials/cindertrace-audit-hivemem")
 sed -i '/^IAM_MACHINE_CLIENT_SECRETS=/d' "$cfg/oathweave.env"

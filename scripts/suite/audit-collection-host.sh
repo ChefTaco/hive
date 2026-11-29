@@ -45,7 +45,8 @@ get() {
 # step wrote are recorded: before it moves a file into place it notes the new file's SHA-256 in a
 # pending marker, and an interrupted run's next attempt records the file only while it still has
 # exactly those bytes. A hand edit is never recorded, so the fingerprint checks still see it.
-pending_marker() { printf '%s/.initializer/.pending-%s\n' "$config" "$(printf '%s' "$1" | sha256sum | cut -c1-32)"; }
+# Kept outside config/, so a leftover one never changes the configuration a restore compares.
+pending_marker() { printf '%s/.pending-records/%s\n' "$directory" "$(printf '%s' "$1" | sha256sum | cut -c1-32)"; }
 record_receipt() {
   local file=$1 receipt="$config/.initializer/receipt.json" sha
   [[ -f "$receipt" && ! -L "$receipt" ]] || return 0
@@ -64,19 +65,25 @@ resume_receipt() { # FILE
 }
 changed=()
 update() {
-  local file=$1 wanted=$2 current='{}' key changes keys temporary
+  local file=$1 wanted=$2 current changes keys temporary
   resume_receipt "$file"
-  while IFS= read -r key; do
-    current=$(jq -c --arg key "$key" --arg value "$(get "$file" "$key")" '.+{($key):$value}' <<< "$current")
-  done < <(jq -r 'keys[]' <<< "$wanted")
-  changes=$(jq -c --argjson current "$current" 'with_entries(select(.value!=$current[.key]))' <<< "$wanted")
+  # Current and wanted values travel on standard input or are read from the file, never in a
+  # command line, where any account could read the client secrets.
+  current=$(printf '%s' "$wanted" | jq -c --rawfile env "$file" --arg sq "'" '
+    ($env|split("\n")) as $lines | with_entries(.key as $key | .value=([$lines[]|select(startswith($key+"="))|.[($key|length)+1:]|
+      if length>1 and ((startswith("\"") and endswith("\"")) or (startswith($sq) and endswith($sq))) then .[1:-1] else . end]|last // ""))')
+  changes=$(printf '%s\n%s\n' "$wanted" "$current" | jq -cs '.[1] as $current | .[0]|with_entries(select(.value!=$current[.key]))')
   [[ "$changes" != '{}' ]] || return 0
   jq -e --arg sq "'" 'all(to_entries[]; (.key|test("^[A-Z][A-Z0-9_]*$")) and (.value|type)=="string" and (.value|contains($sq)|not) and (.value|test("[\n\r]")|not))' <<< "$changes" >/dev/null || die 'A value cannot be represented in an environment file'
   keys=$(jq -r 'keys|join("|")' <<< "$changes")
   temporary=$(mktemp "$config/.audit-collection.XXXXXX")
   { grep -vE "^($keys)=" -- "$file" || true; jq -r --arg sq "'" 'to_entries[]|.key+"="+$sq+.value+$sq' <<< "$changes"; } > "$temporary"
   chown --reference="$file" -- "$temporary"; chmod 600 -- "$temporary"; sync -f "$temporary"
-  if [[ -f "$config/.initializer/receipt.json" ]]; then sha256sum -- "$temporary" | cut -d ' ' -f1 > "$(pending_marker "$file")"; fi
+  if [[ -f "$config/.initializer/receipt.json" ]]; then
+    [[ ! -L "$directory/.pending-records" ]] || die 'Unsafe pending record directory'
+    install -d -m 700 -- "$directory/.pending-records"
+    sha256sum -- "$temporary" | cut -d ' ' -f1 > "$(pending_marker "$file")"
+  fi
   mv -T -- "$temporary" "$file"
   record_receipt "$file"; rm -f -- "$(pending_marker "$file")"
   changed+=("${file##*/}")
@@ -116,7 +123,7 @@ identity() {
     policies=$(jq -c --arg client "$client" --arg name "$name" '.+{($client):{audience:$name,permissions:[$name+":audit:read"],lifetimeSeconds:300,rotationOwner:"hive-suite"}}' <<< "$policies")
     secrets=$(jq -c --arg client "$client" --rawfile secret "$config/.credentials/$client" '.+{($client):($secret|rtrimstr("\n"))}' <<< "$secrets")
   done < <(jq -r '.[]' <<< "$list")
-  update "$oath" "$(jq -nc --argjson policies "$policies" --argjson secrets "$secrets" '{IAM_MACHINE_CLIENT_POLICIES:($policies|tojson),IAM_MACHINE_CLIENT_SECRETS:($secrets|tojson)}')"
+  update "$oath" "$(printf '%s\n%s\n' "$policies" "$secrets" | jq -cs '{IAM_MACHINE_CLIENT_POLICIES:(.[0]|tojson),IAM_MACHINE_CLIENT_SECRETS:(.[1]|tojson)}')"
   issuer=$(get "$oath" JWT_ISSUER); [[ -n "$issuer" ]] || issuer=hive-iam
   jq -nc --arg issuer "$issuer" '{issuer:$issuer,changed:$ARGS.positional}' --args "${changed[@]}"
 }
@@ -217,10 +224,11 @@ collector() {
     credentials=$(jq -c --arg id "$collector" --rawfile secret "$store/$collector" '.[$id].secret=($secret|rtrimstr("\n"))' <<< "$credentials")
   done < <(jq -r '.[].id' <<< "$all")
   enabled=false; [[ $(jq length <<< "$all") == 0 ]] || enabled=true
-  settings=$(jq -c --arg token "$token" --arg api "$api" --arg id "$collector_id" --arg enabled "$enabled" --argjson credentials "$credentials" '{
+  # The collector credentials (secrets) travel on standard input with the sources.
+  settings=$(printf '%s\n%s\n' "$sources" "$credentials" | jq -cs --arg token "$token" --arg api "$api" --arg id "$collector_id" --arg enabled "$enabled" '.[1] as $credentials | .[0] | {
     SECURITY_INGEST_ENABLED:$enabled,SECURITY_FUSION_COLLECTOR_CREDENTIALS_JSON:($credentials|tojson),
     CINDERTRACE_API_URL:$api,SECURITY_FUSION_COLLECTOR_ID:$id,SECURITY_COLLECTOR_AUDIT_OATHWEAVE_URL:$token,
-    SECURITY_COLLECTOR_AUDIT_SOURCES_JSON:(map({source,url,audience:.source,scope:(.source+":audit:read"),clientId:("cindertrace-audit-"+.source),clientSecretFile:("/config/audit-clients/cindertrace-audit-"+.source)})|tojson)}' <<< "$sources")
+    SECURITY_COLLECTOR_AUDIT_SOURCES_JSON:(map({source,url,audience:.source,scope:(.source+":audit:read"),clientId:("cindertrace-audit-"+.source),clientSecretFile:("/config/audit-clients/cindertrace-audit-"+.source)})|tojson)}')
   update "$environment" "$settings"
   jq -nc '{changed:$ARGS.positional}' --args "${changed[@]}"
 }

@@ -40,7 +40,8 @@ get() {
 # step wrote are recorded: before it moves a file into place it notes the new file's SHA-256 in a
 # pending marker, and an interrupted run's next attempt records the file only while it still has
 # exactly those bytes. A hand edit is never recorded, so the fingerprint checks still see it.
-pending_marker() { printf '%s/.initializer/.pending-%s\n' "$config" "$(printf '%s' "$1" | sha256sum | cut -c1-32)"; }
+# Kept outside config/, so a leftover one never changes the configuration a restore compares.
+pending_marker() { printf '%s/.pending-records/%s\n' "$directory" "$(printf '%s' "$1" | sha256sum | cut -c1-32)"; }
 record_receipt() {
   local file=$1 receipt="$config/.initializer/receipt.json" sha
   [[ -f "$receipt" && ! -L "$receipt" ]] || return 0
@@ -73,7 +74,11 @@ update() {
   temporary=$(mktemp "${file%/*}/.security-inventory.XXXXXX")
   { grep -vE "^($keys)=" -- "$file" || true; jq -r --arg sq "'" 'to_entries[]|.key+"="+$sq+.value+$sq' <<< "$changes"; } > "$temporary"
   chown --reference="$file" -- "$temporary"; chmod 600 -- "$temporary"; sync -f "$temporary"
-  if [[ -f "$config/.initializer/receipt.json" ]]; then sha256sum -- "$temporary" | cut -d ' ' -f1 > "$(pending_marker "$file")"; fi
+  if [[ -f "$config/.initializer/receipt.json" ]]; then
+    [[ ! -L "$directory/.pending-records" ]] || die 'Unsafe pending record directory'
+    install -d -m 700 -- "$directory/.pending-records"
+    sha256sum -- "$temporary" | cut -d ' ' -f1 > "$(pending_marker "$file")"
+  fi
   mv -T -- "$temporary" "$file"
   record_receipt "$file"; rm -f -- "$(pending_marker "$file")"
   changed+=("${file#"$config"/}")
