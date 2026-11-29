@@ -454,6 +454,19 @@ first, on the stopped store, after a backup.
 data and the credential settings from before the rename, so they stay consistent. A code-only
 rollback keeps the renamed data, which older HiveMem versions read, and the re-linked settings.
 
+## Suite 3.18.2: the HiveSkills executor through Oathweave
+
+3.18.2 pins exactly the products of 3.18.1; only the controller changes, and nothing needs
+`--allow-migrations`.
+
+- **From 3.18.0 or 3.18.1:** upgrade as usual. A code-only `rollback` to either works.
+- **From 3.17.1:** the steps of [Suite 3.18.0](#suite-3180-magnus-400) apply with `--release 3.18.2`
+  (install the 4.0.0 Magnus host agent first).
+- **Optional, afterwards:** move HiveSkills's Magnus executor to its Oathweave client with
+  `./hive.sh skills-executor migrate`; see
+  [HiveSkills's Magnus executor through Oathweave](#hiveskillss-magnus-executor-through-oathweave-from-3182).
+  An installation set up fresh from 3.17.0 on already uses the client.
+
 ## Suite 3.18.1: certificate refresh after the native files are retired
 
 3.18.1 pins exactly the products of 3.18.0; only the controller changes, and nothing needs
