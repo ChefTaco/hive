@@ -941,7 +941,8 @@ any fleet host, with `--ssh-config FILE` and `--sudo-password-file FILE` as that
 
 #### Node keys
 
-**Current releases.** Every suite release from 3.9.0 pins Magnus 3, which accepts node keys only:
+**Current releases.** Every suite release from 3.9.0 pins Magnus 3 or later (3.18.0 and later pin
+Magnus 4), which accepts node keys only:
 a new agent, or an existing agent without a key, is enrolled with a one-time token; an agent with
 a key keeps it; no fleet-wide node secret is generated or written. The rest of this section also
 describes releases that pin Magnus 2.10.x, for installations still upgrading from them.

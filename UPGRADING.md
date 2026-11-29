@@ -424,7 +424,7 @@ rollback keeps the renamed data, which older HiveMem versions read, and the re-l
 ## Suite 3.17.1: environment values as Docker Compose reads them
 
 3.17.1 pins exactly the products of 3.17.0; only the controller changes. **Upgrade to 3.17.1, not
-3.17.0.** 3.17.0 is withdrawn with a warning: its upgrade refuses an environment value written
+3.17.0.** 3.17.0 is withdrawn, with a warning in 3.17.1 and with `refuse` from 3.18.0: its upgrade refuses an environment value written
 double-quoted and escaped, the form administrator access publication (`hive.sh admin-access`,
 since 3.11.0) writes JSON in, such as
 
@@ -475,6 +475,10 @@ cannot read that way, is named, and nothing is stopped or changed: fix it by han
 `configurationRevision`, and repeat.
 
 ## Suite 3.17.0: HiveSkills format 6, Cindertrace's Magnus inventory and Embermend `jobs:recover`
+
+Suite 3.17.0 is withdrawn (refused from 3.18.0); upgrade to
+[3.17.1](#suite-3171-environment-values-as-docker-compose-reads-them) instead, which pins the same
+products. The steps below apply with `--release 3.17.1`.
 
 3.17.0 pins Hive Registry 1.6.1 (image 2.0.15), Oathweave 2.9.0, HiveSkills 1.12.0, HiveXUI
 0.17.0, Magnus 3.7.0 (server, fleet gateway and host agent), Cindertrace 0.12.0, ChatterMost
