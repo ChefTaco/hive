@@ -23,15 +23,25 @@ All notable changes to this project are documented in this file. The format is b
     - the identity leaf from the native CA when under 7 days remain, with the same subject, names
       and key, for 30 days.
 
-    Each replaced file is backed up first to `migration/tls-backups/<time>/`. The ingress restarts
-    only when a file changed. A failure while installing the files, during the restart or in the
-    served check of a renewed certificate restores the previous files. It refuses before any
-    change when a copy, the native CA or the CA's issuance of the identity leaf is missing, while a
-    suite transaction is held, or while another controller command runs.
+    Each replaced file is backed up first to `migration/tls-backups/<time>/`, keeping the five
+    newest and none older than 90 days, and flushed to disk before it is renamed. The ingress
+    restarts only when a file changed, or once when a port serves another certificate than its
+    current copy. A failure while installing the files, during the restart or in the served check
+    of a renewed certificate restores the previous files. A run that stops part-way leaves
+    `migration/tls-pending.json`, and the next run finishes it (all files written) or restores its
+    backup (not all written). `tailscale cert` gets `--min-validity` where supported. A cached
+    certificate from an older `tailscale`, or a failing `tailscale status`, is a warning (exit 0
+    while the served check passes). The identity leaf is checked again just before the served
+    check. It refuses before any change when a copy, the native CA or the CA's issuance of the
+    identity leaf is missing, or when the record no longer matches the configuration (with how to
+    recover). Not yet covered on a retired installation: regenerating the ingress route and
+    listener files, and `migrate-native verify`.
 - `migrate-native tls-refresh` now checks every served certificate after the restart, in both
-  states. Each one must be the installed one, have at least 7 days left, be valid for the
-  installation's host name and chain to a trusted root, or be the pinned self-signed certificate.
-  It prints the result as one JSON line.
+  states. Each one must be the installed one, have at least 7 days left and chain to a trusted root,
+  or be the pinned self-signed certificate. It must be valid for the origin's name; only a port
+  that does not serve the console pair or the identity leaf, and whose certificate lacks the name,
+  is checked for the short host name. It holds `controller.lock` and refuses beside a held suite
+  transaction in both states. It prints the result, with any warnings, as one JSON line.
 
 ## [3.18.0] - 2026-11-29
 

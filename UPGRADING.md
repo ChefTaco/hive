@@ -48,8 +48,17 @@ own copies in `<directory>/config/ingress/native` (see
   retired: schedule `migrate-native tls-refresh` weekly from this release's checkout instead.
   It restarts the ingress only when something changed. Each run now checks every served
   certificate and fails when one has under 7 days left, so keep its failures visible to you.
-- While the native files are present, nothing changes, except that each run also writes
-  `migration/native-tls.json` and checks the served certificates.
+- While the native files are present, the copies and the restart work as before. Each run now
+  also does three things:
+  - writes `migration/native-tls.json`;
+  - checks the served certificates;
+  - holds `controller.lock`, so it refuses while another controller command or an unfinished
+    suite transaction is in progress.
+- A run that stopped part-way leaves `migration/tls-pending.json`. The next run finishes or undoes
+  it on its own; do not remove the file by hand.
+- Read the `warnings` field of the result (also in the log). A cached Tailscale certificate, a
+  stopped tailscaled or a certificate Hive cannot renew is reported there, without failing the run
+  while every served certificate has more than 7 days left.
 
 ## Magnus 4.0.0 (from 3.18.0)
 

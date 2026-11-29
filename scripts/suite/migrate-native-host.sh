@@ -1033,7 +1033,7 @@ record_native_tls() {
 tls_source_state() {
   local files file present=0 missing=()
   if [[ -f "$tls_record" ]]; then
-    files=$(jq -er 'select(.schema==1)|.nativeFiles[]' "$tls_record") || die "The certificate record ${tls_record#"$directory/"} is unreadable; review it"
+    files=$(jq -er 'select(.schema==1)|.nativeFiles[]' "$tls_record") || die "The certificate record ${tls_record#"$directory/"} is unreadable. Check it; if it is stale, remove it and run tls-refresh again: without it, the native environment files and the configuration decide"
   else
     files=$(printf '%s\n' /opt/hive-router/shared/.env /opt/hive-iam/.env /opt/hivemem/.env)
   fi
@@ -1050,7 +1050,7 @@ retired_listeners() {
   configured=$(jq -ce '.console.httpsPort as $console | select($console!=null) | ([{port:$console,component:"ingress",upstream:null}]+[.console.nativeListeners[]|{port,component}])|sort_by(.port)' <<< "$input") || die 'The configuration names no console.httpsPort'
   if [[ -f "$tls_record" ]]; then
     jq -e --argjson configured "$configured" '(.listeners|map(.port)|sort)==($configured|map(.port))' "$tls_record" >/dev/null ||
-      die 'The certificate record lists other ports than console.httpsPort and console.nativeListeners; review the configuration'
+      die "The certificate record ${tls_record#"$directory/"} lists other ports than console.httpsPort and console.nativeListeners. If the configuration is right, check the record, remove it and run tls-refresh again: without it, the configuration decides"
     jq -c '.listeners|sort_by(.port)' "$tls_record"
   else
     printf '%s\n' "$configured"
@@ -1079,7 +1079,7 @@ retired_sources_usable() {
       [[ -f "$file" && ! -L "$file" ]] || problems+=("${file#"$directory/"} is missing")
     done
     [[ ! -f "$ingress_native/$port.crt" || ! -f "$ingress_native/$port.key" ]] || pair_matches "$ingress_native/$port.crt" "$ingress_native/$port.key" ||
-      problems+=("config/ingress/native/$port.crt and its key are not a pair")
+      problems+=("config/ingress/native/$port.crt and its key are not a pair$(tls_backup_hint)")
   done < <(jq -r '.[].port' <<< "$listeners")
   for file in "$directory/config/ingress/console.crt" "$directory/config/ingress/console.key"; do
     [[ -f "$file" && ! -L "$file" ]] || problems+=("${file#"$directory/"} is missing")
@@ -1096,20 +1096,11 @@ retired_sources_usable() {
   fi
   ((${#problems[@]}==0)) || die "Neither source can refresh the certificates here: the native files are retired, and $(printf '%s; ' "${problems[@]}" | sed 's/; $//')"
 }
-tailscale_issues() { # NAME: whether this host's Tailscale issues certificates for NAME
-  [[ -n "$1" ]] && command -v tailscale >/dev/null || return 1
-  tailscale status --json 2>/dev/null | jq -e --arg name "$1" '(.CertDomains // [])|index($name)!=null' >/dev/null 2>&1
-}
-tailscale_pair_problem() { # NAME CERTIFICATE KEY: prints what is wrong with a new pair
-  openssl x509 -in "$2" -noout -checkhost "$1" 2>/dev/null | grep -q 'does match' || { printf 'tailscale returned a certificate that is not valid for %s' "$1"; return; }
-  pair_matches "$2" "$3" || { printf 'tailscale returned a certificate and key that are not a pair'; return; }
-  ! due "$2" $((21*86400)) || printf 'tailscale returned a certificate for %s that still expires within 21 days (%s)' "$1" "$(not_after "$2")"
-}
 tls_put() { # SOURCE DESTINATION: the destination keeps its owner and mode; a new file is owner-only
   local temporary
   temporary=$(mktemp "$(dirname -- "$2")/.tls-refresh.XXXXXX") || return 1
   {
-    cat -- "$1" > "$temporary" &&
+    cat -- "$1" > "$temporary" && sync -- "$temporary" &&
       { if [[ -e "$2" ]]; then chown --reference="$2" -- "$temporary" && chmod --reference="$2" -- "$temporary"; else chmod 600 -- "$temporary"; fi; } &&
       mv -T -- "$temporary" "$2"
   } || { rm -f -- "$temporary"; return 1; }
@@ -1119,7 +1110,7 @@ tls_backup() { # CHANGES BACKUP: every file about to be replaced, with its owner
   : > "$2/manifest.tsv"
   while IFS=$'\t' read -r destination source; do
     saved=-
-    if [[ -e "$destination" ]]; then saved="$2/$(printf '%s' "${destination#"$directory/"}" | tr / _)"; cp -p -- "$destination" "$saved"; fi
+    if [[ -e "$destination" ]]; then saved="$2/$(printf '%s' "${destination#"$directory/"}" | tr / _)"; cp -p -- "$destination" "$saved"; sync -- "$saved"; fi
     printf '%s\t%s\n' "$destination" "$saved" >> "$2/manifest.tsv"
   done < "$1"
   sync -f "$2/manifest.tsv"
@@ -1132,7 +1123,7 @@ tls_restore() { # BACKUP
   local destination saved
   while IFS=$'\t' read -r destination saved; do
     if [[ "$saved" == - ]]; then rm -f -- "$destination"
-    else cp -p -- "$saved" "$destination.restore" && mv -T -- "$destination.restore" "$destination"; fi
+    else cp -p -- "$saved" "$destination.restore" && sync -- "$destination.restore" && mv -T -- "$destination.restore" "$destination" || return 1; fi
   done < "$1/manifest.tsv"
 }
 # Every listener, as its clients reach it: the certificate it presents must be the one installed
@@ -1140,7 +1131,7 @@ tls_restore() { # BACKUP
 # a root its clients trust (the system roots, the native CA, verifyExtraTrustFile) or, for a
 # self-signed certificate, the pinned certificate itself. Prints one JSON array.
 served_certificates() { # LISTENERS RESTARTED
-  local listeners=$1 restarted=$2 address port component installed name chain attempt result='[]' trust problems extra file
+  local listeners=$1 restarted=$2 address port component installed name chain attempt result='[]' trust problems extra file console_port console_source=''
   tls_start_work
   address=$(nget '.verifyAddress // "127.0.0.1"')
   trust="$tls_work/served-trust.pem"
@@ -1155,9 +1146,16 @@ served_certificates() { # LISTENERS RESTARTED
     port=$(jq -r 'map(select(.component=="ingress"))[0].port' <<< "$listeners")
     for attempt in $(seq 1 30); do [[ -z "$(serve "$port" "$fqdn")" ]] || break; sleep 2; done
   fi
+  console_port=$(jq -r 'map(select(.component=="ingress"))[0].port' <<< "$listeners")
+  [[ ! -f "$tls_record" ]] || console_source=$(jq -r --argjson port "$console_port" '.listeners[]|select(.port==$port)|.certificate' "$tls_record")
   while IFS=$'\t' read -r port component; do
     installed="$ingress_native/$port.crt"; [[ "$component" != ingress ]] || installed="$directory/config/ingress/console.crt"
-    if openssl x509 -in "$installed" -noout -checkhost "$fqdn" 2>/dev/null | grep -q 'does match'; then name=$fqdn; else name=$expected_host; fi
+    # The console port, every port serving the console pair and the identity port must carry the
+    # origin's name. Only another port whose certificate lacks it (a self-signed memory
+    # certificate issued for the short host name, for example) is checked for the short name.
+    if [[ "$component" == ingress || "$component" == oathweave ]] || cmp -s "$ingress_native/$port.crt" "$ingress_native/$console_port.crt" ||
+      { [[ -n "$console_source" ]] && [[ $(jq -r --argjson port "$port" '.listeners[]|select(.port==$port)|.certificate' "$tls_record") == "$console_source" ]]; } ||
+      openssl x509 -in "$installed" -noout -checkhost "$fqdn" 2>/dev/null | grep -q 'does match'; then name=$fqdn; else name=$expected_host; fi
     chain=''
     for attempt in 1 2 3; do chain=$(serve "$port" "$name"); [[ -z "$chain" ]] || break; sleep 1; done
     problems=()
@@ -1187,110 +1185,218 @@ served_certificates() { # LISTENERS RESTARTED
   printf '%s\n' "$result"
 }
 served_failures() { jq -r '.[]|.port as $port|.problems[]|"port \($port) \(.)"' <<< "$1"; }
-# A retired installation: the suite's copies and the native CA, changed only when a renewal is due.
-retired_tls_refresh() {
-  local listeners=$1 changes console_port identity_port port component end name group=() changed=() problems=() recorded=''
-  local pair_crt pair_key backup='' restarted=false served failures
-  [[ ! -L "$directory/controller.lock" ]] || die 'Unsafe controller lock'
-  exec 9>"$directory/controller.lock"
-  flock -n 9 || die 'Another controller holds this host'
-  if [[ -f "$directory/transaction.json" ]] && ! jq -e '.phase|IN("complete","aborted")' "$directory/transaction.json" >/dev/null 2>&1; then die 'A suite transaction is held; recover it first'; fi
-  retired_sources_usable "$listeners"
-  tls_start_work
-  changes="$tls_work/changes.tsv"; : > "$changes"
-  console_port=$(jq -r 'map(select(.component=="ingress"))[0].port' <<< "$listeners")
-  identity_port=$(jq -r 'map(select(.component=="oathweave"))[0].port // empty' <<< "$listeners")
-  # 1) The console pair (a Let's Encrypt certificate, for example) and every port serving it.
-  [[ ! -f "$tls_record" ]] || recorded=$(jq -r --argjson port "$console_port" '.listeners[]|select(.port==$port)|.certificate' "$tls_record")
-  while IFS=$'\t' read -r port component; do
-    [[ "$port" != "$identity_port" ]] || continue
-    if cmp -s "$ingress_native/$port.crt" "$ingress_native/$console_port.crt" && cmp -s "$ingress_native/$port.key" "$ingress_native/$console_port.key"; then
-      group+=("$port")
-    elif [[ -n "$recorded" && $(jq -r --argjson port "$port" '.listeners[]|select(.port==$port)|.certificate' "$tls_record") == "$recorded" ]]; then
-      die "Port $port served the same native certificate as port $console_port, but the suite's copies differ; review config/ingress/native"
-    fi
-  done < <(jq -r '.[]|[.port,.component]|@tsv' <<< "$listeners")
+# ---- A retired installation: the suite's copies and the native CA, changed only when a renewal is due.
+# A change is a pending transaction: the backup is complete, then tls-pending.json names it and the
+# files about to be written (phase writing), then the files are written (phase written), then the
+# ingress restarts and every served certificate is checked. A rerun that finds the marker finishes
+# a written change, or restores the backup of an unfinished one, before anything else.
+tls_pending="$state/tls-pending.json"
+tls_backup_hint() {
+  local latest
+  if [[ -f "$tls_pending" ]]; then
+    printf '; an interrupted tls-refresh kept the previous files in %s' "$(jq -r '.backup // "an unreadable marker"' "$tls_pending" 2>/dev/null | sed "s#^$directory/##")"
+  elif [[ -d "$state/tls-backups" ]] && latest=$(find "$state/tls-backups" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort | tail -1) && [[ -n "$latest" ]]; then
+    printf '; the most recent tls-refresh backup is migration/tls-backups/%s' "$latest"
+  fi
+}
+tls_mark_pending() { # PHASE
+  jq -n --arg phase "$1" --arg backup "$backup" --arg at "$(date -u +%FT%TZ)" --argjson ports "$(printf '%s\n' "${changed[@]:-}" | jq -R 'select(length>0)|tonumber' | jq -sc unique)" \
+    --argjson files "$(cut -f1 "$backup/manifest.tsv" | jq -R . | jq -sc .)" \
+    '{schema:1,phase:$phase,backup:$backup,startedAt:$at,ports:$ports,files:$files}' | atomic "$tls_pending"
+}
+tls_clear_pending() { rm -f -- "$tls_pending"; sync -f "$state" 2>/dev/null || true; }
+# Restores BACKUP, restarts the ingress with the previous files and clears the marker, then fails.
+tls_roll_back() { # BACKUP MESSAGE
+  tls_mark_pending restoring
+  tls_restore "$1" || die "$2. Restoring the previous files from ${1#"$directory/"} failed too; the marker ${tls_pending#"$directory/"} stays, so the next tls-refresh tries again"
+  docker compose -f "$directory/compose.json" restart ingress >/dev/null 2>&1 || true
+  tls_clear_pending
+  die "$2; the previous files were restored from ${1#"$directory/"}"
+}
+tls_restart() {
+  docker compose -f "$directory/compose.json" restart ingress >/dev/null || tls_roll_back "$backup" 'The ingress did not restart with the renewed certificates'
+  restarted=true
+  log "Ingress restarted; the replaced files are kept in ${backup#"$directory/"}"
+}
+tls_commit() { # Backs up, marks, writes and restarts for the changes planned in $changes.
+  install -d -m 700 "$state/tls-backups"
+  backup=$(mktemp -d "$state/tls-backups/$(date -u +%Y%m%dT%H%M%SZ).XXXX")
+  tls_backup "$changes" "$backup"
+  tls_mark_pending writing
+  if ! tls_apply "$changes"; then
+    tls_mark_pending restoring
+    tls_restore "$backup" || die "Installing the renewed certificates failed, and so did restoring the previous files from ${backup#"$directory/"}; the next tls-refresh tries again"
+    tls_clear_pending
+    die "Installing the renewed certificates failed; the previous files were restored from ${backup#"$directory/"}, and the ingress was not restarted"
+  fi
+  sync -f "$ingress_native"
+  tls_mark_pending written
+  tls_restart
+}
+# An earlier run that stopped part-way: sets resumed=true when its files were all written.
+tls_recover_pending() {
+  local phase pending
+  [[ -f "$tls_pending" ]] || return 0
+  [[ ! -L "$tls_pending" ]] || die 'Unsafe certificate marker'
+  phase=$(jq -er 'select(.schema==1)|.phase' "$tls_pending" 2>/dev/null) && pending=$(jq -er '.backup' "$tls_pending" 2>/dev/null) ||
+    die "The pending certificate change ${tls_pending#"$directory/"} is unreadable. Review it and the backups in migration/tls-backups, restore the files it lists if needed, then remove it"
+  [[ "$pending" == "$state/tls-backups/"* && "$pending" != *'/../'* && -d "$pending" && ! -L "$pending" && -f "$pending/manifest.tsv" ]] ||
+    die "The pending certificate change ${tls_pending#"$directory/"} names no usable backup. Review it, restore the files it lists if needed, then remove it"
+  backup=$pending
+  mapfile -t changed < <(jq -r '.ports[]' "$tls_pending")
+  if [[ "$phase" == written ]]; then
+    log "Finishing an interrupted tls-refresh: its renewed files were all written; restarting the ingress"
+    resumed=true; recovered=true
+    tls_restart
+    return 0
+  fi
+  log "An interrupted tls-refresh stopped while writing; restoring the previous files from ${pending#"$directory/"}"
+  tls_mark_pending restoring
+  tls_restore "$pending" || die "Restoring the previous files from ${pending#"$directory/"} failed; the marker ${tls_pending#"$directory/"} stays, so the next tls-refresh tries again"
+  # The ingress loads files only at a restart, and none happened after the writes began.
+  tls_clear_pending
+  warnings+=("An interrupted tls-refresh was undone: the previous files were restored from ${pending#"$directory/"}")
+  backup=''; changed=(); recovered=true
+}
+tls_prune() { # Keeps the five newest backups, none older than 90 days, and any pending one.
+  local entry count=0 cutoff keep=''
+  [[ -d "$state/tls-backups" ]] || return 0
+  [[ ! -f "$tls_pending" ]] || keep=$(jq -r '.backup // empty' "$tls_pending" 2>/dev/null || true)
+  cutoff=$(( $(date +%s) - 90*86400 ))
+  while IFS= read -r entry; do
+    count=$((count+1))
+    [[ "$state/tls-backups/$entry" != "$keep" ]] || continue
+    if ((count>5)) || (( $(stat -c %Y -- "$state/tls-backups/$entry") < cutoff )); then rm -rf -- "${state:?}/tls-backups/$entry"; fi
+  done < <(find "$state/tls-backups" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -r)
+}
+tailscale_state() { # NAME: issues, missing (no tailscale), unlisted (another tailnet name) or down
+  local status
+  command -v tailscale >/dev/null || { printf 'missing\n'; return; }
+  status=$(tailscale status --json 2>/dev/null) || { printf 'down\n'; return; }
+  if jq -e --arg name "$1" '(.CertDomains // [])|index($name)!=null' <<< "$status" >/dev/null 2>&1; then printf 'issues\n'; else printf 'unlisted\n'; fi
+}
+# The console pair (a Let's Encrypt certificate, for example) and every port serving it. A
+# Tailscale certificate renews under 21 days; asking for 22 days of validity makes tailscale issue
+# a new one instead of returning its cached one. An older tailscale without --min-validity may
+# return the cached certificate: that is "not renewed yet", a warning while the served check passes.
+plan_pair() {
+  local name end state problem='' arguments=()
   pair_crt="$ingress_native/$console_port.crt"; pair_key="$ingress_native/$console_port.key"
   end=$(not_after "$pair_crt")
   if due "$pair_crt" $((21*86400)); then
     name=$(first_dns_name "$pair_crt")
-    if tailscale_issues "$name"; then
-      local problem=''
-      if tailscale cert --cert-file "$tls_work/pair.crt" --key-file "$tls_work/pair.key" "$name" >/dev/null 2>&1; then
-        problem=$(tailscale_pair_problem "$name" "$tls_work/pair.crt" "$tls_work/pair.key")
-      else problem="tailscale cert failed for $name"; fi
-      if [[ -z "$problem" ]]; then
+    state=$(tailscale_state "$name")
+    case "$state" in
+      issues)
+        arguments=(cert --cert-file "$tls_work/pair.crt" --key-file "$tls_work/pair.key")
+        if tailscale cert --help 2>&1 | grep -q -- 'min-validity'; then arguments+=(--min-validity "$(( (21+1)*24 ))h"); fi
+        if tailscale "${arguments[@]}" "$name" >/dev/null 2>&1; then
+          if ! openssl x509 -in "$tls_work/pair.crt" -noout -checkhost "$name" 2>/dev/null | grep -q 'does match'; then problem="tailscale returned a certificate that is not valid for $name"
+          elif ! pair_matches "$tls_work/pair.crt" "$tls_work/pair.key"; then problem='tailscale returned a certificate and key that are not a pair'
+          elif due "$tls_work/pair.crt" $((21*86400)); then
+            warnings+=("tailscale cert returned a certificate for $name that still expires within 21 days ($(not_after "$tls_work/pair.crt")): not renewed yet")
+            return 0
+          fi
+        else problem="tailscale cert failed for $name"; fi
+        if [[ -n "$problem" ]]; then problems+=("$problem; the certificate on ports ${group[*]} was left as it was"); return 0; fi
         pair_crt="$tls_work/pair.crt"; pair_key="$tls_work/pair.key"
         for port in "${group[@]}"; do
           printf '%s\t%s\n%s\t%s\n' "$ingress_native/$port.key" "$pair_key" "$ingress_native/$port.crt" "$pair_crt" >> "$changes"; changed+=("$port")
         done
-        log "Certificate for $name renewed with tailscale cert; it expired $end"
-      else
-        problems+=("$problem; the certificate on ports ${group[*]} was left as it was")
+        log "Certificate for $name renewed with tailscale cert; it expired $end";;
+      down) warnings+=("The certificate on ports ${group[*]} expires $end, and tailscale status failed (is tailscaled running?): not renewed");;
+      *) warnings+=("The certificate on ports ${group[*]} expires $end. This host cannot renew it with tailscale cert: renew it, then replace those ports' files in config/ingress/native and run tls-refresh again");;
+    esac
+  fi
+}
+# The identity leaf: the native CA signs a new one with the same subject, names and key, as
+# renew_identity_leaf does while the native files exist.
+plan_identity() {
+  [[ -n "$identity_port" ]] && due "$ingress_native/$identity_port.crt" 604800 || return 0
+  local certificate="$ingress_native/$identity_port.crt" key="$ingress_native/$identity_port.key" names
+  names=$(openssl x509 -in "$certificate" -noout -ext subjectAltName | tail -n +2 | sed 's/^ *//; s/IP Address:/IP:/g; s/, */,/g')
+  printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=%s\n' "$names" > "$tls_work/leaf.ext"
+  openssl req -new -sha256 -key "$key" -subj "$(openssl x509 -in "$certificate" -noout -subject -nameopt compat | sed 's/^subject=//')" -out "$tls_work/leaf.csr" 2>/dev/null
+  openssl x509 -req -sha256 -in "$tls_work/leaf.csr" -CA "$(pki_ca)" -CAkey "$(pki_key)" -set_serial "0x$(openssl rand -hex 16)" -days 30 -extfile "$tls_work/leaf.ext" -out "$tls_work/identity.crt" 2>/dev/null
+  openssl verify -CAfile "$(pki_ca)" "$tls_work/identity.crt" >/dev/null 2>&1 || die 'The renewed identity certificate did not verify; nothing was changed'
+  pair_matches "$tls_work/identity.crt" "$key" || die 'The renewed identity certificate has another key; nothing was changed'
+  printf '%s\t%s\n%s\t%s\n' "$certificate" "$tls_work/identity.crt" "$directory/config/.migration/identity-leaf.pem" "$tls_work/identity.crt" >> "$changes"; changed+=("$identity_port")
+  log "Identity certificate renewed from the native CA; it expired $(not_after "$certificate")"
+}
+retired_tls_refresh() {
+  local listeners=$1 changes console_port identity_port port component recorded='' pair_crt pair_key
+  local group=() changed=() problems=() warnings=() backup='' restarted=false resumed=false recovered=false served failures warning
+  tls_start_work
+  changes="$tls_work/changes.tsv"; : > "$changes"
+  console_port=$(jq -r 'map(select(.component=="ingress"))[0].port' <<< "$listeners")
+  identity_port=$(jq -r 'map(select(.component=="oathweave"))[0].port // empty' <<< "$listeners")
+  tls_recover_pending
+  if [[ "$resumed" != true ]]; then
+    retired_sources_usable "$listeners"
+    [[ ! -f "$tls_record" ]] || recorded=$(jq -r --argjson port "$console_port" '.listeners[]|select(.port==$port)|.certificate' "$tls_record")
+    while IFS=$'\t' read -r port component; do
+      [[ "$port" != "$identity_port" ]] || continue
+      if cmp -s "$ingress_native/$port.crt" "$ingress_native/$console_port.crt" && cmp -s "$ingress_native/$port.key" "$ingress_native/$console_port.key"; then
+        group+=("$port")
+      elif [[ -n "$recorded" && $(jq -r --argjson port "$port" '.listeners[]|select(.port==$port)|.certificate' "$tls_record") == "$recorded" ]]; then
+        die "Port $port served the same native certificate as port $console_port, but the suite's copies differ. Review config/ingress/native; if the record ${tls_record#"$directory/"} is stale, remove it and run tls-refresh again$(tls_backup_hint)"
       fi
+    done < <(jq -r '.[]|[.port,.component]|@tsv' <<< "$listeners")
+    plan_pair
+    # The ingress serves the console port from console.crt, which follows that port's copy.
+    if ! cmp -s "$pair_crt" "$directory/config/ingress/console.crt" || ! cmp -s "$pair_key" "$directory/config/ingress/console.key"; then
+      printf '%s\t%s\n%s\t%s\n' "$directory/config/ingress/console.key" "$pair_key" "$directory/config/ingress/console.crt" "$pair_crt" >> "$changes"; changed+=("$console_port")
+    fi
+    plan_identity
+    # Other certificates (a self-signed memory certificate, for example) are only checked.
+    while IFS=$'\t' read -r port component; do
+      [[ "$port" != "$identity_port" && " ${group[*]} " != *" $port "* ]] || continue
+      ! due "$ingress_native/$port.crt" $((21*86400)) ||
+        warnings+=("The certificate on port $port expires $(not_after "$ingress_native/$port.crt"), and Hive cannot renew it: replace config/ingress/native/$port.crt and $port.key, then run tls-refresh again")
+    done < <(jq -r '.[]|[.port,.component]|@tsv' <<< "$listeners")
+    if [[ -s "$changes" ]]; then tls_commit
     else
-      log "The certificate on ports ${group[*]} expires $end. This host cannot renew it with tailscale cert: renew it, then replace those ports' files in config/ingress/native and run tls-refresh again"
+      # The identity leaf may have become due while this ran; the served check would refuse it.
+      plan_identity
+      if [[ -s "$changes" ]]; then tls_commit; else log 'No certificate is due: nothing changed'; fi
     fi
-  fi
-  # The ingress serves the console port from console.crt, which follows that port's copy.
-  if ! cmp -s "$pair_crt" "$directory/config/ingress/console.crt" || ! cmp -s "$pair_key" "$directory/config/ingress/console.key"; then
-    printf '%s\t%s\n%s\t%s\n' "$directory/config/ingress/console.key" "$pair_key" "$directory/config/ingress/console.crt" "$pair_crt" >> "$changes"; changed+=("$console_port")
-  fi
-  # 2) The identity leaf: the native CA signs a new one with the same subject, names and key,
-  #    as renew_identity_leaf does while the native files exist.
-  if [[ -n "$identity_port" ]] && due "$ingress_native/$identity_port.crt" 604800; then
-    local certificate="$ingress_native/$identity_port.crt" key="$ingress_native/$identity_port.key" names
-    names=$(openssl x509 -in "$certificate" -noout -ext subjectAltName | tail -n +2 | sed 's/^ *//; s/IP Address:/IP:/g; s/, */,/g')
-    printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=%s\n' "$names" > "$tls_work/leaf.ext"
-    openssl req -new -sha256 -key "$key" -subj "$(openssl x509 -in "$certificate" -noout -subject -nameopt compat | sed 's/^subject=//')" -out "$tls_work/leaf.csr" 2>/dev/null
-    openssl x509 -req -sha256 -in "$tls_work/leaf.csr" -CA "$(pki_ca)" -CAkey "$(pki_key)" -set_serial "0x$(openssl rand -hex 16)" -days 30 -extfile "$tls_work/leaf.ext" -out "$tls_work/identity.crt" 2>/dev/null
-    openssl verify -CAfile "$(pki_ca)" "$tls_work/identity.crt" >/dev/null 2>&1 || die 'The renewed identity certificate did not verify; nothing was changed'
-    pair_matches "$tls_work/identity.crt" "$key" || die 'The renewed identity certificate has another key; nothing was changed'
-    printf '%s\t%s\n%s\t%s\n' "$certificate" "$tls_work/identity.crt" "$directory/config/.migration/identity-leaf.pem" "$tls_work/identity.crt" >> "$changes"; changed+=("$identity_port")
-    log "Identity certificate renewed from the native CA; it expired $(not_after "$certificate")"
-  fi
-  # 3) Other certificates (a self-signed memory certificate, for example) are only checked.
-  while IFS=$'\t' read -r port component; do
-    [[ "$port" != "$identity_port" && " ${group[*]} " != *" $port "* ]] || continue
-    ! due "$ingress_native/$port.crt" $((21*86400)) ||
-      log "The certificate on port $port expires $(not_after "$ingress_native/$port.crt"), and Hive cannot renew it: replace config/ingress/native/$port.crt and $port.key, then run tls-refresh again"
-  done < <(jq -r '.[]|[.port,.component]|@tsv' <<< "$listeners")
-  if [[ -s "$changes" ]]; then
-    install -d -m 700 "$state/tls-backups"
-    backup=$(mktemp -d "$state/tls-backups/$(date -u +%Y%m%dT%H%M%SZ).XXXX")
-    tls_backup "$changes" "$backup"
-    if ! tls_apply "$changes"; then
-      tls_restore "$backup"
-      die "Installing the renewed certificates failed; the previous files were restored from ${backup#"$directory/"}, and the ingress was not restarted"
-    fi
-    if ! docker compose -f "$directory/compose.json" restart ingress >/dev/null; then
-      tls_restore "$backup"
-      docker compose -f "$directory/compose.json" restart ingress >/dev/null 2>&1 || true
-      die "The ingress did not restart with the renewed certificates; the previous files were restored from ${backup#"$directory/"}"
-    fi
-    restarted=true
-    log "Ingress restarted; the replaced files are kept in ${backup#"$directory/"}"
-  else
-    log 'No certificate is due: nothing changed and the ingress was not restarted'
   fi
   served=$(served_certificates "$listeners" "$restarted")
+  # Files that are current but not served (an ingress that missed a restart): restart once, recheck.
+  if [[ -z "$backup" ]] && jq -e 'any(.[].problems[]; startswith("presents another certificate"))' <<< "$served" >/dev/null; then
+    log 'A served certificate differs from its installed copy; restarting the ingress once'
+    docker compose -f "$directory/compose.json" restart ingress >/dev/null || die 'The ingress did not restart'
+    restarted=true
+    served=$(served_certificates "$listeners" true)
+  fi
   failures=$(served_failures "$served")
   if [[ -n "$failures" ]]; then
     if [[ -n "$backup" ]] && jq -e --argjson changed "$(printf '%s\n' "${changed[@]}" | jq -R 'tonumber' | jq -sc .)" 'any(.[];(.problems|length>0) and (.port as $port|$changed|index($port)!=null))' <<< "$served" >/dev/null; then
-      tls_restore "$backup"
-      docker compose -f "$directory/compose.json" restart ingress >/dev/null 2>&1 || true
-      die "A renewed certificate is not served as expected, so the previous files were restored from ${backup#"$directory/"}: $(paste -sd ';' <<< "$failures")"
+      tls_roll_back "$backup" "A renewed certificate is not served as expected ($(paste -sd ';' <<< "$failures"))"
     fi
+    [[ -z "$backup" ]] || tls_clear_pending
     die "A served certificate failed its check: $(paste -sd ';' <<< "$failures")"
   fi
+  tls_clear_pending
+  tls_prune
+  for warning in "${warnings[@]}"; do log "Warning: $warning"; done
   ((${#problems[@]}==0)) || die "$(printf '%s; ' "${problems[@]}" | sed 's/; $//')"
-  jq -nc --argjson changed "$(printf '%s\n' "${changed[@]:-}" | jq -R . | jq -sc 'map(select(length>0)|tonumber)|unique')" --argjson restarted "$restarted" --arg backup "${backup#"$directory/"}" --argjson served "$served" \
-    '{source:"retired",changedPorts:$changed,ingressRestarted:$restarted,backup:(if $backup=="" then null else $backup end),served:($served|map({port,name,notAfter}))}'
+  jq -nc --argjson changed "$(printf '%s\n' "${changed[@]:-}" | jq -R . | jq -sc 'map(select(length>0)|tonumber)|unique')" --argjson restarted "$restarted" --argjson recovered "$recovered" \
+    --arg backup "${backup#"$directory/"}" --argjson served "$served" --argjson warnings "$(printf '%s\n' "${warnings[@]:-}" | jq -R . | jq -sc 'map(select(length>0))')" \
+    '{source:"retired",changedPorts:$changed,ingressRestarted:$restarted,recovered:$recovered,backup:(if $backup=="" then null else $backup end),warnings:$warnings,served:($served|map({port,name,notAfter}))}'
 }
 action_tls_refresh() {
   check_binding
   [[ -f "$directory/compose.json" ]] || die 'The suite is not active here'
   local source listeners served failures
+  # Either way this replaces ingress files and restarts the ingress: never beside another
+  # controller command or a held suite transaction.
+  [[ ! -L "$directory/controller.lock" ]] || die 'Unsafe controller lock'
+  exec 9>"$directory/controller.lock"
+  flock -n 9 || die 'Another controller holds this host'
+  if [[ -f "$directory/transaction.json" ]] && ! jq -e '.phase|IN("complete","aborted")' "$directory/transaction.json" >/dev/null 2>&1; then die 'A suite transaction is held; recover it first'; fi
+  # Scratch directories of an earlier run that was stopped hold private keys.
+  find "$state" -mindepth 1 -maxdepth 1 -type d -name 'tls-work.*' -exec rm -rf -- {} + 2>/dev/null || true
   source=$(tls_source_state)
   if [[ "$source" == retired ]]; then
     listeners=$(retired_listeners)

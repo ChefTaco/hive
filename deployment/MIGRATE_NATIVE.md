@@ -232,38 +232,83 @@ The ingress serves each native port from its own copy of that port's certificate
   identity leaf. From then on the ingress copies are the source of truth for every certificate,
   and `tls-refresh` renews them in place:
   - the console port's pair, and every port whose copy is the same pair (for example 4020 and 4030),
-    when it has under 21 days left and this host's Tailscale issues certificates for its name:
-    one `tailscale cert` for the name on the certificate, checked for that name, its key and at
-    least 21 days, then written to each of those ports and to `console.crt`. Any other pair is
+    when it has under 21 days left and this host's Tailscale issues certificates for its name.
+    It runs one `tailscale cert` for the name on the certificate, with `--min-validity 528h` when
+    the installed `tailscale` supports it, so that Tailscale issues a new certificate instead of
+    returning its cached one. The new pair is checked for that name, its key and at least 21 days,
+    then written to each of those ports and to `console.crt`. An older `tailscale` may return the
+    cached certificate: that is not renewed yet, a warning, and the next run tries again. A failing
+    `tailscale status` (tailscaled not running) is a warning of its own. Any other pair is
     reported and left alone: renew it yourself, put it in place of those ports' files in
     `config/ingress/native` and run `tls-refresh` again, which also updates `console.crt`;
   - the identity leaf, when it has under seven days left, from `/var/lib/hive-iam-pki` exactly as
-    above;
+    above. It is checked again just before the served check, so a leaf that reaches the seven-day
+    mark during the run is renewed rather than refused;
   - other certificates (such as a self-signed HiveMem certificate) are only checked, with a warning
     from 21 days before expiry.
 
-  Every file it replaces is copied first, with its owner and mode, to
-  `<directory>/migration/tls-backups/<time>/`. It restarts the ingress only when a file changed,
-  so a run with nothing due changes nothing. If installing the files or the restart fails, or a
-  renewed certificate is then not served as expected, the previous files are restored (and the
-  ingress restarted with them), and the command fails.
+  Warnings fail nothing while the served check passes: every served certificate still needs seven
+  days. They appear in the log and in the `warnings` field of the result.
+
+  Every file it replaces is first copied, with its owner and mode, to
+  `<directory>/migration/tls-backups/<time>/`. The five newest backups are kept, and none older than
+  90 days, since they hold old private keys. Each written file is flushed to disk before it is
+  renamed into place. The ingress restarts only when a file changed, so a run with nothing due
+  changes nothing. The exception is a port that serves another certificate than its current copy
+  (an ingress that missed a restart): the ingress restarts once, and every port is checked again.
+  If installing the files or the restart fails, or a renewed certificate is then not served as
+  expected, the previous files are restored (and the ingress restarted with them), and the command
+  fails.
+
+  A change in progress is recorded in `migration/tls-pending.json`. The record names the backup,
+  the ports and the files, and the phase: `writing` while the files are written, and `written` once
+  all of them are. If a run stops part-way (a reboot, a killed process), the next `tls-refresh`
+  continues from that record before anything else:
+  - after `written`, it restarts the ingress and runs the served check, restoring the backup if a
+    renewed certificate fails it;
+  - otherwise it restores the backup and then refreshes as usual.
+
+  The record is removed once the run succeeds or the restore completes. A port whose certificate
+  and key do not match is refused with the backup to restore from.
 
 `tls-refresh` tells the two apart from `migration/native-tls.json` when an earlier refresh wrote it,
 and otherwise from the native environment files themselves (`/opt/hive-router/shared/.env`,
 `/opt/hive-iam/.env`, `/opt/hivemem/.env`): all present is the first way, all absent the second.
-It refuses, and changes nothing, when only some of them are gone, or when the native files are
-retired and the suite's copies are incomplete, the native CA is missing, or that CA did not issue
-the identity leaf. It also refuses while a suite transaction is held or another controller command
-runs.
+It refuses, and changes nothing, in these cases:
+- only some of the native files are gone;
+- the native files are retired and the suite's copies are incomplete;
+- the native CA is missing, or did not issue the identity leaf;
+- the record lists other ports than the configuration, or can no longer be read.
+
+If the record is stale, check it, remove `migration/native-tls.json` and run `tls-refresh` again:
+the native files and the configuration then decide. Either way, `tls-refresh` holds the
+installation's `controller.lock` and refuses while another controller command holds it, or while
+a suite transaction (`transaction.json`) is not complete.
 
 After the restart, either way, every listener is checked as its clients reach it (at
-`nativeMigration.verifyAddress`, default `127.0.0.1`): it must present the certificate installed
-for that port, with at least seven days left, valid for the installation's host name (the origin's
-name, or the short host name for a certificate without it), and with a chain to a root its clients
-trust: the system roots, the native CA or `nativeMigration.verifyExtraTrustFile`. A self-signed
-certificate must be served exactly as installed. A failed check fails the command. It prints one
-JSON line: `source` (`native` or `retired`), what changed, whether the ingress restarted, the backup
-and each port's served certificate.
+`nativeMigration.verifyAddress`, default `127.0.0.1`). It must present the certificate installed
+for that port, with at least seven days left, and with a chain to a root its clients trust: the
+system roots, the native CA or `nativeMigration.verifyExtraTrustFile`. A self-signed certificate
+must be served exactly as installed.
+
+The certificate must also be valid for the origin's name. That rule always holds for the console
+port, every port serving the console pair, and the identity port. Only another port whose
+installed certificate lacks the origin's name, such as a self-signed HiveMem certificate issued
+for the short host name, is checked for the short host name instead. A failed check fails the
+command.
+
+The command prints one JSON line:
+- `source` (`native` or `retired`);
+- what changed;
+- whether the ingress restarted;
+- whether an interrupted run was recovered;
+- the backup;
+- the warnings;
+- each port's served certificate.
+
+Not yet covered on a retired installation: `tls-refresh` does not regenerate the ingress route and
+listener files (`native-routes.caddy`, `native-listeners.caddy`), which only a native refresh
+writes, and `migrate-native verify` still reads the native files, so it refuses there.
 
 ### Emberpath sign-in
 

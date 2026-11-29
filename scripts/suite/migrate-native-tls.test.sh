@@ -69,25 +69,47 @@ if [[ "\$1" == s_client ]]; then
   while [[ \$# -gt 0 && "\$1" != -connect ]]; do shift; done
   port=\${2##*:}
   if [[ -f "$temporary/serve-\$port" ]]; then cat "$temporary/serve-\$port"
+  elif [[ -f "$temporary/stale-\$port" ]]; then cat "$temporary/stale-\$port"
   elif [[ "\$port" == 443 ]]; then cat "$ingress/console.crt"; else cat "$ingress/native/\$port.crt"; fi
   exit 0
 fi
+# Simulates the identity leaf crossing its 7-day mark during a run: the first check says "not due".
+if [[ -e "$temporary/due-late" && "\$*" == "x509 -in $ingress/native/4200.crt -noout -checkend 604800" ]]; then rm -f "$temporary/due-late"; exit 0; fi
 exec "$real_openssl" "\$@"
+STUB
+# Simulates a run killed right after writing one file (named in kill-after-mv).
+cat > "$temporary/bin/mv" <<STUB
+#!/usr/bin/env bash
+/bin/mv "\$@" || exit
+if [[ -e "$temporary/kill-after-mv" && "\${!#}" == "\$(cat "$temporary/kill-after-mv")" ]]; then rm -f "$temporary/kill-after-mv"; kill -9 "\$PPID"; fi
 STUB
 cat > "$temporary/bin/docker" <<STUB
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$temporary/docker.calls"
+# What an ingress served before a restart (stale-PORT) ends with the restart.
+[[ "\$*" != *'restart ingress'* ]] || rm -f "$temporary"/stale-*
+if [[ "\$*" == *'restart ingress'* && -e "$temporary/kill-at-restart" ]]; then rm -f "$temporary/kill-at-restart"; kill -9 "\$PPID"; fi
 [[ "\$*" != *'restart ingress'* || ! -e "$temporary/fail-restart" ]]
 STUB
 cat > "$temporary/tailscale/tailscale" <<STUB
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$temporary/tailscale.calls"
 case "\$1" in
-  status) printf '{"Self":{"DNSName":"%s."},"CertDomains":["%s"]}\n' "$fqdn" "$fqdn";;
-  cert) cp "$temporary/tailscale/next.crt" "\$3"; cp "$temporary/tailscale/next.key" "\$5";;
+  status) [[ ! -e "$temporary/tailscale/down" ]] || exit 1; printf '{"Self":{"DNSName":"%s."},"CertDomains":["%s"]}\n' "$fqdn" "$fqdn";;
+  cert)
+    if [[ "\$2" == --help ]]; then
+      printf 'USAGE\n  tailscale cert [flags] <domain>\n  --cert-file string\n  --key-file string\n'
+      [[ -e "$temporary/tailscale/old" ]] || printf '  --min-validity duration\n'
+      exit 0
+    fi
+    shift
+    while [[ \$# -gt 1 ]]; do
+      case "\$1" in --cert-file) cp "$temporary/tailscale/next.crt" "\$2"; shift;; --key-file) cp "$temporary/tailscale/next.key" "\$2"; shift;; esac
+      shift
+    done;;
 esac
 STUB
-chmod 700 "$temporary/bin/openssl" "$temporary/bin/docker" "$temporary/tailscale/tailscale"
+chmod 700 "$temporary/bin/openssl" "$temporary/bin/mv" "$temporary/bin/docker" "$temporary/tailscale/tailscale"
 
 jq -n --arg directory "$directory" --arg root "$source_root" --arg machine "$machine" --arg user "$user" --arg trust "$temporary/public/ca.crt" \
   --arg template "$(base64 -w0 "$ROOT/deployment/Caddyfile")" '
@@ -131,6 +153,14 @@ refused 'port 4030 presents a chain that does not verify to a trusted root'
 ! grep -q 'port 4030 presents another certificate' "$temporary/refresh.log" || fail 'The leaf without its intermediate is still the installed certificate'
 rm -f "$temporary/serve-4030"
 refresh || { cat "$temporary/refresh.log" >&2; fail 'The served check passes again'; }
+
+# Both states refuse beside another controller command or a held transaction.
+printf '{"phase":"activating"}\n' > "$directory/transaction.json"
+refused 'A suite transaction is held; recover it first'
+printf '{"phase":"complete"}\n' > "$directory/transaction.json"
+exec 8> "$directory/controller.lock"; flock 8
+refused 'Another controller holds this host'
+exec 8>&-
 
 # ---- The owner archives and removes the native files; the CA directory stays. ----
 mkdir "$temporary/archived"
@@ -177,13 +207,87 @@ grep -q 'cannot renew it with tailscale cert' "$temporary/refresh.log" && ! rest
 public_pair 80 "$temporary/tailscale/next"
 refresh "$temporary/tailscale:" || { cat "$temporary/refresh.log" >&2; fail 'Retired refresh with the console pair due'; }
 jq -e '.changedPorts==[443,4020,4030] and .ingressRestarted==true' "$temporary/result.json" >/dev/null || fail 'Console pair renewal result'
-grep -q "^cert --cert-file .* --key-file .* $fqdn\$" "$temporary/tailscale.calls" || fail 'tailscale cert was asked for the console name'
+grep -q "^cert --cert-file .* --key-file .* --min-validity 528h $fqdn\$" "$temporary/tailscale.calls" || fail 'tailscale cert was asked for a new certificate for the console name'
 for port in 443 4020 4030; do cmp -s "$ingress/native/$port.crt" "$temporary/tailscale/next.crt" && cmp -s "$ingress/native/$port.key" "$temporary/tailscale/next.key" || fail "Port $port has the renewed pair"; done
 cmp -s "$ingress/console.crt" "$temporary/tailscale/next.crt" && cmp -s "$ingress/console.key" "$temporary/tailscale/next.key" || fail 'The console certificate follows the renewed pair'
 backup="$directory/$(jq -r .backup "$temporary/result.json")"
 cmp -s "$backup/config_ingress_console.crt" "$temporary/due.crt" && cmp -s "$backup/config_ingress_native_4030.key" "$temporary/due.key" || fail 'The replaced pair is in the backup'
 cmp -s "$ingress/native/4200.crt" "$directory/config/.migration/identity-leaf.pem" || fail 'The identity leaf was not due and stays'
 refresh "$temporary/tailscale:" && jq -e '.changedPorts==[] and .ingressRestarted==false' "$temporary/result.json" >/dev/null && ! restarted || fail 'A renewed pair is not renewed again'
+renewed_pair=$(snapshot)
+
+# Due again, and the stubs below stand for problems that must not fail a run with over 7 days left.
+due_pair() { for port in 443 4020 4030; do cp "$temporary/due.crt" "$ingress/native/$port.crt"; cp "$temporary/due.key" "$ingress/native/$port.key"; done; cp "$temporary/due.crt" "$ingress/console.crt"; cp "$temporary/due.key" "$ingress/console.key"; }
+due_pair; before=$(snapshot)
+# An older tailscale without --min-validity returns its cached certificate: not renewed yet.
+touch "$temporary/tailscale/old"; cp "$temporary/tailscale/next.crt" "$temporary/next.crt.kept"; cp "$temporary/tailscale/next.key" "$temporary/next.key.kept"
+cp "$temporary/due.crt" "$temporary/tailscale/next.crt"; cp "$temporary/due.key" "$temporary/tailscale/next.key"; : > "$temporary/tailscale.calls"
+refresh "$temporary/tailscale:" || { cat "$temporary/refresh.log" >&2; fail 'A cached Tailscale certificate with over 7 days left failed the run'; }
+jq -e '.changedPorts==[] and (.warnings|any(test("still expires within 21 days.*not renewed yet")))' "$temporary/result.json" >/dev/null && ! restarted && [[ "$(snapshot)" == "$before" ]] || fail 'A cached Tailscale certificate is reported and changes nothing'
+! grep -q -- --min-validity "$temporary/tailscale.calls" || fail 'A tailscale without --min-validity was given it'
+grep -q 'Warning: tailscale cert returned' "$temporary/refresh.log" || fail 'The warning is in the log too'
+rm -f "$temporary/tailscale/old"; mv "$temporary/next.crt.kept" "$temporary/tailscale/next.crt"; mv "$temporary/next.key.kept" "$temporary/tailscale/next.key"
+# tailscaled down is not "no Tailscale": its own warning, and still no failure.
+touch "$temporary/tailscale/down"
+refresh "$temporary/tailscale:" || { cat "$temporary/refresh.log" >&2; fail 'tailscaled down with over 7 days left failed the run'; }
+jq -e '.changedPorts==[] and (.warnings|any(test("tailscale status failed")))' "$temporary/result.json" >/dev/null && ! restarted || fail 'tailscaled down must be its own warning'
+rm -f "$temporary/tailscale/down"
+
+# Killed after writing every file, before the restart: the rerun restarts and checks.
+touch "$temporary/kill-at-restart"
+if ( refresh "$temporary/tailscale:" ) 2>/dev/null; then fail 'The killed run succeeded'; fi
+jq -e '.phase=="written" and .ports==[443,4020,4030]' "$directory/migration/tls-pending.json" >/dev/null || fail 'A written change is marked pending'
+refresh "$temporary/tailscale:" || { cat "$temporary/refresh.log" >&2; fail 'The rerun after a run killed before the restart'; }
+jq -e '.recovered==true and .changedPorts==[443,4020,4030] and .ingressRestarted==true' "$temporary/result.json" >/dev/null && restarted || fail 'The rerun finishes the restart and the served check'
+[[ ! -e "$directory/migration/tls-pending.json" && "$(snapshot)" == "$renewed_pair" ]] || fail 'The rerun converges on the renewed pair and clears the marker'
+
+# Killed between port 443's key and certificate: the rerun restores the backup.
+due_pair; before=$(snapshot)
+printf '%s' "$ingress/native/443.key" > "$temporary/kill-after-mv"
+if ( refresh "$temporary/tailscale:" ) 2>/dev/null; then fail 'The killed run succeeded'; fi
+jq -e '.phase=="writing"' "$directory/migration/tls-pending.json" >/dev/null || fail 'An unfinished change is marked pending'
+cmp -s "$ingress/native/443.key" "$temporary/tailscale/next.key" && cmp -s "$ingress/native/443.crt" "$temporary/due.crt" || fail 'The run was not killed between the key and the certificate'
+pending_backup=$(jq -r '.backup|sub(".*/migration/";"migration/")' "$directory/migration/tls-pending.json")
+# Without the marker, a mismatched pair points at the backup.
+mv "$directory/migration/tls-pending.json" "$temporary/pending.json"
+refused "config/ingress/native/443.crt and its key are not a pair; the most recent tls-refresh backup is $pending_backup"
+mv "$temporary/pending.json" "$directory/migration/tls-pending.json"
+refresh || { cat "$temporary/refresh.log" >&2; fail 'The rerun after a run killed while writing'; }
+grep -q "stopped while writing; restoring the previous files from $pending_backup" "$temporary/refresh.log" || fail 'The rerun says it restores'
+jq -e '.recovered==true and .changedPorts==[] and (.warnings|any(test("was undone")))' "$temporary/result.json" >/dev/null || fail 'The rerun reports the undone change'
+[[ ! -e "$directory/migration/tls-pending.json" && "$(snapshot)" == "$before" ]] || fail 'The rerun restores every file of the unfinished change'
+refresh "$temporary/tailscale:" && jq -e '.changedPorts==[443,4020,4030]' "$temporary/result.json" >/dev/null && [[ "$(snapshot)" == "$renewed_pair" ]] || fail 'The renewal then succeeds'
+
+# The console and the ports serving its pair must carry the origin's name, never the short one.
+cp -a "$ingress" "$temporary/ingress.kept"
+"$real_openssl" req -x509 -newkey rsa:2048 -nodes -days 365 -subj /CN=hive -addext 'subjectAltName=DNS:hive' -keyout "$temporary/short.key" -out "$temporary/short.crt" >/dev/null 2>&1
+for port in 443 4020 4030; do cp "$temporary/short.crt" "$ingress/native/$port.crt"; cp "$temporary/short.key" "$ingress/native/$port.key"; done
+cp "$temporary/short.crt" "$ingress/console.crt"; cp "$temporary/short.key" "$ingress/console.key"
+refused "port 443 presents a certificate that is not valid for $fqdn"
+grep -q "port 4030 presents a certificate that is not valid for $fqdn" "$temporary/refresh.log" || fail 'A port serving the console pair must carry the origin name'
+jq -e '.listeners|length==5' "$directory/migration/native-tls.json" >/dev/null || fail 'Record'
+rm -rf "$ingress"; mv "$temporary/ingress.kept" "$ingress"
+
+# Installed files that are not served (an ingress that missed a restart): one restart, then pass.
+cp "$temporary/due.crt" "$temporary/stale-4020"
+refresh || { cat "$temporary/refresh.log" >&2; fail 'A stale served certificate after one restart'; }
+jq -e '.changedPorts==[] and .ingressRestarted==true' "$temporary/result.json" >/dev/null && [[ $(grep -c 'restart ingress' "$temporary/docker.calls") == 1 ]] || fail 'A stale served certificate gets exactly one restart'
+
+# The identity leaf turns due during the run: it is renewed before the served check.
+identity_leaf 3 "$ingress/native/4200.key" "$ingress/native/4200.crt"
+touch "$temporary/due-late"
+refresh || { cat "$temporary/refresh.log" >&2; fail 'An identity leaf that turned due during the run failed it'; }
+[[ ! -e "$temporary/due-late" ]] || fail 'The simulated first check was not used'
+jq -e '.changedPorts==[4200]' "$temporary/result.json" >/dev/null || fail 'The identity leaf is rechecked before the served check'
+
+# Old backups hold old private keys: five newest are kept, and none older than 90 days.
+for index in 1 2 3 4 5 6 7; do mkdir -p "$directory/migration/tls-backups/20260101T00000${index}Z.test"; done
+touch -d '100 days ago' "$directory/migration/tls-backups"/*.test
+identity_leaf 3 "$ingress/native/4200.key" "$ingress/native/4200.crt"
+refresh || { cat "$temporary/refresh.log" >&2; fail 'A renewal with old backups'; }
+kept=$(find "$directory/migration/tls-backups" -mindepth 1 -maxdepth 1 -type d | wc -l)
+latest=$(jq -r .backup "$temporary/result.json")
+[[ $kept -le 5 && -d "$directory/$latest" ]] && ! find "$directory/migration/tls-backups" -mindepth 1 -maxdepth 1 -name '*.test' | grep -q . || fail "Backups were not pruned ($kept kept)"
 
 # A failure after the backup restores every replaced file.
 identity_leaf 3 "$ingress/native/4200.key" "$ingress/native/4200.crt"
@@ -212,6 +316,11 @@ mv "$temporary/memory.key" "$ingress/native/18443.key"
 mkdir -p "$source_root/opt/hive-router/shared"; cp "$temporary/archived/opt/hive-router/shared/.env" "$source_root/opt/hive-router/shared/.env"
 refused 'Some native files are gone while others remain (missing: /opt/hive-iam/.env /opt/hive-skills/shared/.env /opt/hivemem/.env)'
 rm -rf "$source_root/opt/hive-router"
+# A record whose ports differ from the configuration says how to recover.
+cp "$directory/migration/native-tls.json" "$temporary/record.json"
+jq '.listeners|=map(select(.port!=18443))' "$temporary/record.json" > "$directory/migration/native-tls.json"
+refused 'remove it and run tls-refresh again: without it, the configuration decides'
+cp "$temporary/record.json" "$directory/migration/native-tls.json"
 
 # Without the record (an installation retired before this release), the files themselves decide.
 rm -f "$directory/migration/native-tls.json"
