@@ -423,6 +423,19 @@ first, on the stopped store, after a backup.
 data and the credential settings from before the rename, so they stay consistent. A code-only
 rollback keeps the renamed data, which older HiveMem versions read, and the re-linked settings.
 
+## Suite 3.18.1: certificate refresh after the native files are retired
+
+3.18.1 pins exactly the products of 3.18.0; only the controller changes, and nothing needs
+`--allow-migrations`.
+
+- **From 3.18.0:** upgrade as usual. A code-only `rollback` to 3.18.0 works.
+- **From 3.17.1:** the steps of [Suite 3.18.0](#suite-3180-magnus-400) apply with `--release 3.18.1`
+  (install the 4.0.0 Magnus host agent first).
+- **Installations moved with `hive.sh migrate-native`:** see
+  [Certificate refresh after the native files are retired](#certificate-refresh-after-the-native-files-are-retired-from-3181).
+  Schedule `migrate-native tls-refresh` from the 3.18.1 checkout and watch its failures and its
+  `warnings`.
+
 ## Suite 3.18.0: Magnus 4.0.0
 
 3.18.0 pins Magnus 4.0.0 (server, fleet gateway and host agent); every other product is that of
