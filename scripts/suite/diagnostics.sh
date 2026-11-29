@@ -25,7 +25,7 @@ hive_doctor_json() {
   [[ -z "${HIVE_REGISTRY_ORIGINAL_CONFIG:-}" ]] || HIVE_CONFIG=$HIVE_REGISTRY_ORIGINAL_CONFIG
   while IFS= read -r host; do
     : > "$error"
-    if (hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/public-runtime.sh" "$HIVE_ROOT/scripts/suite/preflight-host.sh")") > /dev/null 2> "$error"; then result=passed; else result=failed; ok=false; fi
+    if (hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/env-file-host.sh" "$HIVE_ROOT/scripts/suite/public-runtime.sh" "$HIVE_ROOT/scripts/suite/preflight-host.sh")") > /dev/null 2> "$error"; then result=passed; else result=failed; ok=false; fi
     detail=$(hive_diagnostics_last_line "$error")
     hosts=$(jq -c --arg host "$host" --arg result "$result" --arg detail "$detail" \
       '.+[{host:$host,preflight:$result}+(if $result=="failed" then {error:$detail} else {} end)]' <<< "$hosts")

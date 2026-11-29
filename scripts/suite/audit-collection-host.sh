@@ -34,10 +34,9 @@ product() {
   jq -e --argjson products "$products" 'type=="string" and (. as $name|$products|index($name))' <<< "$1" >/dev/null || die 'Unknown audit product'
 }
 https_origin() { [[ "$1" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || die 'Endpoints must be HTTPS origins'; }
-# Compose and systemd semantics: the last assignment wins; one pair of quotes is removed.
+# The value as Docker Compose reads it (env-file-host.sh, transported first).
 get() {
-  jq -Rrs --arg key "$2" --arg sq "'" 'split("\n")|map(select(startswith($key+"="))|.[($key|length)+1:]|
-    if length>1 and ((startswith("\"") and endswith("\"")) or (startswith($sq) and endswith($sq))) then .[1:-1] else . end)|last // empty' "$1"
+  hive_env_get "$1" "$2" || die "$2 cannot be read as Docker Compose reads it; fix it by hand first"
 }
 # Replaces or appends KEY='VALUE' lines for the changed keys only, keeping every other line, the
 # owner and the mode, and the initializer's record of the file.
@@ -69,9 +68,9 @@ update() {
   resume_receipt "$file"
   # Current and wanted values travel on standard input or are read from the file, never in a
   # command line, where any account could read the client secrets.
-  current=$(printf '%s' "$wanted" | jq -c --rawfile env "$file" --arg sq "'" '
-    ($env|split("\n")) as $lines | with_entries(.key as $key | .value=([$lines[]|select(startswith($key+"="))|.[($key|length)+1:]|
-      if length>1 and ((startswith("\"") and endswith("\"")) or (startswith($sq) and endswith($sq))) then .[1:-1] else . end]|last // ""))')
+  # Each current value as Docker Compose reads it (env-file-host.sh).
+  current=$(printf '%s' "$wanted" | jq -c --rawfile env "$file" "$hive_env_jq"'with_entries(.key as $key | .value=($env|hive_env_value($key)))') ||
+    die "${file##*/} has a value that cannot be read as Docker Compose reads it; fix it by hand first"
   changes=$(printf '%s\n%s\n' "$wanted" "$current" | jq -cs '.[1] as $current | .[0]|with_entries(select(.value!=$current[.key]))')
   [[ "$changes" != '{}' ]] || return 0
   jq -e --arg sq "'" 'all(to_entries[]; (.key|test("^[A-Z][A-Z0-9_]*$")) and (.value|type)=="string" and (.value|contains($sq)|not) and (.value|test("[\n\r]")|not))' <<< "$changes" >/dev/null || die 'A value cannot be represented in an environment file'
@@ -147,7 +146,7 @@ accept() {
     hivemem)
       # HiveMem links a service on its native issuer, with only the scope the export needs.
       [[ -n $(get "$file" OATHWEAVE_JWKS_URL) ]] || die 'HiveMem has no OATHWEAVE_JWKS_URL to verify service tokens'
-      services=$(get "$file" HIVEMEM_OATHWEAVE_SERVICES_JSON); [[ -n "$services" ]] || services='[]'
+      services=$(get "$file" HIVEMEM_OATHWEAVE_SERVICES_JSON) || exit 1; [[ -n "$services" ]] || services='[]'
       jq -e 'type=="array"' <<< "$services" >/dev/null 2>&1 || die 'HIVEMEM_OATHWEAVE_SERVICES_JSON is not a JSON array'
       update "$file" "$(jq -nc --argjson services "$services" --arg issuer "$issuer" --arg client "$client" '{
         HIVEMEM_OATHWEAVE_SERVICES_JSON:([$services[]|select(.clientId!=$client)]+[{issuer:$issuer,clientId:$client,localId:"cindertrace-audit",scopes:["audit:read"]}]|tojson)}')";;
@@ -156,7 +155,7 @@ accept() {
     embermend)
       # An integration grant with only audit:read, scoped to this installation. The worker reads
       # the same environment.
-      grants=$(get "$file" EMBERMEND_IDENTITY_GRANTS); [[ -n "$grants" ]] || grants='[]'
+      grants=$(get "$file" EMBERMEND_IDENTITY_GRANTS) || exit 1; [[ -n "$grants" ]] || grants='[]'
       jq -e 'type=="array"' <<< "$grants" >/dev/null 2>&1 || die 'EMBERMEND_IDENTITY_GRANTS is not a JSON array'
       update "$file" "$(jq -nc --argjson grants "$grants" --arg client "$client" --arg installation "$installation" --argjson issuers "$(native_issuers "$file" "$issuer")" '$issuers+{
         EMBERMEND_IDENTITY_GRANTS:([$grants[]|select(.subject!=$client)]+[{subject:$client,kind:"integration",permissions:["audit:read"],scope:{installationId:$installation,applicationIds:[],targetIds:[]}}]|tojson)}')"

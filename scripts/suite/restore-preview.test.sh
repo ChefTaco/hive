@@ -81,4 +81,27 @@ grep -q 'Native profile archive verification failed' "$temporary/error" || fail 
 [[ $(tree_digest "$directory/data") == "$before" ]] || fail 'Corrupt native bundle changed suite data'
 if STUB_RUNNING=true run restore-preview; then fail 'Preview accepted a running suite'; fi
 grep -q 'All installation containers must be stopped' "$temporary/error" || fail 'Preview did not require held services'
-printf 'Passed: restore preview verifies native bundles before preparation, binds held inventories, never approves writes or replaces data, and refuses running services.\n'
+
+# A held upgrade (its transaction still open) is restored from its pre-upgrade archive. The preview
+# (--prepare-reconciliation) can prepare over the held transaction without an approval, since it
+# only holds services and prints the template; the restore itself still needs the approval.
+rm -rf "$directory/native-profiles"; archive
+held=$(printf '%064d' 9)
+jq -nc --arg plan "$held" '{schema:1,plan:$plan,operation:"upgrade",phase:"migration-started"}' > "$directory/transaction.json"
+prepare() { # PREVIEW
+  : > "$STUB_CALLS"
+  jq -nc --arg directory "$directory" --arg plan "$plan" --argjson preview "$1" \
+    '{directory:$directory,installation:"example",host:"control",plan:$plan,action:"prepare",operation:"restore",prepareReconciliation:$preview,version:"0.1.0",archive:"example",agents:[],inference:[]}' |
+    bash <(printf '%s\n' "$script") > "$temporary/result" 2> "$temporary/error"
+}
+if prepare false; then fail 'A restore over a held upgrade was prepared without its approval'; fi
+grep -q 'Restore requires installation-bound write reconciliation' "$temporary/error" || { cat "$temporary/error" >&2; fail 'The missing approval was not named'; }
+jq -e --arg plan "$held" '.plan==$plan and .phase=="migration-started"' "$directory/transaction.json" >/dev/null || fail 'The refused restore changed the held transaction'
+prepare true || { cat "$temporary/error" >&2; fail 'The restore preview could not prepare over a held upgrade'; }
+jq -e --arg plan "$plan" '.plan==$plan and .operation=="restore" and .phase=="prepared"' "$directory/transaction.json" >/dev/null || fail 'The preview did not take over the held transaction'
+ls "$directory"/recovery-transaction.*.json >/dev/null 2>&1 && jq -e --arg plan "$held" '.plan==$plan and .operation=="upgrade"' "$directory"/recovery-transaction.*.json >/dev/null || fail 'The held upgrade transaction was not retained'
+[[ $(tree_digest "$directory/data") == "$before" ]] || fail 'The preview preparation replaced data'
+jq -nc --arg plan "$plan" '{schema:1,plan:$plan,operation:"restore",phase:"quiesced"}' > "$directory/transaction.json"
+run restore-preview || { cat "$temporary/error" >&2; fail 'The held restore produced no template'; }
+jq -e '.hosts.control.subsequentWritesReconciled==false' "$temporary/result" >/dev/null || fail 'The held restore template approved writes'
+printf 'Passed: restore preview verifies native bundles before preparation, binds held inventories, never approves writes or replaces data, refuses running services, and prepares its preview over a held upgrade.\n'

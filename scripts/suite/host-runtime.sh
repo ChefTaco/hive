@@ -337,7 +337,11 @@ case "$action" in
   prepare)
     if [[ -f "$transaction" ]] && ! closed; then
       if [[ $(jq -r .operation <<< "$input") == restore ]]; then
-        verify_archive; check_reconciliation
+        # Restore is the way back from a held upgrade. Its preview (--prepare-reconciliation) only
+        # holds services and prints the approval template, so it needs no approval yet; the
+        # restore itself checks the reviewed reconciliation here and again before replacing data.
+        verify_archive
+        [[ $(jq -r '.prepareReconciliation==true' <<< "$input") == true ]] || check_reconciliation
         cp -- "$transaction" "$directory/recovery-transaction.$(date -u +%Y%m%d%H%M%S).json"
         record prepared
       elif recovery_proof=$(hive_unchanged_failed_rehearsal); then
@@ -399,6 +403,7 @@ case "$action" in
     if [[ "$operation" == upgrade && $(jq -r .allowMigrations <<< "$input") != true ]]; then
       hive_schema_upgrade_preflight "$directory/candidate.$plan.json" "$directory/manifest.$plan.json"
     fi
+    if [[ "$operation" == upgrade || "$operation" == rollback ]] && declare -F hive_env_preflight >/dev/null; then hive_env_preflight "$directory/candidate.$plan.json"; fi
     if [[ "$operation" == rollback ]] && declare -F hive_embermend_grant_rollback_check >/dev/null; then hive_embermend_grant_rollback_check "$directory/candidate.$plan.json"; fi
     ;;
   stage)

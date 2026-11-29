@@ -385,5 +385,5 @@ hive_remove_action() { # HOST ACTION REQUEST [SUDO]
     else sudo=false; remote_sudo=true; fi
   fi
   HIVE_HOST_LOCAL_SUDO=$sudo HIVE_HOST_REMOTE_SUDO=$remote_sudo HIVE_HOST_ACTION=$2 HIVE_UNINSTALL_INPUT=$3 \
-    hive_host "$1" "$(cat "$HIVE_ROOT/scripts/suite/public-runtime.sh" "$HIVE_ROOT/scripts/suite/initialize-full-host.sh" "$HIVE_ROOT/scripts/suite/product-files-host.sh" "$HIVE_ROOT/scripts/suite/remove-product-host.sh")"
+    hive_host "$1" "$(cat "$HIVE_ROOT/scripts/suite/env-file-host.sh" "$HIVE_ROOT/scripts/suite/public-runtime.sh" "$HIVE_ROOT/scripts/suite/initialize-full-host.sh" "$HIVE_ROOT/scripts/suite/product-files-host.sh" "$HIVE_ROOT/scripts/suite/remove-product-host.sh")"
 }

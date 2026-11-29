@@ -13,7 +13,7 @@
 hive_security_inventory_path=/api/v1/security-integration/inventory
 
 hive_security_inventory_action() { # HOST ACTION INPUT
-  HIVE_HOST_ACTION=$2 HIVE_SECURITY_INVENTORY_INPUT=$3 hive_host "$1" "$(cat "$HIVE_ROOT/scripts/suite/security-inventory-host.sh")"
+  HIVE_HOST_ACTION=$2 HIVE_SECURITY_INVENTORY_INPUT=$3 hive_host "$1" "$(cat "$HIVE_ROOT/scripts/suite/env-file-host.sh" "$HIVE_ROOT/scripts/suite/security-inventory-host.sh")"
 }
 
 # Where Cindertrace reads the inventory and who holds the Magnus side, or only notes.

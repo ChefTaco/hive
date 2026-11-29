@@ -66,7 +66,7 @@ hive_console_clients_settings() { # MODE
   policies=$(hive_console_clients_reviewed | jq -c 'map({key:.id,value:{audience,permissions}})|from_entries')
   while IFS= read -r host; do
     request=$(jq -nc --arg mode "$mode" --arg issuer "$issuer" --argjson policies "$policies" --argjson superseded "$(hive_console_clients_superseded)" '{mode:$mode,issuer:$issuer,policies:$policies,superseded:$superseded}')
-    result=$(HIVE_HOST_ACTION=browser-signin HIVE_BROWSER_SIGNIN_INPUT=$request hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/ownership-host.sh" "$HIVE_ROOT/scripts/suite/input-artifacts-host.sh" "$HIVE_ROOT/scripts/suite/browser-signin-host.sh")" | grep '^{' | tail -1) ||
+    result=$(HIVE_HOST_ACTION=browser-signin HIVE_BROWSER_SIGNIN_INPUT=$request hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/env-file-host.sh" "$HIVE_ROOT/scripts/suite/ownership-host.sh" "$HIVE_ROOT/scripts/suite/input-artifacts-host.sh" "$HIVE_ROOT/scripts/suite/browser-signin-host.sh")" | grep '^{' | tail -1) ||
       { printf 'The browser sign-in settings on %s could not be %s; see the reason above.\n' "$host" "$([[ "$mode" == check ]] && printf read || printf applied)" >&2; return 1; }
     jq -e '(.changes|type=="array") and (.problems|type=="array") and (.kept|type=="array")' <<< "$result" >/dev/null 2>&1 || { printf '%s did not report its browser sign-in settings.\n' "$host" >&2; return 1; }
     issuer=$(jq -r --arg issuer "$issuer" '.issuer // $issuer' <<< "$result")

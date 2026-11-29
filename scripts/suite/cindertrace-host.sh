@@ -34,10 +34,9 @@ for path in "$config/.credentials" "$store"; do
   [[ ! -L "$path" ]] || die 'Unsafe credential directory'
   install -d -m 700 -- "$path"
 done
-# Compose semantics: the last assignment wins; one pair of quotes is removed.
+# The value as Docker Compose reads it (env-file-host.sh, transported first).
 get() {
-  jq -Rrs --arg key "$1" --arg sq "'" 'split("\n")|map(select(startswith($key+"="))|.[($key|length)+1:]|
-    if length>1 and ((startswith("\"") and endswith("\"")) or (startswith($sq) and endswith($sq))) then .[1:-1] else . end)|last // empty' "$environment"
+  hive_env_get "$environment" "$1" || die "$1 cannot be read as Docker Compose reads it; fix it by hand first"
 }
 records() {
   local file
@@ -142,10 +141,10 @@ if [[ -n "$running" ]]; then
   sources_file="$store/$running.sources.env" collector_env="$config/cindertrace-collector.env" collector_config="$config/cindertrace-collector"
   [[ -f "$sources_file" && ! -L "$sources_file" ]] || die "The source settings of $running are missing: $sources_file"
   (( (8#$(stat -c %a "$sources_file") & 077)==0 )) || die "$sources_file must be owner-only"
-  settings=$(jq -Rn --arg sq "'" '[inputs|select(test("^[ \t]*(#|$)")|not)|
-      if test("^[A-Z][A-Z0-9_]*=") then {key:.[:index("=")],value:.[index("=")+1:]} else error("Lines are KEY=VALUE") end|
-      .value |= (if length>1 and ((startswith("\"") and endswith("\"")) or (startswith($sq) and endswith($sq))) then .[1:-1] else . end)]|from_entries' < "$sources_file") ||
-    die "$sources_file has a line that is not KEY=VALUE"
+  # Each value as Docker Compose reads it (env-file-host.sh).
+  settings=$(jq -Rn "$hive_env_jq"'[inputs|select(test("^[ \t]*(#|$)")|not)|
+      if test("^[A-Z][A-Z0-9_]*=") then (capture("^(?<key>[A-Z][A-Z0-9_]*)=").key) as $key | {key:$key,value:(hive_env_parse($key).value)} else error("Lines are KEY=VALUE") end]|from_entries' < "$sources_file") ||
+    die "$sources_file has a line that is not KEY=VALUE, or a value that cannot be read as Docker Compose reads it"
   # Only source settings: the identity, credential, API and state of the collector are generated.
   jq -e 'keys-["LOKI_URL","LOKI_QUERY","LOKI_LIMIT","LOKI_READ_TOKEN","UI_SECURITY_SOURCES_JSON","CHATTERMOST_SECURITY_EXPORT_URL","CHATTERMOST_SECURITY_EXPORT_TOKEN","TAILSCALE_SECURITY_TOKEN","TAILSCALE_TAILNET","SECURITY_FUSION_MAX_RESPONSE_BYTES","SECURITY_FUSION_QUIET_AFTER_HOURS","SECURITY_FUSION_QUIET_SOURCES"]|length==0' <<< "$settings" >/dev/null ||
     die "$sources_file sets $(jq -r 'keys-["LOKI_URL","LOKI_QUERY","LOKI_LIMIT","LOKI_READ_TOKEN","UI_SECURITY_SOURCES_JSON","CHATTERMOST_SECURITY_EXPORT_URL","CHATTERMOST_SECURITY_EXPORT_TOKEN","TAILSCALE_SECURITY_TOKEN","TAILSCALE_TAILNET","SECURITY_FUSION_MAX_RESPONSE_BYTES","SECURITY_FUSION_QUIET_AFTER_HOURS","SECURITY_FUSION_QUIET_SOURCES"]|join(", ")' <<< "$settings"), which are not source settings"

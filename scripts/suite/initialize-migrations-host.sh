@@ -100,38 +100,28 @@ hive_schema_upgrade_preflight() {
   done < <(jq -r --slurpfile candidate "$candidate" '.components|to_entries[]|select(.value.initialization!=null and $candidate[0].services[.key]!=null)|.key' "$manifest")
 }
 
-# Environment files: compose and systemd semantics, the last assignment wins and one pair of
-# quotes is removed (the same reader as memory-credential-host.sh).
+# Environment files are read and changed with env-file-host.sh (transported before this file), as
+# Docker Compose reads them: the last assignment wins, and unquoted, single-quoted and
+# double-quoted (escaped) values all mean what Compose makes of them. A value Compose would read
+# differently stops the step instead of being guessed.
 hive_identity_env_get() {
-  jq -Rrs --arg key "$2" --arg sq "'" 'split("\n")|map(select(startswith($key+"="))|.[($key|length)+1:]|
-    if length>1 and ((startswith("\"") and endswith("\"")) or (startswith($sq) and endswith($sq))) then .[1:-1] else . end)|last // empty' "$1"
+  hive_env_get "$1" "$2" || die "$2 in $1 cannot be read; fix it by hand first"
 }
 # Stages one KEY=VALUE replacement of an environment file next to it, keeping every other line,
 # the owner and the mode. The line that applies (the last KEY= line) is replaced where it is, in its
-# own quoting, so a change and its reverse give back the same bytes; earlier KEY= lines go, and a
-# new key is appended single-quoted. An unquoted value stays unquoted only while it needs no quotes
-# (no whitespace, $, # or leading quote); otherwise it is single-quoted. The value never reaches a
-# command line. Nothing live changes until hive_identity_commit moves the staged files.
+# own quoting (hive_env_set), so a change and its reverse give back the same bytes; earlier KEY=
+# lines go, and a new key is appended single-quoted. An unquoted value stays unquoted only while it
+# needs no quotes (no whitespace, $, # or leading quote); otherwise it is single-quoted. The value
+# never reaches a command line. Nothing live changes until hive_identity_commit moves the staged
+# files.
 hive_identity_env_stage() {
   local file=$1 key=$2 value=$3 source staged="$1.memory-identity-staged"
-  [[ "$key" =~ ^[A-Z][A-Z0-9_]*$ && "$value" != *"'"* && "$value" != *$'\n'* && "$value" != *$'\r'* ]] || die 'A value cannot be represented in an environment file'
+  [[ "$key" =~ ^[A-Z][A-Z0-9_]*$ && "$value" != *$'\n'* && "$value" != *$'\r'* ]] || die 'A value cannot be represented in an environment file'
   [[ ! -L "$staged" ]] || die 'Unsafe staged environment file'
   source=${hive_identity_staged[$file]:-$file}
-  jq -Rjs --arg key "$key" --arg sq "'" --rawfile value <(printf '%s' "$value") '
-    (if endswith("\n") then .[:-1] else . end | if .=="" then [] else split("\n") end) as $lines |
-    [range(0; $lines|length) | select($lines[.]|startswith($key+"="))] as $hits |
-    if ($hits|length)==0 then $lines + [$key+"="+$sq+$value+$sq]
-    else
-      ($lines[$hits[-1]][($key|length)+1:]) as $old |
-      (if ($old|length)>1 and ($old|startswith($sq)) and ($old|endswith($sq)) then $sq+$value+$sq
-       elif ($old|length)>1 and ($old|startswith("\"")) and ($old|endswith("\"")) then
-         (if ($value|test("[\"\\\\$`]")) then $sq+$value+$sq else "\""+$value+"\"" end)
-       elif ($value|test("[\\s$#]|^[\"\u0027]")) then $sq+$value+$sq
-       else $value end) as $written |
-      [range(0; $lines|length) as $i | if $i==$hits[-1] then $key+"="+$written elif ($hits|index($i))!=null then empty else $lines[$i] end]
-    end | join("\n") + "\n"' "$source" > "$staged.next" &&
+  hive_env_render_set "$source" "$key" <(printf '%s' "$value") > "$staged.next" &&
     chown --reference="$file" -- "$staged.next" && chmod 600 -- "$staged.next" && sync -f "$staged.next" && mv -T -- "$staged.next" "$staged" ||
-    die 'The environment file could not be staged'
+    { rm -f -- "$staged.next"; die 'The environment file could not be staged'; }
   hive_identity_staged[$file]=$staged
 }
 # Stages the removal of every KEY= line of an environment file in the same way.
@@ -140,9 +130,9 @@ hive_identity_env_unset_stage() {
   [[ "$key" =~ ^[A-Z][A-Z0-9_]*$ ]] || die 'A setting name cannot be represented in an environment file'
   [[ ! -L "$staged" ]] || die 'Unsafe staged environment file'
   source=${hive_identity_staged[$file]:-$file}
-  { grep -vE "^$key=" -- "$source" || true; } > "$staged.next" &&
+  hive_env_render_unset "$source" "$key" > "$staged.next" &&
     chown --reference="$file" -- "$staged.next" && chmod 600 -- "$staged.next" && sync -f "$staged.next" && mv -T -- "$staged.next" "$staged" ||
-    die 'The environment file could not be staged'
+    { rm -f -- "$staged.next"; die 'The environment file could not be staged'; }
   hive_identity_staged[$file]=$staged
 }
 # The initializer's record of a replaced file follows its new content.
@@ -214,6 +204,39 @@ hive_emberpath_issuer_files() {
     hive_identity_env_unset_stage "$file" HIVE_ROUTER_IAM_ISSUER
   done < <(jq -r '.services.emberpath.env_file[]? | if type=="string" then . else .path end' "$candidate")
 }
+# Before anything stops (the compatibility step of an upgrade or a rollback): every environment
+# value that the migrate and activate steps, and the post-upgrade steps after them, read or change
+# must be one Hive reads exactly as Docker Compose does, with the JSON type they need. Those steps
+# run after one-way migrations, so a value they cannot read is refused here, while every service
+# still runs and nothing was changed. Read-only; no value is printed. A step that starts reading or
+# changing another setting adds it to hive_env_preflight_keys.
+hive_env_preflight_keys() {
+  jq -nr '{
+    emberpath:{HIVE_ROUTER_IAM_ISSUER:"string",OATHWEAVE_NATIVE_ISSUERS:"string",HIVE_ROUTER_MEMORY_PROXY_TOKEN:"string",EMBERPATH_HIVEMEM_CLIENT_ID:"string"},
+    hivemem:{HIVEMEM_OATHWEAVE_SERVICES_JSON:"array",HIVEMEM_ADMIN_TOKEN:"string",OATHWEAVE_JWKS_URL:"string"},
+    embermend:{EMBERMEND_IDENTITY_GRANTS:"array",OATHWEAVE_NATIVE_ISSUERS:"string"},
+    "embermend-worker":{EMBERMEND_IDENTITY_GRANTS:"array",OATHWEAVE_NATIVE_ISSUERS:"string"},
+    hiveskills:{OATHWEAVE_NATIVE_ISSUERS:"string"},
+    ardentstudio:{OATHWEAVE_NATIVE_ISSUERS:"string"},
+    oathweave:{JWT_ISSUER:"string",IAM_BROWSER_ISSUER:"string",IAM_BROWSER_CLIENT_POLICIES:"object",IAM_MACHINE_CLIENT_POLICIES:"object",IAM_MACHINE_CLIENT_SECRETS:"object"}
+  }|to_entries[]|.key as $component|.value|to_entries[]|[$component,.key,.value]|@tsv'
+}
+hive_env_preflight() { # CANDIDATE
+  local candidate=$1 component file key type value failed=false
+  local -A keys=()
+  while IFS=$'\t' read -r component key type; do keys[$component]+="$key:$type "; done < <(hive_env_preflight_keys)
+  while IFS=$'\t' read -r component file; do
+    [[ -n "${keys[$component]:-}" && -f "$file" && ! -L "$file" ]] || continue
+    for key in ${keys[$component]}; do
+      type=${key#*:}; key=${key%%:*}
+      if ! value=$(hive_env_get "$file" "$key"); then failed=true; continue; fi
+      if [[ -n "$value" && "$type" != string ]] && ! jq -e --arg type "$type" 'type==$type' <<< "$value" >/dev/null 2>&1; then
+        printf 'Hive host: %s in %s is not a JSON %s\n' "$key" "$file" "$type" >&2; failed=true
+      fi
+    done
+  done < <(jq -r '.services|to_entries[]|.key as $component|.value.env_file[]?|[$component,(if type=="string" then . else .path end)]|@tsv' "$candidate")
+  [[ "$failed" != true ]] || die 'Environment values above cannot be read as Docker Compose reads them; fix them by hand, then repeat. Nothing was stopped or changed'
+}
 # The operator's Embermend grant for the Embermend that runs next. Embermend 0.7.0 adds the
 # operator-only permission jobs:recover (embermendJobsRecover, from the signed manifest), and an
 # earlier Embermend refuses at startup a grant naming a permission it does not know. Only a grant
@@ -241,7 +264,7 @@ hive_embermend_grant_stage() { # DEFINITION WANT
   while IFS= read -r file; do
     [[ -n "$file" && -f "$file" && ! -L "$file" ]] || continue
     source=${hive_identity_staged[$file]:-$file}
-    current=$(hive_identity_env_get "$source" EMBERMEND_IDENTITY_GRANTS)
+    current=$(hive_identity_env_get "$source" EMBERMEND_IDENTITY_GRANTS) || exit 1
     [[ -n "$current" ]] || continue
     jq -e 'type=="array"' <<< "$current" >/dev/null 2>&1 || die "EMBERMEND_IDENTITY_GRANTS in $file is not a JSON array; fix it by hand first"
     next=$(hive_embermend_grant_aligned "$current" "$want")
@@ -268,7 +291,7 @@ hive_embermend_grant_rollback_check() { # DEFINITION
   jq -e '.placements.embermend!=null and .embermendJobsRecover!=true' <<< "$input" >/dev/null || return 0
   while IFS= read -r file; do
     [[ -n "$file" && -f "$file" && ! -L "$file" ]] || continue
-    current=$(hive_identity_env_get "$file" EMBERMEND_IDENTITY_GRANTS)
+    current=$(hive_identity_env_get "$file" EMBERMEND_IDENTITY_GRANTS) || exit 1
     [[ -n "$current" ]] && jq -e 'type=="array"' <<< "$current" >/dev/null 2>&1 || continue
     left=$(hive_embermend_grant_aligned "$current" false | jq -r '[.[]|select(type=="object" and (.permissions|type=="array") and (.permissions|index("jobs:recover")!=null))|.subject]|join(", ")')
     [[ -z "$left" ]] || die "The target release's Embermend refuses the jobs:recover permission, which the grant of $left in $file still names (changed by hand, so Hive does not narrow it). Remove jobs:recover from that grant, then repeat the rollback; nothing was stopped"
@@ -324,7 +347,7 @@ hive_embermend_grant_restore() { # ARCHIVED_RELEASE_VERSION [compare|after]
   if [[ "$mode" == after ]]; then inputs_before=$(deployment_inputs_digest "$directory/compose.json") || inputs_before=''; fi
   while IFS= read -r file; do
     [[ -n "$file" && -f "$file" && ! -L "$file" ]] || continue
-    current=$(hive_identity_env_get "$file" EMBERMEND_IDENTITY_GRANTS)
+    current=$(hive_identity_env_get "$file" EMBERMEND_IDENTITY_GRANTS) || exit 1
     [[ -n "$current" ]] && jq -e 'type=="array"' <<< "$current" >/dev/null 2>&1 || continue
     next=$(hive_embermend_grant_aligned "$current" false)
     [[ "$next" != "$(jq -c . <<< "$current")" ]] || continue
@@ -415,7 +438,7 @@ hive_memory_identity_relink_files() {
   fi
   memory="$config/hivemem.env"
   if [[ -f "$memory" && ! -L "$memory" ]]; then
-    services=$(hive_identity_env_get "$memory" HIVEMEM_OATHWEAVE_SERVICES_JSON)
+    services=$(hive_identity_env_get "$memory" HIVEMEM_OATHWEAVE_SERVICES_JSON) || exit 1
     if [[ -n "$services" ]] && jq -e --arg from "$from" 'type=="array" and any(.[]; .localId==$from)' <<< "$services" >/dev/null 2>&1; then
       hive_identity_env_stage "$memory" HIVEMEM_OATHWEAVE_SERVICES_JSON "$(jq -c --arg from "$from" --arg to "$to" 'map(if .localId==$from then .localId=$to else . end)' <<< "$services")"
       printf 'Memory identity: HiveMem service links now act as %s\n' "$to" >&2
@@ -439,7 +462,7 @@ hive_memory_identity_relink_files() {
 # under two minutes left, is left as it is.
 hive_identity_reissue() {
   local candidate=$1 file=$2 key=$3 from=$4 to=$5 expired_note=$6 legacy claims remaining token issued
-  legacy=$(hive_identity_env_get "$file" "$key")
+  legacy=$(hive_identity_env_get "$file" "$key") || exit 1
   [[ -n "$legacy" ]] || return 0
   claims=$(hive_identity_jwt_claims "$legacy")
   jq -e --arg from "$from" '.sub==$from' <<< "${claims:-null}" >/dev/null 2>&1 || return 0

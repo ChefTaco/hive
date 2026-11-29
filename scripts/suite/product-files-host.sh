@@ -3,10 +3,9 @@
 # this file: reading and editing an installation's existing configuration in place. The caller
 # defines die, $config (the installation's config directory) and the changed array first.
 
-# Compose semantics: the last assignment wins; one pair of quotes is removed.
+# The value as Docker Compose reads it (env-file-host.sh, transported first).
 get() {
-  jq -Rrs --arg key "$2" --arg sq "'" 'split("\n")|map(select(startswith($key+"="))|.[($key|length)+1:]|
-    if length>1 and ((startswith("\"") and endswith("\"")) or (startswith($sq) and endswith($sq))) then .[1:-1] else . end)|last // empty' "$1"
+  hive_env_get "$1" "$2" || die "$2 cannot be read as Docker Compose reads it; fix it by hand first"
 }
 
 # Fresh setup's record of FILE follows its new bytes, so tls-refresh and the console certificate
@@ -60,7 +59,7 @@ update() { # FILE JSON-OBJECT
 # JSON of the expected type stops the change.
 json_entry() { # FILE KEY DEFAULT TYPE
   local value
-  value=$(get "$1" "$2"); [[ -n "$value" ]] || value=$3
+  value=$(get "$1" "$2") || exit 1; [[ -n "$value" ]] || value=$3
   jq -e --arg type "$4" 'type==$type' <<< "$value" >/dev/null 2>&1 || die "$2 in ${1#"$config"/} is not a JSON $4"
   jq -c . <<< "$value"
 }

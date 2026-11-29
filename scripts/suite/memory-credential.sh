@@ -7,7 +7,7 @@
 # The client secret is generated on, and stays on, the host that runs Oathweave and Emberpath.
 hive_memory_credential_action() {
   local host=$1 action=$2 input=$3
-  HIVE_HOST_ACTION=$action HIVE_MEMORY_CREDENTIAL_INPUT=$input hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/memory-credential-host.sh")"
+  HIVE_HOST_ACTION=$action HIVE_MEMORY_CREDENTIAL_INPUT=$input hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/env-file-host.sh" "$HIVE_ROOT/scripts/suite/memory-credential-host.sh")"
 }
 
 hive_memory_credential_provision() {

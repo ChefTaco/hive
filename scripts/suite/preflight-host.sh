@@ -105,10 +105,9 @@ if jq -e '.console!=null' <<< "$input" >/dev/null; then
   # to it with system trust. On an existing installation the operator adds these entries.
   external_magnus=$(jq -r '.external.magnus.url // empty' <<< "$input")
   if [[ -n "$external_magnus" ]]; then
-    # Compose and systemd semantics: the last assignment wins; one pair of quotes is removed.
+    # The value as Docker Compose reads it (env-file-host.sh, transported first).
     env_value() {
-      jq -Rrs --arg key "$2" --arg sq "'" 'split("\n")|map(select(startswith($key+"="))|.[($key|length)+1:]|
-        if length>1 and ((startswith("\"") and endswith("\"")) or (startswith($sq) and endswith($sq))) then .[1:-1] else . end)|last // empty' "$1"
+      hive_env_get "$1" "$2" || exit 1
     }
     external_host=${external_magnus#https://}; external_host=${external_host%%:*}
     ingress_environment=$(jq -r .placements.ingress.envFile <<< "$input")

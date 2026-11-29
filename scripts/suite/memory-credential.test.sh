@@ -7,7 +7,7 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 temporary=$(mktemp -d)
 trap 'rm -rf -- "$temporary"' EXIT
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
-script="$ROOT/scripts/suite/memory-credential-host.sh"
+script="$temporary/memory-credential-host.sh"; cat "$ROOT/scripts/suite/env-file-host.sh" "$ROOT/scripts/suite/memory-credential-host.sh" > "$script"
 run_step() { # DIRECTORY ACTION INPUT_JSON [NATIVE_MIGRATION_JSON]
   jq -nc --arg directory "$1" --arg action "$2" --argjson memoryCredential "$3" --argjson native "${4:-null}" \
     '{directory:$directory,action:$action,memoryCredential:$memoryCredential,nativeMigration:$native,placements:{oathweave:{},emberpath:{},hivemem:{}}}' | bash "$script"
@@ -97,7 +97,11 @@ rm "$migrated/config/.memory-identity-renames.json"
 fresh="$temporary/fresh"; mkdir -p -m 700 "$fresh/config/.initializer"
 printf 'JWT_ISSUER=oathweave-fake\nIAM_BROWSER_CLIENT_POLICIES={"hivexui-hivemem":{"audience":"hivemem","permissions":["hivemem:admin:all"]}}\n' > "$fresh/config/oathweave.env"
 printf 'NODE_ENV=production\nNODE_EXTRA_CA_CERTS=/config/authority.pem\n' > "$fresh/config/emberpath.env"
-printf 'OATHWEAVE_JWKS_URL=https://oathweave:4200/api/v1/oauth/jwks\nHIVEMEM_OATHWEAVE_SERVICES_JSON=[{"issuer":"oathweave-other","clientId":"fake-service","localId":"fake-service","scopes":["memories:read"]}]\n' > "$fresh/config/hivemem.env"
+# The service links double-quoted and escaped, as administrator access writes JSON, on a line that is
+# not the last.
+services='[{"issuer":"oathweave-other","clientId":"fake-service","localId":"fake-service","scopes":["memories:read"]}]'
+printf 'OATHWEAVE_JWKS_URL=https://oathweave:4200/api/v1/oauth/jwks\nHIVEMEM_OATHWEAVE_SERVICES_JSON=%s\nHIVEMEM_TS_CORE_PORT=18790\n' "$(jq -Rr '@json' <<< "$services")" > "$fresh/config/hivemem.env"
+grep -q '^HIVEMEM_OATHWEAVE_SERVICES_JSON="\[{\\"issuer\\"' "$fresh/config/hivemem.env" || fail 'The services fixture is not double-quoted and escaped' 
 chmod 600 "$fresh/config/"*.env
 sums=$(sha256sum "$fresh/config/"*.env)
 jq -e '.skipped==true' <<< "$(run_step "$fresh" memory-credential-identity "$endpoints")" >/dev/null || fail 'A fresh Emberpath gets no HiveMem identity'
@@ -110,7 +114,7 @@ jq -e '.issuer=="oathweave-fake" and .localId=="emberpath"' <<< "$identity" >/de
 [[ $(value "$fresh/config/emberpath.env" HIVEMEM_INTERNAL_URL) == https://hivemem:18790 && $(value "$fresh/config/emberpath.env" HIVEMEM_CA_CERT_PATH) == /config/authority.pem ]] || fail 'A fresh Emberpath learns where HiveMem is'
 [[ $(value "$fresh/config/oathweave.env" IAM_BROWSER_CLIENT_POLICIES) == '{"hivexui-hivemem":{"audience":"hivemem","permissions":["hivemem:admin:all"]}}' ]] || fail 'An unquoted value is kept as it was'
 run_step "$fresh" memory-credential-link "$(jq -c '{clientId,issuer,localId}' <<< "$identity")" >/dev/null
-jq -e 'length==2 and .[0].clientId=="fake-service" and .[1]=={issuer:"oathweave-fake",clientId:"emberpath-hivemem",localId:"emberpath",scopes:["admin:all"]}' <<< "$(value "$fresh/config/hivemem.env" HIVEMEM_OATHWEAVE_SERVICES_JSON)" >/dev/null || fail 'Other service links are kept'
+jq -e --argjson services "$services" 'length==2 and .[0]==$services[0] and .[1]=={issuer:"oathweave-fake",clientId:"emberpath-hivemem",localId:"emberpath",scopes:["admin:all"]}' <<< "$(value "$fresh/config/hivemem.env" HIVEMEM_OATHWEAVE_SERVICES_JSON)" >/dev/null || fail 'Other service links are kept'
 for file in oathweave emberpath hivemem; do
   [[ $(jq -r --arg path "$fresh/config/$file.env" '.files[$path]' "$fresh/config/.initializer/receipt.json") == "$(sha256sum "$fresh/config/$file.env" | cut -d ' ' -f1)" ]] || fail "The initializer receipt records the new $file.env"
 done

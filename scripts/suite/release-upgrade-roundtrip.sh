@@ -7,14 +7,20 @@
 # the published images of both releases and needs Docker, jq, openssl, git and an unprivileged
 # account that can use Docker; it binds the console to 127.0.0.1 on a free port and removes its
 # containers at the end. The workflow release-upgrade.yml runs it.
-#   bash scripts/suite/release-upgrade-roundtrip.sh --from X.Y.Z --to X.Y.Z --output NEW_DIRECTORY [--profile core|full] [--no-rollback] [--keep]
+#   bash scripts/suite/release-upgrade-roundtrip.sh --from X.Y.Z --to X.Y.Z --output NEW_DIRECTORY [--profile core|full|embermend] [--no-rollback] [--keep] [--to-checkout DIRECTORY]
 # The full profile adds what the release lists for it: Magnus, Cindertrace and ChatterMost with
 # their PostgreSQL and Redis stores, and Emberfold, whose signed schema initializations and
-# migrations the install and the upgrade then run.
+# migrations the install and the upgrade then run. The embermend profile is the full one with
+# Embermend, its worker and its PostgreSQL store, and the operator's Embermend grant narrowed by hand
+# after the install the way an operator does it: three permissions, written double-quoted and
+# escaped (as administrator access publication writes JSON), on a line that is not the last. The
+# upgrade, post-upgrade and the rollback must read it and leave that line byte for byte.
+# --to-checkout runs TO from that checkout (a release candidate whose releases/TO.json is signed but
+# not yet tagged) instead of the tag; the release workflow never uses it.
 set -Eeuo pipefail
 umask 077
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
-from='' to='' output='' rollback=true keep=false profile=core
+from='' to='' output='' rollback=true keep=false profile=core to_checkout=''
 while (($#)); do
   case $1 in
     --from) from=$2; shift 2;;
@@ -23,12 +29,13 @@ while (($#)); do
     --no-rollback) rollback=false; shift;;
     --keep) keep=true; shift;;
     --profile) profile=$2; shift 2;;
+    --to-checkout) to_checkout=$2; shift 2;;
     *) printf 'Unknown option %s\n' "$1" >&2; exit 2;;
   esac
 done
 die() { printf 'release-upgrade-roundtrip: %s\n' "$*" >&2; exit 1; }
 [[ "$from" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$to" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'Use --from X.Y.Z --to X.Y.Z --output NEW_DIRECTORY'
-[[ "$profile" == core || "$profile" == full ]] || die '--profile is core or full'
+[[ "$profile" == core || "$profile" == full || "$profile" == embermend ]] || die '--profile is core, full or embermend'
 [[ -n "$output" && ! -e "$output" ]] || die 'Choose a new --output directory; existing evidence is never overwritten'
 [[ $(id -u) != 0 ]] || die 'Run as an unprivileged account with Docker access'
 for tool in docker jq openssl git; do command -v "$tool" >/dev/null || die "$tool is required"; done
@@ -46,7 +53,10 @@ checkout() { # VERSION
   [[ -f "$directory/releases/$1.json" ]] || die "v$1 has no signed manifest releases/$1.json"
   printf '%s\n' "$directory"
 }
-old=$(checkout "$from"); new=$(checkout "$to")
+old=$(checkout "$from")
+if [[ -n "$to_checkout" ]]; then
+  new=$(realpath -e -- "$to_checkout") && [[ -f "$new/releases/$to.json" && -f "$new/releases/$to.json.sig" ]] || die "--to-checkout has no signed releases/$to.json"
+else new=$(checkout "$to"); fi
 
 # A core (or full) installation on this machine, as unattended setup takes it.
 installation="$output/installation"
@@ -62,8 +72,9 @@ jq --arg id "$id" --arg release "$from" --arg profile "$profile" --slurpfile rel
   --arg certificate "$output/tls/console.crt" --arg key "$output/tls/console.key" '
   .installation=$id | .release=$release | .profile=$profile | .origin=$origin | .hosts.control.directory=$base |
   # The full profile: every component the release lists for it, placed as guided setup places them.
-  (if $profile=="full" then .components += ($release_manifest[0].profiles.full - (.components|keys)
+  (if $profile!="core" then .components += ($release_manifest[0].profiles.full + (if $profile=="embermend" then ["embermend","embermend-worker","embermend-postgres"] else [] end) - (.components|keys)
     | map({key:., value:({host:"control",configDirectory:("/opt/hive/config/"+.)} + (if test("-(postgres|redis|qdrant)$") then {} else {envFile:("/opt/hive/config/"+.+".env")} end))}) | from_entries) else . end) |
+  (if $profile=="embermend" then .profile="custom" else . end) |
   .components|=with_entries(.value|=(if .envFile then .envFile=($base+"/config/"+(.envFile|split("/")[-1])) else . end |
     if .configDirectory then .configDirectory=($base+"/config/"+(.configDirectory|split("/")[-1])) else . end)) |
   .console.bindAddress="127.0.0.1" | .console.httpsPort=$port | .console.runtimeFile=($base+"/config/runtime.json") |
@@ -94,8 +105,30 @@ run "$old" init --release "$from" --yes
 run "$old" install --release "$from" --yes
 run "$old" doctor --release "$from"
 run "$old" status --release "$from" > /dev/null
+# The embermend profile: the operator grant narrowed by hand, double-quoted and escaped, first in the
+# file. Every other grant and line stays as setup wrote it.
+grant_lines() { local name; for name in embermend embermend-worker; do grep -n '^EMBERMEND_IDENTITY_GRANTS=' "$installation/config/$name.env"; done | sha256sum | cut -d ' ' -f1; }
+if [[ "$profile" == embermend ]]; then
+  for name in embermend embermend-worker; do
+    file="$installation/config/$name.env"
+    grants=$(source "$new/scripts/suite/env-file-host.sh" && hive_env_get "$file" EMBERMEND_IDENTITY_GRANTS) || die "The $name grant could not be read"
+    narrowed=$(jq -cS 'map(if .kind=="operator" then .permissions=["read","evidence","assess"] else . end)' <<< "$grants") || die 'The grant is not JSON'
+    { printf 'EMBERMEND_IDENTITY_GRANTS=%s\n' "$(jq -Rr '@json' <<< "$narrowed")"; grep -v '^EMBERMEND_IDENTITY_GRANTS=' "$file"; } > "$file.next"
+    chmod --reference="$file" -- "$file.next"; mv -T -- "$file.next" "$file"
+  done
+  grep -q '^EMBERMEND_IDENTITY_GRANTS="\[{\\"' "$installation/config/embermend.env" && (( $(wc -l < "$installation/config/embermend.env") > 1 )) || die 'The grant fixture is not double-quoted and escaped on a line that is not the last'
+  grants_before=$(grant_lines)
+  step "embermend: the operator grant is narrowed by hand to read, evidence and assess, double-quoted and escaped"
+fi
+check_grants() { # STEP
+  [[ "$profile" != embermend ]] && return 0
+  [[ $(grant_lines) == "$grants_before" ]] || die "$1 changed the hand-narrowed Embermend grant line"
+  step "embermend: the hand-narrowed grant line is byte for byte as written after $1"
+}
 run "$new" upgrade --release "$to" --yes --allow-migrations
+check_grants upgrade
 run "$new" post-upgrade --release "$to" --yes
+check_grants post-upgrade
 run "$new" doctor --release "$to"
 # A code-only rollback is refused across a storage format the older release cannot read; the way
 # back from such an upgrade is its pre-upgrade backup, so the round trip ends after the upgrade.
@@ -115,5 +148,6 @@ if [[ "$rollback" == true ]] && grep -q '^Added in ' "$output/post-upgrade.log";
 fi
 if [[ "$rollback" == true ]]; then
   run "$old" rollback --release "$from" --yes
+  check_grants rollback
   run "$old" doctor --release "$from"
 fi

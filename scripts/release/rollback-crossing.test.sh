@@ -26,4 +26,7 @@ if crossing "$temporary/from.json" 2>/dev/null; then fail 'A missing manifest wa
 # 3.16.0 -> 3.17.0: HiveSkills 1.12.0's managed-format-6 is one-way; Cindertrace's and ChatterMost's
 # migrations change no declared storage format.
 [[ $(crossing "$ROOT/releases/3.16.0.json" "$ROOT/releases/3.17.0.json") == hiveskills ]] || fail '3.17.0 should cross only the HiveSkills format'
+# 3.17.1 pins the products of 3.17.0: from 3.16.0 it crosses the same format, from 3.17.0 none.
+[[ $(crossing "$ROOT/releases/3.16.0.json" "$ROOT/releases/3.17.1.json") == hiveskills ]] || fail '3.17.1 from 3.16.0 should cross only the HiveSkills format'
+[[ -z $(crossing "$ROOT/releases/3.17.0.json" "$ROOT/releases/3.17.1.json") ]] || fail '3.17.1 from 3.17.0 should cross no format'
 printf 'Passed: rollback crossings of synthetic and signed releases.\n'

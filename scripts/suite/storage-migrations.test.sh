@@ -34,7 +34,7 @@ DOCKER
 chmod 700 "$temporary/bin/docker"
 export PATH="$temporary/bin:$PATH"
 script=''
-for file in ownership-host.sh public-runtime.sh integrity-host.sh input-artifacts-host.sh native-initialization-host.sh adapters-host.sh inference-registration.sh initialize-migrations-host.sh rehearsal-copy-host.sh host-runtime.sh; do
+for file in ownership-host.sh public-runtime.sh integrity-host.sh input-artifacts-host.sh native-initialization-host.sh adapters-host.sh inference-registration.sh env-file-host.sh initialize-migrations-host.sh rehearsal-copy-host.sh host-runtime.sh; do
   script+=$(cat "$ROOT/scripts/suite/$file")$'\n'
 done
 plan=$(printf '%064d' 7)
@@ -152,7 +152,7 @@ jq -e '.trigger=="rehearse" and .release=="0.2.0" and (.released|index("data")!=
 host complete || fail 'The rehearsal transaction could not complete'
 compatible_script() { # VERSION: that release's host files
   local file out=''
-  for file in ownership-host.sh public-runtime.sh integrity-host.sh input-artifacts-host.sh native-initialization-host.sh adapters-host.sh inference-registration.sh initialize-migrations-host.sh host-runtime.sh; do
+  for file in ownership-host.sh public-runtime.sh integrity-host.sh input-artifacts-host.sh native-initialization-host.sh adapters-host.sh inference-registration.sh env-file-host.sh initialize-migrations-host.sh host-runtime.sh; do
     out+=$(git -C "$ROOT" show "v$1:scripts/suite/$file")$'\n'
   done
   printf '%s' "$out"

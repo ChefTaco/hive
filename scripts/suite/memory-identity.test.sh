@@ -10,6 +10,7 @@ trap 'rm -rf -- "$temporary"' EXIT
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 die() { printf 'Held: %s\n' "$*" >&2; exit 1; }
 source "$ROOT/scripts/suite/input-artifacts-host.sh"
+source "$ROOT/scripts/suite/env-file-host.sh"
 source "$ROOT/scripts/suite/initialize-migrations-host.sh"
 eval "$(sed -n '/^atomic_json() {/,/^}/p' "$ROOT/scripts/suite/host-runtime.sh")"
 b64url() { printf '%s' "$1" | base64 -w0 | tr '+/' '-_' | tr -d '='; }

@@ -22,7 +22,7 @@ hive_audit_collection_paths() {
 
 hive_audit_collection_action() {
   local host=$1 action=$2 input=$3
-  HIVE_HOST_ACTION=$action HIVE_AUDIT_COLLECTION_INPUT=$input hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/audit-collection-host.sh")"
+  HIVE_HOST_ACTION=$action HIVE_AUDIT_COLLECTION_INPUT=$input hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/env-file-host.sh" "$HIVE_ROOT/scripts/suite/audit-collection-host.sh")"
 }
 
 # What this configuration and the signed release allow: the sources Cindertrace can collect, and
