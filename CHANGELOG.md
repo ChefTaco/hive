@@ -15,6 +15,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- `backup` refuses, with a clear message, when the open transaction already recorded the requested
+  pre-change archive and it is missing, instead of taking it again from the changed state.
+- The security inventory and audit collection pending markers live in `.pending-records/` beside
+  the configuration, so a leftover one never blocks a restore's configuration check; after a
+  restore narrows the Embermend grant for the restored release, its receipt and plan pin name the
+  narrowed deployment inputs, so `admin-access` and `doctor` see no change.
+- Audit collection no longer passes client secrets or collector credentials in command lines.
 - A rerun of a held upgrade or rollback continues from the pre-change backup its first attempt
   took (the open transaction records it) instead of taking a new one. A new one would hold what the
   first attempt already changed, such as an upgrade's identity, issuer or Embermend grant changes,

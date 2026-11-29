@@ -292,6 +292,20 @@ hive_embermend_grant_restore_saved() { # SAVED: puts every saved file back, then
   if [[ -f "$saved/receipt.json" ]]; then mv -T -- "$saved/receipt.json" "$directory/config/.initializer/receipt.json"; fi
   rmdir -- "$saved" || die "$saved holds other files; review it by hand, then repeat the restore"
 }
+# After the narrowing of a restored release: its receipt (and its plan's pin) named the deployment
+# inputs as they were, so they follow, as console-clients does, when they named exactly those.
+hive_embermend_grant_repin() { # DIGEST_BEFORE
+  local before=$1 after receipt="$directory/receipt.json" pin
+  [[ -n "$before" && -f "$receipt" && ! -L "$receipt" ]] || return 0
+  after=$(deployment_inputs_digest "$directory/compose.json") || die 'The deployment inputs cannot be read after the narrowing'
+  if [[ $(jq -r '.deploymentInputSHA256 // empty' "$receipt") == "$before" ]]; then
+    jq --arg sha "$after" '.deploymentInputSHA256=$sha' "$receipt" | atomic_json "$receipt" || die 'The restored receipt could not follow the narrowed grant'
+  fi
+  pin="$directory/deployment-inputs.$(jq -r '.plan // empty' "$receipt").json"
+  if [[ -f "$pin" && ! -L "$pin" && $(jq -r '.sha256 // empty' "$pin") == "$before" ]]; then
+    jq --arg sha "$after" '.sha256=$sha' "$pin" | atomic_json "$pin" || die 'The restored plan pin could not follow the narrowed grant'
+  fi
+}
 hive_embermend_grant_restore() { # ARCHIVED_RELEASE_VERSION [compare|after]
   local release=$1 mode=${2:-compare} manifest want file current next name saved="$directory/restore-grants.$plan" changed=()
   local receipt="$directory/config/.initializer/receipt.json"
@@ -306,6 +320,8 @@ hive_embermend_grant_restore() { # ARCHIVED_RELEASE_VERSION [compare|after]
   [[ "$release" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && -f "$manifest" && ! -L "$manifest" ]] || return 0
   want=$(jq -r '(.components.embermend.version // "") as $v | ($v|test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (($v|split(".")|map(tonumber)) >= [0,7,0])' "$manifest")
   [[ "$want" == false ]] || return 0
+  local inputs_before=''
+  if [[ "$mode" == after ]]; then inputs_before=$(deployment_inputs_digest "$directory/compose.json") || inputs_before=''; fi
   while IFS= read -r file; do
     [[ -n "$file" && -f "$file" && ! -L "$file" ]] || continue
     current=$(hive_identity_env_get "$file" EMBERMEND_IDENTITY_GRANTS)
@@ -322,6 +338,7 @@ hive_embermend_grant_restore() { # ARCHIVED_RELEASE_VERSION [compare|after]
     changed+=("$file")
   done < <(hive_embermend_grant_env_files "$directory/compose.json")
   (( ${#changed[@]} )) || return 0
+  if [[ "$mode" == after ]]; then hive_embermend_grant_repin "$inputs_before"; fi
   if [[ "$mode" == compare && $(tree_digest "$directory/config") != "$(jq -er .configSHA256 "$backup/receipt.json")" ]]; then
     hive_embermend_grant_restore_saved "$saved"
     return 0

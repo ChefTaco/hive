@@ -17,7 +17,7 @@ for file in ownership-host.sh public-runtime.sh integrity-host.sh input-artifact
 done
 host() { # ACTION PLAN [STEP] [OPERATION]
   jq -nc --arg directory "$directory" --arg action "$1" --arg plan "$2" --arg step "${3:-}" --arg operation "${4:-upgrade}" \
-    '{directory:$directory,installation:"example-suite",host:"control",action:$action,plan:$plan,version:"0.1.0",archive:"",operation:$operation,abortStep:$step,agents:[],inference:[],placements:{}}' |
+    --arg archive "${ARCHIVE:-}" '{directory:$directory,installation:"example-suite",host:"control",action:$action,plan:$plan,version:"0.1.0",archive:$archive,operation:$operation,abortStep:$step,agents:[],inference:[],placements:{}}' |
     bash <(printf '%s\n' "$script") > "$temporary/host.log" 2>&1
 }
 phase() { jq -r .phase "$directory/transaction.json"; }
@@ -55,6 +55,9 @@ jq -e '.phase=="recovery-required" and .archive=="pre-upgrade-20261128000000-012
 host transaction-archive "$(id "$plan")" && [[ $(tail -n 1 "$temporary/host.log") == pre-upgrade-20261128000000-0123abcd ]] || fail 'The open transaction does not name its archive'
 host transaction-archive "$(id 98)" && [[ ! -s "$temporary/host.log" ]] || fail 'Another plan was given the archive'
 host transaction-archive "$(id "$plan")" '' rollback && [[ ! -s "$temporary/host.log" ]] || fail 'Another operation was given the archive'
+# The archive it recorded is gone: backup refuses instead of retaking it from the changed state.
+if ARCHIVE=pre-upgrade-20261128000000-0123abcd host backup "$(id "$plan")"; then fail 'A missing recorded archive was taken again'; fi
+grep -q 'that this transaction took is missing' "$temporary/host.log" && [[ ! -e "$directory/backups/pre-upgrade-20261128000000-0123abcd" ]] || { cat "$temporary/host.log" >&2; fail 'The missing archive was not refused clearly'; }
 (
   source "$ROOT/scripts/suite/lifecycle.sh"
   hive_die() { printf 'Hive: %s\n' "$*" >&2; exit 1; }

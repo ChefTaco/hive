@@ -123,7 +123,15 @@ for name in embermend embermend-worker; do sed -i "s|^EMBERMEND_IDENTITY_GRANTS=
 jq --arg sha "$(tree_digest "$config")" '.configSHA256=$sha' "$backup/receipt.json" > "$temporary/receipt" && mv "$temporary/receipt" "$backup/receipt.json"
 request false restore
 (hive_embermend_grant_restore 1.0.0 compare) 2>/dev/null && [[ $(tree_digest "$config") == "$(jq -r .configSHA256 "$backup/receipt.json")" ]] || fail 'A matching widened configuration was changed before the check'
+# The restored receipt and its plan's pin name the deployment inputs as they were in the archive.
+restored_plan=$(printf 'c%.0s' {1..64})
+jq -n --arg plan "$restored_plan" --arg sha "$(deployment_inputs_digest "$directory/compose.json")" '{schema:1,version:"1.0.0",plan:$plan,deploymentInputSHA256:$sha}' > "$directory/receipt.json"
+jq -n --arg sha "$(deployment_inputs_digest "$directory/compose.json")" '{schema:1,sha256:$sha}' > "$directory/deployment-inputs.$restored_plan.json"
 (hive_embermend_grant_restore 1.0.0 after) 2>/dev/null && [[ $(value "$config/embermend.env" EMBERMEND_IDENTITY_GRANTS) == "$grants" && $(value "$config/embermend-worker.env" EMBERMEND_IDENTITY_GRANTS) == "$grants" ]] && recorded || fail 'The restored release did not get the narrow grant'
+# They follow the narrowing, so admin-access and doctor see unchanged active inputs.
+now=$(deployment_inputs_digest "$directory/compose.json")
+[[ $(jq -r .deploymentInputSHA256 "$directory/receipt.json") == "$now" && $(jq -r .sha256 "$directory/deployment-inputs.$restored_plan.json") == "$now" ]] || fail 'The restored receipt or pin does not name the narrowed inputs'
+rm -f "$directory/receipt.json" "$directory/deployment-inputs.$restored_plan.json"
 grep -q 'hive_embermend_grant_restore "$(jq -r '"'"'.release.version // empty'"'"' "$backup/receipt.json")" after' "$ROOT/scripts/suite/host-runtime.sh" || fail 'Restore does not narrow after placing the archive'
 jq -n --arg sha "$(tree_digest "$config")" '{configSHA256:$sha,release:{version:"1.0.0"}}' > "$backup/receipt.json"
 # Configuration that differs otherwise is put back exactly, and restore refuses as before.
