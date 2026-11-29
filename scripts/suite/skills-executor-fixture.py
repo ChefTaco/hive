@@ -4,7 +4,7 @@ in the HiveSkills container. The probe reads each credential as HiveSkills's rea
 the answers Magnus 4.0.0 gives (services/control-api/src/routes/hiveskills.ts): authorize() first
 (503 HIVESKILLS_UNCONFIGURED, 401, 403 for a missing link or grant), then the target (403 outside
 the grant), then the job (404 never admitted); GET targets/TARGET names the registry. A suite
-Magnus reads its own environment files; an external one, FIXTURE/external-grants.json and
+Magnus reads its own environment files (FIXTURE/magnus-config: on another host); an external one, FIXTURE/external-grants.json and
 FIXTURE/external-links.json. Flags in FIXTURE: magnus-down (502 without a Magnus error),
 magnus-unconfigured, magnus-refuses, jobs-down (the jobs route alone answers 500), crash-in-probe, logs-fail, foreign-owner (a host path the
 container user does not own), hiveskills-targets (HiveSkills's enabled targets), hiveskills-log."""
@@ -88,10 +88,12 @@ def secret(container_path, minimum):
     return text
 
 
-suite = os.path.exists(os.path.join(config, "magnus.env"))
+# A suite Magnus on its own host keeps its files there (FIXTURE/magnus-config names them).
+magnus_config = read("magnus-config").strip() or config
+suite = os.path.exists(os.path.join(magnus_config, "magnus.env"))
 if suite:
-    grants = json.loads(value(os.path.join(config, "magnus.env"), "MAGNUS_HIVESKILLS_DEPLOYMENTS_JSON") or "{}")
-    lists = [json.loads(value(os.path.join(config, name), "MAGNUS_OATHWEAVE_IDENTITIES_JSON") or "[]") for name in ("magnus.env", "magnus-gateway.env")]
+    grants = json.loads(value(os.path.join(magnus_config, "magnus.env"), "MAGNUS_HIVESKILLS_DEPLOYMENTS_JSON") or "{}")
+    lists = [json.loads(value(os.path.join(magnus_config, name), "MAGNUS_OATHWEAVE_IDENTITIES_JSON") or "[]") for name in ("magnus.env", "magnus-gateway.env")]
     links = [entry for entry in lists[0] if all(entry in other for other in lists[1:])]
 else:
     grants = json.loads(read("external-grants.json", "{}"))

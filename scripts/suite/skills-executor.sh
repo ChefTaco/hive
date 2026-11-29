@@ -96,13 +96,23 @@ hive_skills_executor_failed() { # STATUS REASON
   hive_die 'Nothing was moved; the static executor credential works as before. See deployment/SKILLS_DEPLOYMENT.md#moving-an-existing-installation'
 }
 
+# Every host decides first (restore-check, which writes nothing); only when every file on every
+# host can come back is anything restored, so a refusal never leaves HiveSkills on the static
+# bearer while Magnus has already lost its digest.
 hive_skills_executor_rollback_all() { # REASON
-  local journal host result status
+  local journal host result status request
   journal=$(hive_skills_executor_journal)
   printf 'Rolling back to the static executor credential: %s\n' "$1" >&2
   while IFS= read -r host; do
     status=0
-    result=$(hive_skills_executor_action "$host" "$(jq -nc --arg migration "$(jq -r .migration "$journal")" '{step:"restore",migration:$migration}')") || status=$?
+    result=$(hive_skills_executor_action "$host" "$(jq -nc --arg migration "$(jq -r .migration "$journal")" '{step:"restore-check",migration:$migration}')") || status=$?
+    ((status != 75)) || hive_die "The rollback could not start: another controller command or an open suite transaction holds $host. Nothing was restored on any host; repeat ./hive.sh skills-executor rollback --yes once it is done"
+    ((status == 0)) || hive_die "The rollback was refused on $host before anything was restored on any host (see above); the move stays at step \"$(jq -r .phase "$journal")\". Put that setting back as the migration wrote it, or restore it by hand from the copy named, then repeat ./hive.sh skills-executor rollback --yes"
+  done < <(hive_skills_executor_hosts)
+  while IFS= read -r host; do
+    status=0
+    request=$(jq -nc --arg migration "$(jq -r .migration "$journal")" '{step:"restore",migration:$migration}')
+    result=$(hive_skills_executor_action "$host" "$request") || status=$?
     ((status == 0)) || hive_die "The rollback stopped on $host$([[ $status != 75 ]] || printf ' (busy: another controller command)'); every changed file is kept in .skills-executor/$(jq -r .migration "$journal") there. Repeat: ./hive.sh skills-executor rollback --yes"
     [[ $(jq -r '.changed|length' <<< "$result") == 0 ]] || printf '  %s: restored and restarted %s\n' "$host" "$(jq -r '.changed|join(", ")' <<< "$result")"
   done < <(hive_skills_executor_hosts)

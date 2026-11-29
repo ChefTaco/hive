@@ -15,13 +15,14 @@ All notable changes to this project are documented in this file. The format is b
   - It creates the client and HiveSkills's copy of its secret, owned and protected like the static
     credential file. It adds the `HIVESKILLS_SERVICE` link to Magnus and its gateway, then switches
     HiveSkills.
-  - It retires the static `credentialFile` and the grant's `tokenSha256` only after a token read
-    and fetched inside HiveSkills, as HiveSkills does, gets Magnus's answer for the same registry
+  - It retires the static `credentialFile` and the grant's `tokenSha256` only after a token
+    fetched inside HiveSkills, with HiveSkills's own secret reader and token provider, gets Magnus's answer for the same registry
     and target, and HiveSkills has logged no fallback. A `5xx`, `HIVESKILLS_UNCONFIGURED` or an
     answer without a Magnus error code never counts.
   - Each step is journaled and backed up, and a rerun finishes it or does nothing. A failure puts
     the static bearer back. The rollback restores a file whole only while nobody changed it since,
-    and otherwise only the settings it wrote. A busy host stops the command without a rollback.
+    and otherwise only the settings it wrote. It decides every file on every host before it
+    writes any, so a refusal restores nothing. A busy host stops the command without a rollback.
   - With an external Magnus, Hive prints the link to add there, waits for it, and checks it before
     relying on it.
   - `skills-prepare` refuses while the installation file still names the retired static bearer.

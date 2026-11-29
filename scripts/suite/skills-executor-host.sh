@@ -15,6 +15,7 @@
 #   retire    HiveSkills host: the executor's credentialFile and the static credential file go;
 #             Magnus host: the registry grant's tokenSha256 goes
 #   restore   any host: every file this migration changed or created, back as it was
+#   restore-check  any host: how restore would bring each file back, or its refusal; writes nothing
 # Every file is copied once, before its first change, to $directory/.skills-executor/MIGRATION/
 # (outside config/, owner-only), with the digest of what this migration wrote and the settings it
 # wrote, so restore puts it back whole only while nobody changed it since, and otherwise only those
@@ -327,7 +328,8 @@ switch() {
 # ---- verify ----
 # The probe runs in the HiveSkills container: its user, network, trust and files. It reads each
 # credential as HiveSkills's own reader does (a regular file of this user, closed to everyone
-# else, one line), fetches a client-credentials token as HiveSkills does, and asks Magnus with the
+# else, one line), gets the token from HiveSkills's own provider (createServiceTokenProvider of
+# its @hivemagnus/hive-common, with the options HiveSkills gives it), and asks Magnus with the
 # token and/or the static bearer, for each target, GET /api/v1/hiveskills/targets/TARGET (which
 # names the registry Magnus took the credential for) and GET /api/v1/hiveskills/jobs/RANDOM?target=
 # TARGET. The targets are the request's and, with discover, the enabled targets of HiveSkills's
@@ -357,10 +359,12 @@ const result={targets,static:null,token:null};
 if(input.useStatic){try{result.static={answers:await ask(secretFile(executor.credentialFile,32))}}catch(error){result.static={error:error.message}}}
 if(input.oathweave){const s=input.oathweave;let secret=null;
   try{secret=secretFile(s.clientSecretFile,16)}catch(error){result.token={error:"client secret "+error.message}}
-  if(secret!==null){const form=new URLSearchParams({grant_type:"client_credentials",client_id:s.clientId,client_secret:secret,audience:s.audience,...(s.scope?{scope:s.scope}:{})}).toString();
-    const reply=await call(s.tokenUrl,{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded",accept:"application/json"}},form);
-    let token=null;try{token=JSON.parse(reply.data).access_token}catch{}
-    result.token=reply.status===200&&typeof token==="string"&&token.length>=32?{answers:await ask(token)}:{error:"Oathweave issued no token ("+reply.status+")"}}}
+  let provider=null;
+  if(secret!==null){try{({createServiceTokenProvider:provider}=await import("@hivemagnus/hive-common/oathweave"))}catch{result.token={error:"HiveSkills'"'"'s Oathweave token provider could not be loaded"}}}
+  if(typeof provider==="function"){let token=null;
+    try{token=await provider({tokenUrl:s.tokenUrl,clientId:s.clientId,clientSecret:secret,audience:s.audience,...(s.scope?{scope:s.scope}:{})}).token()}
+    catch(error){result.token={error:"Oathweave issued no token ("+(error&&typeof error.reason==="string"?error.reason+(Number.isInteger(error.upstreamStatus)?" "+error.upstreamStatus:""):"error")+")"}}
+    if(typeof token==="string"&&token.length>=32)result.token={answers:await ask(token)};else if(token!==null)result.token={error:"Oathweave issued no usable token"}}}
 process.stdout.write(JSON.stringify(result)+"\n");'
 verify() {
   local file settings oathweave probe since fallbacks=null logs
@@ -421,58 +425,86 @@ retire_grant() {
 # Each changed file comes back whole while it is exactly what this migration wrote. A file changed
 # since gets back only the settings this migration wrote, each while it still holds the value
 # written; anything else is refused, naming the copy to restore by hand. Fresh setup's record
-# follows the restored bytes.
-restored_whole=() restored_keys=()
-restore_file() { # PATH COPY
-  local path=$1 copy=$2 after='' live=- next key wrote value service
+# follows the restored bytes. restore-check decides every file the same way and writes nothing:
+# the controller runs it on every host first, so a refusal anywhere leaves everything as it is.
+restored_whole=() restored_keys=() planned=()
+# How FILE comes back: same (already as before), whole or keys; refuses otherwise. Writes nothing.
+restore_decision() { # PATH COPY
+  local path=$1 copy=$2 after='' live=- key wrote value
   [[ ! -f "$copy.after" ]] || after=$(cat -- "$copy.after")
   if [[ -e "$path" || -L "$path" ]]; then
     [[ -f "$path" && ! -L "$path" ]] || die "Unsafe file $path"
-    if cmp -s -- "$copy" "$path"; then restored_whole+=("$path"); return 0; fi
+    if cmp -s -- "$copy" "$path"; then printf 'same\n'; return 0; fi
     live=$(sha256sum < "$path" | cut -d ' ' -f1)
   fi
-  next=$(mktemp "$(dirname -- "$path")/.skills-executor.XXXXXX")
-  if [[ -z "$after" || "$live" == "$after" ]]; then
-    cp -p -- "$copy" "$next"
-    restored_whole+=("$path")
-  elif [[ "$live" != - && -f "$copy.keys" ]]; then
-    cp -p -- "$path" "$next"
-    while IFS=$'\t' read -r key wrote; do
-      value=$(hive_env_get "$path" "$key") || { rm -f -- "$next"; die "$key in $path cannot be read"; }
-      [[ $(printf '%s' "$value" | sha256sum | cut -d ' ' -f1) == "$wrote" ]] ||
-        { rm -f -- "$next"; die "$path changed after this migration, and so did $key, which it wrote; restore that setting by hand from $copy"; }
-      if hive_env_has "$copy" "$key"; then
-        value=$(hive_env_get "$copy" "$key") || { rm -f -- "$next"; die "$key in $copy cannot be read"; }
-        hive_env_render_set "$next" "$key" <(printf '%s' "$value") > "$next.set" || { rm -f -- "$next" "$next.set"; die "$key cannot be restored in $path"; }
-      else
-        hive_env_render_unset "$next" "$key" > "$next.set" || { rm -f -- "$next" "$next.set"; die "$key cannot be removed from $path"; }
-      fi
-      cat -- "$next.set" > "$next"; rm -f -- "$next.set"
-    done < "$copy.keys"
-    restored_keys+=("$path")
-  else
-    rm -f -- "$next"
-    die "$path changed after this migration wrote it; restore it by hand from $copy"
-  fi
+  if [[ -z "$after" || "$live" == "$after" ]]; then printf 'whole\n'; return 0; fi
+  [[ "$live" != - && -f "$copy.keys" ]] || die "$path changed after this migration wrote it; restore it by hand from $copy"
+  while IFS=$'\t' read -r key wrote; do
+    value=$(hive_env_get "$path" "$key") || die "$key in $path cannot be read"
+    [[ $(printf '%s' "$value" | sha256sum | cut -d ' ' -f1) == "$wrote" ]] ||
+      die "$path changed after this migration, and so did $key, which it wrote; restore that setting by hand from $copy"
+    hive_env_has "$copy" "$key" && { hive_env_get "$copy" "$key" >/dev/null || die "$key in $copy cannot be read"; }
+  done < "$copy.keys"
+  printf 'keys\n'
+}
+restore_file() { # PATH COPY DECISION
+  local path=$1 copy=$2 next key wrote value service
+  case "$3" in
+    same) restored_whole+=("$path"); return 0;;
+    whole) next=$(mktemp "$(dirname -- "$path")/.skills-executor.XXXXXX"); cp -p -- "$copy" "$next"; restored_whole+=("$path");;
+    keys)
+      next=$(mktemp "$(dirname -- "$path")/.skills-executor.XXXXXX"); cp -p -- "$path" "$next"
+      while IFS=$'\t' read -r key wrote; do
+        if hive_env_has "$copy" "$key"; then
+          value=$(hive_env_get "$copy" "$key") || { rm -f -- "$next"; die "$key in $copy cannot be read"; }
+          hive_env_render_set "$next" "$key" <(printf '%s' "$value") > "$next.set" || { rm -f -- "$next" "$next.set"; die "$key cannot be restored in $path"; }
+        else
+          hive_env_render_unset "$next" "$key" > "$next.set" || { rm -f -- "$next" "$next.set"; die "$key cannot be removed from $path"; }
+        fi
+        cat -- "$next.set" > "$next"; rm -f -- "$next.set"
+      done < "$copy.keys"
+      restored_keys+=("$path");;
+    *) die "Unknown restore decision for $path";;
+  esac
   sync -f "$next"; mv -T -- "$next" "$path"
   changed_files+=("$path")
   service=$(jq -r --arg path "$path" '.services|to_entries[]|select(any(.value.env_file[]?; (if type=="string" then . else .path end)==$path))|.key' "$compose" | head -n 1)
   [[ -n "$service" || "$path" != "$config/hiveskills/"* ]] || service=hiveskills
   [[ -z "$service" || " ${changed_services[*]} " == *" $service "* ]] || changed_services+=("$service")
 }
-restore() {
-  local record path name receipt="$config/.initializer/receipt.json" receipt_copy='' base after live next
-  [[ -d "$copies" && ! -L "$copies" ]] || { jq -nc --arg host "$host" '{host:$host,changed:[]}'; return 0; }
-  pin_baseline
+restore() { # [check]
+  local record path name receipt="$config/.initializer/receipt.json" receipt_copy='' base after live next decision check=${1:-}
+  local -a records=() decisions=()
+  [[ -d "$copies" && ! -L "$copies" ]] || { jq -nc --arg host "$host" '{host:$host,changed:[],plan:[]}'; return 0; }
+  # Every file is decided before any is written.
   for record in "$copies"/files/*.path; do
     [[ -f "$record" ]] || continue
     path=$(cat -- "$record"); name=${record%.path}
     [[ "$path" == "$config/"* && "$path" != *'/../'* ]] || die "Unsafe saved copy for $path"
     # Interrupted before its copy was complete: the file was not changed after the record.
-    if [[ ! -e "$name" && ! -L "$name" ]]; then rm -f -- "$name.pending" "$record"; continue; fi
+    if [[ ! -e "$name" && ! -L "$name" ]]; then
+      [[ -n "$check" ]] || rm -f -- "$name.pending" "$record"
+      continue
+    fi
     [[ -f "$name" && ! -L "$name" ]] || die "Unsafe saved copy for $path"
     if [[ "$path" == "$receipt" ]]; then receipt_copy=$name; continue; fi
-    restore_file "$path" "$name"
+    decision=$(restore_decision "$path" "$name")
+    records+=("$record"); decisions+=("$decision"); planned+=("$path=$decision")
+  done
+  if [[ -f "$copies/created" ]]; then
+    while IFS= read -r path; do
+      [[ "$path" == "$config/"* && "$path" != *'/../'* && -e "$path" ]] || continue
+      [[ -f "$path" && ! -L "$path" ]] || die "Unsafe file $path"
+      planned+=("$path=remove")
+    done < "$copies/created"
+  fi
+  if [[ -n "$check" ]]; then
+    jq -nc --arg host "$host" '{host:$host,changed:[],plan:$ARGS.positional}' --args "${planned[@]}"
+    return 0
+  fi
+  pin_baseline
+  for i in "${!records[@]}"; do
+    restore_file "$(cat -- "${records[$i]}")" "${records[$i]%.path}" "${decisions[$i]}"
   done
   if [[ -f "$copies/created" ]]; then
     while IFS= read -r path; do
@@ -511,5 +543,6 @@ case "$step" in
   retire-static) lock; retire_static;;
   retire-grant) lock; retire_grant;;
   restore) lock; restore;;
+  restore-check) lock; restore check;;
   *) die 'Unknown step';;
 esac

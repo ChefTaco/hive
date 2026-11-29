@@ -139,8 +139,9 @@ The steps, each recorded in the journal `skills-executor.json` beside the instal
    external Magnus you add it; see
    [HiveSkills's executor on an external Magnus](FULL.md#hiveskills-executor-on-an-external-magnus).
 4. Inside the running HiveSkills container, as its user, it reads the secret as HiveSkills's reader
-   does (a regular file of that user, closed to group and others), fetches a client-credentials
-   token, and asks Magnus about the target with it. The token passes only when Magnus names the
+   does (a regular file of that user, closed to group and others), gets a token from HiveSkills's
+   own token provider (`createServiceTokenProvider` of its `@hivemagnus/hive-common`, with the
+   options HiveSkills gives it), and asks Magnus about the target with it. The token passes only when Magnus names the
    same registry for it.
 5. It adds the `oathweave` section to `HIVE_SKILLS_MAGNUS_EXECUTOR_JSON`, keeping `credentialFile`
    (HiveSkills restarts), and checks the token again through HiveSkills's own settings. HiveSkills
@@ -166,7 +167,10 @@ every file back, removes what it created and restarts what it changed, so HiveSk
 static bearer again; the journal says `rolled-back`, and the next `migrate` starts over. A file
 nobody changed since comes back whole. A file changed since (another setting added, say) gets
 back only the settings the migration wrote; when one of those changed too, the rollback refuses
-and names the copy to restore that setting from by hand.
+and names the copy to restore that setting from by hand. Hive decides every file on every host
+before it writes any, so a refusal restores nothing anywhere: HiveSkills never goes back to the
+static bearer while Magnus's grant stays without its digest. Put the setting back as the migration
+wrote it, or restore it by hand, then repeat `./hive.sh skills-executor rollback --yes`.
 
 A host whose controller lock is held, or with an open suite transaction, refuses the step before
 changing anything; Hive then stops without a rollback, and you repeat the command. A run that

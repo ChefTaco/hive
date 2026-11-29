@@ -26,7 +26,7 @@ journal="$temporary/skills-executor.json"
 
 setup() { # NAME external|suite
   directory="$temporary/$1"; config="$directory/config"; rm -rf -- "$directory" "$temporary/$1.json" "$temporary/skills-executor.json"*
-  rm -f "$temporary"/{recreated,magnus-down,magnus-unconfigured,jobs-down,magnus-refuses,crash-in-probe,logs-fail,foreign-owner,hiveskills-targets,hiveskills-log,external-grants.json,external-links.json,lifecycle}
+  rm -f "$temporary"/{recreated,magnus-down,magnus-unconfigured,jobs-down,magnus-refuses,crash-in-probe,logs-fail,foreign-owner,hiveskills-targets,hiveskills-log,external-grants.json,external-links.json,lifecycle,magnus-config}
   mkdir -p -m 700 "$config/hiveskills" "$config/oathweave" "$config/.initializer"
   printf '%s\n' "$static_token" > "$config/hiveskills/skills-executor"; chmod 600 "$config/hiveskills/skills-executor"
   printf 'HIVE_SKILLS_PORT=4030\nHIVE_SKILLS_MAGNUS_EXECUTOR_JSON={"url":"https://magnus.example.com:4000","credentialFile":"/config/skills-executor"}\nHIVE_SKILLS_ADMIN_USERS=admin\n' > "$config/hiveskills.env"
@@ -59,6 +59,22 @@ setup() { # NAME external|suite
 }
 release() { jq -n --arg magnus "$1" --arg skills "$2" '{components:{magnus:{version:$magnus},"magnus-gateway":{version:$magnus},hiveskills:{version:$skills}}}' > "$temporary/release.json"; }
 snapshot() { (cd "$directory" && find . -type f ! -path './.skills-executor/*' ! -name controller.lock -print0 | sort -z | xargs -0 sha256sum); }
+# Magnus and its gateway on a second host, "fleet", which sorts after "control".
+split_magnus() {
+  local sha place
+  fleet="$temporary/$1-fleet"; rm -rf -- "$fleet"; mkdir -p -m 700 "$fleet/config"
+  mv "$config/magnus.env" "$config/magnus-gateway.env" "$fleet/config/"
+  jq -n --arg c "$fleet/config" '{services:{magnus:{env_file:[($c+"/magnus.env")]},"magnus-gateway":{env_file:[($c+"/magnus-gateway.env")]}}}' > "$fleet/compose.json"
+  jq '.services|=with_entries(select(.key=="oathweave" or .key=="hiveskills"))' "$directory/compose.json" > "$directory/compose.next"; mv "$directory/compose.next" "$directory/compose.json"
+  for place in "$directory" "$fleet"; do
+    sha=$(source "$ROOT/scripts/suite/input-artifacts-host.sh"; deployment_inputs_digest "$place/compose.json")
+    jq -n --arg plan "$plan" --arg sha "$sha" '{schema:1,plan:$plan,version:"9.9.9",deploymentInputSHA256:$sha}' > "$place/receipt.json"
+    jq -n --arg sha "$sha" '{schema:1,sha256:$sha}' > "$place/deployment-inputs.$plan.json"
+  done
+  jq --arg d "$fleet" '.hosts.fleet={target:"local",directory:$d} | .components.magnus.host="fleet" | .components["magnus-gateway"].host="fleet"' "$HIVE_CONFIG" > "$HIVE_CONFIG.next"; mv "$HIVE_CONFIG.next" "$HIVE_CONFIG"
+  printf '%s\n' "$fleet/config" > "$temporary/magnus-config"
+}
+fleet_snapshot() { (cd "$fleet" && find . -type f ! -path './.skills-executor/*' ! -name controller.lock -print0 | sort -z | xargs -0 sha256sum); }
 copies() { printf '%s/.skills-executor/%s/files' "$directory" "$(jq -r .migration "$journal")"; }
 # The controller with hive_host run here. HOOK_STEP and HOOK: a shell snippet run right after that
 # host step (kill -KILL "$controller_pid" is a crash before the journal records the step).
@@ -136,6 +152,30 @@ sed -i 's/^IAM_MACHINE_CLIENT_SECRETS=.*/IAM_MACHINE_CLIENT_SECRETS={"hand-edite
 edited=$(cat "$config/oathweave.env")
 if migrate rollback > "$temporary/edited.log" 2>&1; then fail 'A rollback overwrote a setting changed since'; fi
 grep -q 'and so did IAM_MACHINE_CLIENT_SECRETS, which it wrote; restore that setting by hand' "$temporary/edited.log" && [[ $(cat "$config/oathweave.env") == "$edited" ]] || { cat "$temporary/edited.log" >&2; fail 'The conflicting edit was not refused clearly'; }
+
+# A refusal anywhere restores nothing anywhere: the static bearer file and HiveSkills's settings stay
+# migrated while Magnus's grant (edited by hand since) would refuse; first on one host, then with
+# Magnus on a second host decided after HiveSkills's.
+setup grant suite
+migrate > /dev/null 2>&1 || fail 'The migration before the grant edit failed'
+sed -i 's/^MAGNUS_HIVESKILLS_DEPLOYMENTS_JSON=.*/MAGNUS_HIVESKILLS_DEPLOYMENTS_JSON={"example-registry":{"targets":{"example-profile":{"nodeId":"node-1","agentTarget":"native-1"}}},"hand-added":{"targets":{}}}/' "$config/magnus.env"
+held=$(snapshot); : > "$temporary/recreated"
+if migrate rollback > "$temporary/grant.log" 2>&1; then fail 'A rollback ran over a hand-edited grant'; fi
+grep -q 'and so did MAGNUS_HIVESKILLS_DEPLOYMENTS_JSON' "$temporary/grant.log" && grep -q 'before anything was restored on any host' "$temporary/grant.log" || { cat "$temporary/grant.log" >&2; fail 'The refused rollback was not reported'; }
+[[ $(snapshot) == "$held" && ! -s "$temporary/recreated" && ! -e "$config/hiveskills/skills-executor" ]] && jq -e '.phase=="complete"' "$journal" >/dev/null || { diff <(printf '%s\n' "$held") <(snapshot) >&2; fail 'A refused rollback restored something'; }
+setup hosts suite; split_magnus hosts
+migrate > "$temporary/hosts.log" 2>&1 || { cat "$temporary/hosts.log" >&2; fail 'The migration with Magnus on its own host failed'; }
+value "$fleet/config/magnus-gateway.env" MAGNUS_OATHWEAVE_IDENTITIES_JSON | jq -e 'any(.[]; .subject=="hiveskills-magnus-executor")' >/dev/null || fail 'The gateway on the second host was not linked'
+sed -i 's/^MAGNUS_HIVESKILLS_DEPLOYMENTS_JSON=.*/MAGNUS_HIVESKILLS_DEPLOYMENTS_JSON={"example-registry":{"targets":{}}}/' "$fleet/config/magnus.env"
+held=$(snapshot); held_fleet=$(fleet_snapshot); : > "$temporary/recreated"
+if migrate rollback > "$temporary/hosts-rollback.log" 2>&1; then fail 'A rollback ran over a grant edited on the Magnus host'; fi
+grep -q "The rollback was refused on fleet before anything was restored on any host" "$temporary/hosts-rollback.log" || { cat "$temporary/hosts-rollback.log" >&2; fail 'The refusal on the Magnus host was not reported'; }
+[[ $(snapshot) == "$held" && $(fleet_snapshot) == "$held_fleet" && ! -s "$temporary/recreated" ]] || fail 'The HiveSkills host was restored although the Magnus host refused'
+# Put back as the migration wrote it, the rollback then goes through on both hosts.
+sed -i 's/^MAGNUS_HIVESKILLS_DEPLOYMENTS_JSON=.*/MAGNUS_HIVESKILLS_DEPLOYMENTS_JSON={"example-registry":{"targets":{"example-profile":{"nodeId":"node-1","agentTarget":"native-1"}}}}/' "$fleet/config/magnus.env"
+migrate rollback > "$temporary/hosts-rollback.log" 2>&1 || { cat "$temporary/hosts-rollback.log" >&2; fail 'The rollback across two hosts failed'; }
+value "$fleet/config/magnus.env" MAGNUS_HIVESKILLS_DEPLOYMENTS_JSON | jq -e --arg digest "$digest" '."example-registry".tokenSha256==$digest' >/dev/null && [[ -f "$config/hiveskills/skills-executor" ]] || fail 'The rollback across two hosts did not restore the static bearer on both'
+rm -f "$temporary/magnus-config"
 
 # ---- Magnus refuses the token: everything goes back, the static bearer works ----
 setup refused suite
@@ -270,7 +310,18 @@ printf 'fake-client-secret-0123456789abcdef\n' > "$temporary/probe/secret"; chmo
 ln -s "$temporary/probe/static" "$temporary/probe/link"
 (cd "$temporary/probe" && node --input-type=module -e 'const {DatabaseSync}=await import("node:sqlite");const db=new DatabaseSync("data/registry.sqlite");
   db.exec("CREATE TABLE deployment_targets(name TEXT PRIMARY KEY,host TEXT,username TEXT,enabled INTEGER); INSERT INTO deployment_targets VALUES (\x27stored-profile\x27,\x27h\x27,\x27u\x27,1),(\x27disabled-profile\x27,\x27h\x27,\x27u\x27,0)")' 2>/dev/null)
-run_probe() { (cd "$temporary/probe" && HIVE_SKILLS_DATA_DIR=./data node --input-type=module -e "$probe_code" 2>/dev/null); }
+# HiveSkills's token provider, as its image ships it: the options it is given go to a log (the
+# secret by length only); it issues PROVIDER_TOKEN, or fails as the network provider does.
+mkdir -p "$temporary/probe/node_modules/@hivemagnus/hive-common/oathweave"
+printf '{"name":"@hivemagnus/hive-common","type":"module","exports":{"./oathweave":"./oathweave/index.js"}}\n' > "$temporary/probe/node_modules/@hivemagnus/hive-common/package.json"
+cat > "$temporary/probe/node_modules/@hivemagnus/hive-common/oathweave/index.js" <<'PROVIDER'
+import {writeFileSync} from "node:fs";
+export function createServiceTokenProvider(options){
+  writeFileSync(process.env.PROVIDER_LOG,JSON.stringify({...options,clientSecret:options.clientSecret.length}));
+  return {invalidate(){},async token(){if(process.env.PROVIDER_TOKEN)return process.env.PROVIDER_TOKEN;const error=new Error("Service token unavailable");error.reason="network";throw error}};
+}
+PROVIDER
+run_probe() { (cd "${PROBE_CWD:-$temporary/probe}" && PROVIDER_LOG=$temporary/provider.json HIVE_SKILLS_DATA_DIR=$temporary/probe/data node --input-type=module -e "$probe_code" 2>/dev/null); }
 jq -nc --arg static "$temporary/probe/static" --arg secret "$temporary/probe/secret" '{executor:{url:"https://127.0.0.1:9",credentialFile:$static},useStatic:true,discover:true,targets:["named-profile"],
   oathweave:{tokenUrl:"https://127.0.0.1:9/token",clientId:"hiveskills-magnus-executor",clientSecretFile:$secret,audience:"magnus"}}' | run_probe > "$temporary/probe.json" || fail 'The probe did not run'
 jq -e '.targets==["named-profile","stored-profile"] and .static.answers["stored-profile"].target.status==0 and .static.answers["named-profile"].job.status==0 and
@@ -278,8 +329,20 @@ jq -e '.targets==["named-profile","stored-profile"] and .static.answers["stored-
 chmod 600 "$temporary/probe/secret"
 jq -nc --arg link "$temporary/probe/link" --arg secret "$temporary/probe/secret" '{executor:{url:"https://127.0.0.1:9",credentialFile:$link},useStatic:true,targets:["named-profile"],
   oathweave:{tokenUrl:"https://127.0.0.1:9/token",clientId:"hiveskills-magnus-executor",clientSecretFile:$secret,audience:"magnus"}}' | run_probe > "$temporary/probe.json" || fail 'The probe did not run'
-jq -e '.static.error=="not a regular owner-only file of the HiveSkills user" and .token.error=="Oathweave issued no token (0)" and .targets==["named-profile"]' "$temporary/probe.json" >/dev/null || { cat "$temporary/probe.json" >&2; fail 'The probe followed a symbolic link, or did not ask Oathweave'; }
-if grep -qF "$static_token" "$temporary/probe.json" || grep -qF 'fake-client-secret' "$temporary/probe.json"; then fail 'The probe printed a credential'; fi
+jq -e '.static.error=="not a regular owner-only file of the HiveSkills user" and .token.error=="Oathweave issued no token (network)" and .targets==["named-profile"]' "$temporary/probe.json" >/dev/null || { cat "$temporary/probe.json" >&2; fail 'The probe followed a symbolic link, or did not use the token provider'; }
+jq -e '.=={tokenUrl:"https://127.0.0.1:9/token",clientId:"hiveskills-magnus-executor",clientSecret:35,audience:"magnus"}' "$temporary/provider.json" >/dev/null || { cat "$temporary/provider.json" >&2; fail 'The probe did not give the provider the options HiveSkills gives it'; }
+jq -nc --arg secret "$temporary/probe/secret" '{executor:{url:"https://127.0.0.1:9"},targets:["named-profile"],
+  oathweave:{tokenUrl:"https://127.0.0.1:9/token",clientId:"hiveskills-magnus-executor",clientSecretFile:$secret,audience:"magnus",scope:"magnus:hiveskills"}}' |
+  PROVIDER_TOKEN=obviously-fake-provider-token-0123456789abcdef run_probe > "$temporary/probe.json" || fail 'The probe did not run'
+jq -e '.token.answers["named-profile"].target.status==0 and .token.answers["named-profile"].job.status==0 and .static==null' "$temporary/probe.json" >/dev/null &&
+  jq -e '.scope=="magnus:hiveskills"' "$temporary/provider.json" >/dev/null || { cat "$temporary/probe.json" >&2; fail 'The provider token was not sent to Magnus'; }
+# Without HiveSkills's provider there is no token: never one fetched some other way.
+mkdir -p "$temporary/probe-bare"
+jq -nc --arg secret "$temporary/probe/secret" '{executor:{url:"https://127.0.0.1:9"},targets:["named-profile"],
+  oathweave:{tokenUrl:"https://127.0.0.1:9/token",clientId:"hiveskills-magnus-executor",clientSecretFile:$secret,audience:"magnus"}}' |
+  PROBE_CWD=$temporary/probe-bare run_probe > "$temporary/probe.json" || fail 'The probe did not run'
+jq -e '.token.error=="HiveSkills'"'"'s Oathweave token provider could not be loaded"' "$temporary/probe.json" >/dev/null || { cat "$temporary/probe.json" >&2; fail 'A missing token provider was not reported'; }
+if grep -qF "$static_token" "$temporary/probe.json" || grep -qF 'fake-client-secret' "$temporary/probe.json" "$temporary/provider.json" || grep -qF 'fake-provider-token' "$temporary/probe.json"; then fail 'The probe printed a credential'; fi
 
 # ---- Refusals ----
 release 3.6.0 1.12.0; setup old suite
