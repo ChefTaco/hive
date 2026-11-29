@@ -154,6 +154,37 @@ jq -e '(.clients[]|select(.id=="hivexui-oathweave")|.firstParty==true and .descr
 cp "$HIVE_TEST_STORE" "$temporary/first-party.json"
 run > "$temporary/first-party-again.log" 2>&1 || { cat "$temporary/first-party-again.log" >&2; fail 'A repeat after marking needed confirmation'; }
 grep -q 'Nothing to add' "$temporary/first-party-again.log" && cmp -s <(jq -S . "$HIVE_TEST_STORE") <(jq -S . "$temporary/first-party.json") || fail 'The repeat was not a no-op'
+# hive.sh console-clients reads the signed release: with Embermend 0.7.0 the reviewed
+# hivexui-embermend policy carries embermend:jobs:recover, so check names the earlier policy Hive
+# wrote as one to widen, and accepts the widened one, as post-upgrade (which reads it too) does.
+openssl genpkey -algorithm ED25519 -out "$temporary/publisher.key" >/dev/null 2>&1
+openssl pkey -in "$temporary/publisher.key" -pubout -out "$temporary/publisher.pub" >/dev/null 2>&1
+jq --arg directory "$directory" '.components+={embermend:{host:"control",envFile:($directory+"/config/embermend.env"),configDirectory:($directory+"/config/embermend")},"embermend-worker":{host:"control",envFile:($directory+"/config/embermend-worker.env"),configDirectory:($directory+"/config/embermend-worker")},"embermend-postgres":{host:"control",configDirectory:($directory+"/config/embermend-postgres")}}' "$temporary/config.json" > "$temporary/embermend.json"
+jq -n --arg user "$(id -u):$(id -g)" --argjson names "$(jq -c '.components|keys' "$temporary/embermend.json")" '{schema:1,version:"0.1.0",profiles:{core:$names,full:$names},
+  components:($names|map({key:.,value:{image:("example.com/"+.+"@sha256:"+("0"*64)),service:{user:$user,healthcheck:{test:["CMD","true"]}}}})|from_entries)} |
+  .components.hivexui.kind="static-ui" | .components.ingress.kind="ingress" | .components["oathweave-redis"].kind="datastore" | .components["hivemem-qdrant"].kind="datastore" | .components["embermend-postgres"].kind="datastore" |
+  .components["embermend-worker"].image=.components.embermend.image | .components.embermend.version="0.7.0" |
+  .components.magnus={image:("example.com/magnus@sha256:"+("0"*64)),version:"3.7.0",embermendProtocol:1,service:{user:$user,healthcheck:{test:["CMD","true"]}}}' > "$temporary/release.json"
+source "$ROOT/scripts/suite/test-catalog.sh"; hive_test_catalog "$temporary/release.json"
+openssl pkeyutl -sign -inkey "$temporary/publisher.key" -rawin -in "$temporary/release.json" -out "$temporary/release.json.sig"
+settings "$temporary/embermend.json"
+earlier=$(sed -n "s/^IAM_BROWSER_CLIENT_POLICIES='\(.*\)'$/\1/p" "$directory/config/oathweave.env")
+jq -e '."hivexui-embermend".permissions|index("embermend:jobs:recover")|not' <<< "$earlier" >/dev/null || fail 'Without a release the Embermend policy lists embermend:jobs:recover'
+# A checkout holding that release as the installation's, run without --manifest, as an operator
+# runs it from the retained release checkout.
+mkdir -p "$temporary/checkout/releases" "$temporary/checkout/trust"
+cp "$ROOT/hive.sh" "$ROOT/LICENSE" "$temporary/checkout/"; cp -R "$ROOT/scripts" "$ROOT/deployment" "$temporary/checkout/"
+for entry in "$ROOT"/*; do [[ -e "$temporary/checkout/${entry##*/}" ]] || ln -s "$entry" "$temporary/checkout/${entry##*/}"; done
+cp "$temporary/release.json" "$temporary/checkout/releases/0.1.0.json"; cp "$temporary/release.json.sig" "$temporary/checkout/releases/0.1.0.json.sig"
+cp "$temporary/publisher.pub" "$temporary/checkout/trust/publisher.pub"
+released() { "$temporary/checkout/hive.sh" console-clients check --config "$temporary/embermend.json" --non-interactive; }
+HIVE_TEST_POLICIES=$earlier released > "$temporary/jobs-check.log" 2>&1 || true
+grep -q 'To add in .*oathweave.env on control: IAM_BROWSER_CLIENT_POLICIES (policies hivexui-embermend)' "$temporary/jobs-check.log" || { cat "$temporary/jobs-check.log" >&2; fail 'console-clients check did not read the release: the earlier Embermend policy is not named for widening'; }
+widened=$(jq -c '."hivexui-embermend".permissions+=["embermend:jobs:recover"]' <<< "$earlier")
+sed -i "s#^IAM_BROWSER_CLIENT_POLICIES=.*#IAM_BROWSER_CLIENT_POLICIES='$widened'#" "$directory/config/oathweave.env"
+HIVE_TEST_POLICIES=$widened released > "$temporary/jobs-widened.log" 2>&1 || true
+grep -q 'Browser sign-in settings: nothing to add' "$temporary/jobs-widened.log" && ! grep -q 'hivexui-embermend policy .* is kept' "$temporary/jobs-widened.log" && ! grep -q 'runs without the reviewed browser policy' "$temporary/jobs-widened.log" ||
+  { cat "$temporary/jobs-widened.log" >&2; fail 'console-clients check refused the widened Embermend policy of a release with Embermend 0.7.0'; }
 # Unknown subcommands are refused before any host is contacted.
 : > "$HIVE_TEST_DOCKER_LOG"
 refused 'Use: console-clients add' "$ROOT/hive.sh" console-clients remove --config "$temporary/config.json" --non-interactive --yes

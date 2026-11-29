@@ -1314,7 +1314,12 @@ hive_main() {
     magnus-agent) hive_need openssl; hive_need sha256sum; hive_manifest; HIVE_CONFIRMED=$confirmed hive_magnus_agent "${registry_arguments[@]}"; return;;
     ardent) hive_need openssl; hive_need sha256sum; hive_manifest; HIVE_CONFIRMED=$confirmed HIVE_ARDENT_INTERACTIVE=$interactive hive_ardent "${registry_arguments[@]}"; return;;
     admin-access) hive_need openssl; hive_need sha256sum; hive_manifest; HIVE_CONFIRMED=$confirmed HIVE_ADMIN_ACCESS_INTERACTIVE=$interactive hive_admin_access "${registry_arguments[@]}"; return;;
-    console-clients) HIVE_CONFIRMED=$confirmed hive_console_clients "${registry_arguments[@]}"; return;;
+    # The reviewed browser policies follow the signed release (Embermend 0.7.0 adds
+    # embermend:jobs:recover), so read it when there is one: the --manifest given, or the
+    # installation's release in this checkout. Without one the earlier reviewed lists apply.
+    console-clients)
+      if [[ -n "$HIVE_MANIFEST" || -f "$HIVE_ROOT/releases/$HIVE_VERSION.json" ]]; then hive_need openssl; hive_need sha256sum; hive_manifest; fi
+      HIVE_CONFIRMED=$confirmed hive_console_clients "${registry_arguments[@]}"; return;;
     setup) hive_checklist_command "${registry_arguments[@]}"; return;;
     backups) hive_backups_command "${registry_arguments[@]}"; return;;
     post-upgrade) hive_need openssl; hive_need sha256sum; hive_manifest; HIVE_CONFIRMED=$confirmed hive_post_upgrade; return;;
