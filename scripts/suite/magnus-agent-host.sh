@@ -21,8 +21,9 @@
 #                           Ardent installation's version and the one its node agent stages; read only
 #   magnus-agent-ardent-dependencies  (Magnus host, or the Studio host for an external Magnus) the
 #                           agent dependencies Magnus resolved: name, status, source and reason; read only
-#   magnus-agent-upgrade-readiness  (Magnus host) before an upgrade to Magnus 3: the active Magnus,
-#                           the NODE_AUTH_MODE of its configuration and what its start-up guard would block
+#   magnus-agent-upgrade-readiness  (Magnus host) before an upgrade to Magnus 3 or 4: the active Magnus,
+#                           the NODE_AUTH_MODE of its configuration, what its start-up guard would block,
+#                           whether JWT_SECRET is set and which removed settings remain (names only)
 # A one-time enrollment token arrives like the credentials, in the request's secret on standard
 # input, and reaches the agent's own enroll command on its standard input only.
 # With nodeKeysOnly (a release pinning Magnus 3.0.0 or later) no fleet-wide node secret is written:
@@ -941,13 +942,19 @@ const startup = new Set(counts.map(([code]) => code));
 console.log(JSON.stringify({ version: running, supported: true, mode: summary.reply.data.mode ?? null, nodes: real.length,
   blockers: counts.filter(([, count]) => count > 0).map(([code, count]) => ({ code, count })),
   warnings: summary.reply.data.blockers.filter((item) => !startup.has(String(item?.code))).map((item) => ({ code: String(item.code), count: Number(item.count) || 0 })) }));'
+# The SHA-256 of the JWT_SECRET the running Magnus container holds, never the value itself.
+JWT_DIGEST_SCRIPT='import { createHash } from "node:crypto"; process.stdout.write(createHash("sha256").update(process.env.JWT_SECRET ?? "").digest("hex"));'
 # The Magnus host's side of the check before an upgrade to a Magnus 3 release: the active suite
 # release and the Magnus it pins, whether that Magnus runs here, the NODE_AUTH_MODE its
 # configuration sets (the value, which is no secret, parsed from the file), and the fleet as above
-# when the active Magnus is older than 3.0.0. A fleet that cannot be read is reported, not fatal:
-# the controller decides.
+# when the active Magnus is older than 3.0.0. For Magnus 4 (hive_magnus_environment_state) it also
+# reports whether the configured environment file reads as Compose reads it, the state of
+# JWT_SECRET, IAM_CORE_URL and OATHWEAVE_ISSUER, which of the settings named in removedEnvironment
+# it assigns, and with magnusStart whether the running container holds the file's JWT_SECRET: names
+# and states only, never a value. A fleet that cannot be read is reported, not fatal: the
+# controller decides.
 upgrade_readiness() {
-  local directory environment version='' pinned='' running=false mode fleet=null error='' errors
+  local directory environment version='' pinned='' running=false mode fleet=null error='' errors settings removed name value digest running_jwt
   directory=$(jq -er .directory <<< "$request"); environment=$(jq -er .magnusEnvironment <<< "$request")
   [[ "$directory" =~ ^/[A-Za-z0-9_./-]+$ && "$directory" != *'/../'* ]] || die 'Invalid installation directory'
   if [[ -f "$directory/receipt.json" && ! -L "$directory/receipt.json" ]]; then
@@ -958,11 +965,32 @@ upgrade_readiness() {
     fi
   fi
   if [[ -f "$directory/compose.json" ]] && jq -e '.services.magnus!=null' "$directory/compose.json" >/dev/null 2>&1; then running=true; fi
+  [[ "$environment" =~ ^/[A-Za-z0-9_./-]+$ && "$environment" != *'/../'* ]] || die 'Invalid Magnus environment file'
+  # Every value is read as Docker Compose reads it (env-file-host.sh); only names and states leave.
   mode='{"set":false,"value":""}'
+  if [[ -f "$environment" && ! -L "$environment" ]] && hive_env_has "$environment" NODE_AUTH_MODE; then
+    if value=$(hive_env_get "$environment" NODE_AUTH_MODE 2>/dev/null); then
+      mode=$(jq -nc --arg value "$value" '{set:true,value:($value|gsub("^\\s+|\\s+$";""))}')
+    else mode='{"set":true,"value":"unreadable"}'; fi
+  fi
+  removed=$(jq -c '.removedEnvironment // []' <<< "$request")
+  jq -e 'type=="array" and length<=64 and all(.[];type=="string" and test("^[A-Z][A-Z0-9_]*$"))' <<< "$removed" >/dev/null || die 'Invalid removed setting names'
+  settings='{"present":false,"readable":false,"removed":[]}'
   if [[ -f "$environment" && ! -L "$environment" ]]; then
-    mode=$(jq -Rsc --arg sq "'" 'split("\n")|map(select(startswith("NODE_AUTH_MODE="))|.[15:]|
-      if length>1 and ((startswith("\"") and endswith("\"")) or (startswith($sq) and endswith($sq))) then .[1:-1] else . end) as $values|
-      {set:($values|length>0),value:($values|last // ""|gsub("^\\s+|\\s+$";""))}' "$environment")
+    settings=$(hive_magnus_environment_state "$environment" | jq -c '.+{present:true,removed:[]}')
+    while IFS= read -r name; do
+      if hive_env_has "$environment" "$name"; then settings=$(jq -c --arg name "$name" '.removed+=[$name]' <<< "$settings"); fi
+    done < <(jq -r '.[]' <<< "$removed")
+    # A Magnus 4 start reads the environment the container gets at its next start, so the file must
+    # match what runs now: a JWT_SECRET edited but not applied yet would change at the upgrade.
+    if [[ $(jq -r '.magnusStart==true' <<< "$request") == true && "$running" == true ]] && jq -e '.readable' <<< "$settings" >/dev/null; then
+      running_jwt=unavailable
+      if digest=$(docker compose -f "$directory/compose.json" exec -T magnus node --input-type=module -e "$JWT_DIGEST_SCRIPT" 2>/dev/null) && [[ "$digest" =~ ^[a-f0-9]{64}$ ]]; then
+        value=$(hive_env_get "$environment" JWT_SECRET)
+        if [[ "$digest" == "$(printf '%s' "$value" | sha256sum | cut -d ' ' -f1)" ]]; then running_jwt=match; else running_jwt=differs; fi
+      fi
+      settings=$(jq -c --arg state "$running_jwt" '.runningJwtSecret=$state' <<< "$settings")
+    fi
   fi
   if [[ "$running" == true && ( -z "$pinned" || ! "$pinned" =~ ^([3-9]|[1-9][0-9]+)\. ) ]]; then
     errors=$(mktemp)
@@ -972,8 +1000,8 @@ upgrade_readiness() {
     fi
     rm -f -- "$errors"
   fi
-  jq -nc --arg release "$version" --arg pinned "$pinned" --argjson running "$running" --argjson mode "$mode" --argjson fleet "$fleet" --arg error "$error" \
-    '{installed:($release!=""),release:(if $release=="" then null else $release end),pinned:(if $pinned=="" then null else $pinned end),running:$running,mode:$mode,fleet:$fleet,error:(if $error=="" then null else $error end)}'
+  jq -nc --arg release "$version" --arg pinned "$pinned" --argjson running "$running" --argjson mode "$mode" --argjson fleet "$fleet" --arg error "$error" --argjson settings "$settings" \
+    '{installed:($release!=""),release:(if $release=="" then null else $release end),pinned:(if $pinned=="" then null else $pinned end),running:$running,mode:$mode,fleet:$fleet,environment:$settings,error:(if $error=="" then null else $error end)}'
 }
 
 # Docker health checks briefly add a process outside the application tree. Wait

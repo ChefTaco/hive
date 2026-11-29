@@ -15,6 +15,9 @@
 # after the install the way an operator does it: three permissions, written double-quoted and
 # escaped (as administrator access publication writes JSON), on a line that is not the last. The
 # upgrade, post-upgrade and the rollback must read it and leave that line byte for byte.
+# Into a release whose Magnus carries an upgrade contract (Magnus 4.0.0), a profile with Magnus also
+# checks that an IAM-mode Magnus is refused before any change, and that the settings the contract
+# removed, seeded by hand, are gone after the upgrade while the new Magnus starts.
 # --to-checkout runs TO from that checkout (a release candidate whose releases/TO.json is signed but
 # not yet tagged) instead of the tag; the release workflow never uses it.
 set -Eeuo pipefail
@@ -130,8 +133,47 @@ check_grants() { # STEP
   [[ $(grant_lines) == "$grants_before" ]] || die "$1 changed the hand-narrowed Embermend grant line"
   step "embermend: the hand-narrowed grant line is byte for byte as written after $1"
 }
+# A release whose Magnus carries an upgrade contract (Magnus 4.0.0: minUpgradeFrom and the settings
+# it removed), on a profile with Magnus: a non-empty IAM_CORE_URL (the external IAM mode) is refused
+# before anything changes; then the removed settings, seeded by hand in forms Docker Compose reads,
+# are gone after the upgrade, every other line is as it was, and the new Magnus starts. The
+# rollback starts the earlier Magnus on that file. Only digests of the file are kept.
+magnus_env=$(jq -r '.components.magnus.envFile // empty' "$config")
+magnus_contract=false
+if [[ -n "$magnus_env" ]] && jq -e '(.components.magnus.upgrade.removedEnvironment // [])|length>0' "$new/releases/$to.json" >/dev/null 2>&1; then magnus_contract=true; fi
+magnus_digest() { sha256sum -- "$magnus_env" | cut -d ' ' -f1; }
+magnus_healthy() { # VERSION-PREFIX
+  local attempt state version
+  for attempt in $(seq 1 90); do
+    state=$(docker compose -f "$installation/compose.json" ps --format '{{.Health}}' magnus 2>/dev/null || true)
+    if [[ "$state" == healthy ]]; then
+      version=$(docker compose -f "$installation/compose.json" exec -T magnus node -p "require('/opt/magnus-server/node_modules/@hivemagnus/magnus-server/package.json').version" 2>/dev/null || true)
+      [[ "$version" == "$1"* ]] && { step "magnus: $version is healthy"; return 0; }
+    fi
+    sleep 5
+  done
+  return 1
+}
+if [[ "$magnus_contract" == true ]]; then
+  magnus_before=$(magnus_digest)
+  printf 'IAM_CORE_URL=https://identity.example.com\n' >> "$magnus_env"
+  if run "$new" upgrade --release "$to" --yes --allow-migrations; then die 'The upgrade moved a Magnus in external IAM mode to Magnus 4'; fi
+  grep -q 'IAM_CORE_URL is set in' "$output/upgrade.log" || die 'The refusal of IAM_CORE_URL does not name it'
+  [[ $(jq -r .version "$installation/receipt.json") == "$from" ]] || die 'The refused upgrade changed the installed release'
+  sed -i '$d' "$magnus_env"
+  [[ $(magnus_digest) == "$magnus_before" ]] || die 'The refused upgrade changed the Magnus environment'
+  step "magnus: an upgrade with IAM_CORE_URL set was refused before any change"
+  printf 'IAM_CORE_URL=\nexport IAM_TOKEN_ISSUER="https://identity.example.com/"\n  IAM_TOKEN_AUDIENCE = magnus # old\nHIVE_ROUTER_ADMIN_URL: https://router.example.com/admin\r\nHIVE_ROUTER_CA_PATH=\n' >> "$magnus_env"
+  step "magnus: the five settings Magnus 4 removed are seeded by hand"
+fi
 run "$new" upgrade --release "$to" --yes --allow-migrations
 check_grants upgrade
+if [[ "$magnus_contract" == true ]]; then
+  [[ $(magnus_digest) == "$magnus_before" ]] || die 'After the upgrade the Magnus environment is not exactly its other lines'
+  ( source "$new/scripts/suite/env-file-host.sh"
+    for name in $(jq -r '.components.magnus.upgrade.removedEnvironment[]' "$new/releases/$to.json"); do ! hive_env_has "$magnus_env" "$name" || exit 1; done ) || die 'A removed Magnus setting stayed'
+  magnus_healthy "$(jq -r .components.magnus.version "$new/releases/$to.json")" || die 'The new Magnus did not start after the removal'
+fi
 run "$new" post-upgrade --release "$to" --yes
 check_grants post-upgrade
 run "$new" doctor --release "$to"
@@ -162,5 +204,8 @@ fi
 if [[ "$rollback" == true ]]; then
   run "$old" rollback --release "$from" --yes
   check_grants rollback
+  if [[ "$magnus_contract" == true ]]; then
+    magnus_healthy "$(jq -r .components.magnus.version "$old/releases/$from.json")" || die 'The earlier Magnus did not start after the rollback'
+  fi
   run "$old" doctor --release "$from"
 fi

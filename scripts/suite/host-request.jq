@@ -65,6 +65,8 @@
 + (if $embermendJobsRecover==true then {embermendJobsRecover:true} else {} end)
 + (if $magnusNodeKeysOnly==true then {magnusNodeKeysOnly:true} else {} end)
 + (if $emberpathNativeIssuers==true then {emberpathNativeIssuers:true} else {} end)
+# The settings the pinned Magnus removed (hive_magnus_removed_environment), by name only.
++ (if ($magnusRemovedEnvironment|length)>0 then {magnusRemovedEnvironment:$magnusRemovedEnvironment} else {} end)
 # HiveSkills reaches Magnus with its own Oathweave client (hive_skills_executor_oathweave): only
 # when Oathweave can hold the client secret beside the registry, so the secret never leaves it.
 + (if $skillsExecutorOathweave==true and .skillsDeployment!=null and .components.magnus!=null and

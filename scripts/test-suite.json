@@ -37,6 +37,7 @@
     {"run": ["bash", "scripts/suite/post-upgrade.test.sh"]},
     {"run": ["bash", "scripts/suite/ardent-installations.test.sh"]},
     {"run": ["bash", "scripts/suite/magnus-upgrade-check.test.sh"]},
+    {"run": ["bash", "scripts/suite/magnus-environment.test.sh"]},
     {"run": ["bash", "scripts/suite/setup-checklist.test.sh"]},
     {"run": ["bash", "scripts/suite/retention.test.sh"]},
     {"run": ["bash", "scripts/suite/magnus-agent.test.sh"]},

@@ -52,6 +52,14 @@ hive_embermend_jobs_recover() {
   [[ -n "${HIVE_MANIFEST:-}" && -f "$HIVE_MANIFEST" ]] || return 1
   jq -e '(.components.embermend.version // "") as $v | ($v|type=="string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (($v|split(".")|map(tonumber)) >= [0,7,0])' "$HIVE_MANIFEST" >/dev/null 2>&1
 }
+# The settings the release's Magnus removed (components.magnus.upgrade.removedEnvironment, from the
+# reviewed upgrade contract in release-contracts.mjs), as a JSON array; [] for a release without
+# one, or without a release. Hosts receive a non-empty list as magnusRemovedEnvironment, and an
+# upgrade takes those settings out of Magnus's environment after its pre-change backup.
+hive_magnus_removed_environment() {
+  [[ -n "${HIVE_MANIFEST:-}" && -f "$HIVE_MANIFEST" ]] || { printf '[]\n'; return 0; }
+  jq -c '[(.components.magnus.upgrade.removedEnvironment // [])[]|select(type=="string" and test("^[A-Z][A-Z0-9_]*$"))]' "$HIVE_MANIFEST" 2>/dev/null || printf '[]\n'
+}
 # The release's ingress configuration, base64-encoded for the host actions that install it:
 # deployment/Caddyfile as it is, except that with Magnus 3.0.0 or later the agent port no longer
 # relays the shared node secret (x-node-token) to Magnus. Its signature headers, the token
@@ -78,7 +86,7 @@ hive_runtime_files() {
     scripts/suite/skills-integration.sh scripts/suite/skills-integration-host.sh scripts/suite/skills-preparation-host.sh \
     scripts/suite/adapters.sh scripts/suite/native-initialization-host.sh scripts/suite/adapters-host.sh scripts/suite/inference-registration.sh \
     scripts/suite/public-runtime.sh scripts/suite/preflight-host.sh scripts/suite/initialize.sh \
-    scripts/suite/initialize-host.sh scripts/suite/initialize-full-host.sh scripts/suite/env-file-host.sh scripts/suite/initialize-migrations-host.sh scripts/suite/integrity-host.sh scripts/suite/input-artifacts-host.sh scripts/suite/check-data.mjs \
+    scripts/suite/initialize-host.sh scripts/suite/initialize-full-host.sh scripts/suite/env-file-host.sh scripts/suite/magnus-environment-host.sh scripts/suite/initialize-migrations-host.sh scripts/suite/integrity-host.sh scripts/suite/input-artifacts-host.sh scripts/suite/check-data.mjs \
     scripts/suite/snapshot-host.sh scripts/suite/snapshot-data.mjs scripts/suite/native-backup-host.sh scripts/suite/native-backup-coordinator.mjs scripts/suite/restore-recovery-host.sh \
     scripts/suite/registry.sh scripts/suite/registry-host.sh \
     scripts/suite/memory-credential.sh scripts/suite/memory-credential-host.sh \
@@ -791,6 +799,11 @@ hive_manifest() {
       (.value.service|has("cap_add") or has("pid") or has("ipc") or has("uts") or has("cgroup") or has("volumes_from") or has("external_links")|not) and
       (.value.service|has("image")|not) and
       (.value.service|has("build") or has("privileged") or has("network_mode") or has("devices") or has("volumes") or has("ports") or has("env_file")|not))) and
+    # A Magnus upgrade contract (release-contracts.mjs): the oldest Magnus it upgrades from and the
+    # settings it removed, by name only.
+    ((.components.magnus.upgrade // null) as $upgrade | $upgrade==null or ($upgrade|type=="object" and
+      (keys-["minUpgradeFrom","removedEnvironment"]|length==0) and (.minUpgradeFrom|type=="string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and
+      (.removedEnvironment|type=="array" and all(.[];type=="string" and test("^[A-Z][A-Z0-9_]*$"))))) and
     (.profiles.core|type=="array") and (.profiles.full|type=="array") and
     ((.networks // {})|type=="object" and all(.[]; .driver=="bridge" and (has("external")|not) and (keys-["driver","internal"]|length==0)))
   ' "$HIVE_MANIFEST" >/dev/null || hive_die 'Invalid release manifest or unpinned image'
@@ -867,6 +880,7 @@ hive_host() {
     --arg ingressTemplate "${HIVE_BOOTSTRAP_INGRESS:-}" \
     --argjson magnusNodeKeysOnly "${HIVE_MAGNUS_NODE_KEYS_ONLY:-false}" \
     --argjson emberpathNativeIssuers "$(if hive_emberpath_native_issuers; then printf true; else printf false; fi)" \
+    --argjson magnusRemovedEnvironment "$(hive_magnus_removed_environment)" \
     --argjson skillsExecutorOathweave "$(if hive_skills_executor_oathweave; then printf true; else printf false; fi)" \
     --arg integrityScript "$(base64 -w0 "$HIVE_ROOT/scripts/suite/check-data.mjs")" \
     --arg snapshotTool "${HIVE_SNAPSHOT_TOOL:-}" \
@@ -1293,6 +1307,10 @@ hive_main() {
       if jq -e '.components.magnus!=null' "$HIVE_CONFIG" >/dev/null && hive_magnus_node_keys_only; then
         printf 'Hive: this release pins Magnus %s (node keys only). An upgrade from Magnus 2.x first checks the running Magnus and stops before any change while a node lacks its key, unless config/magnus.env sets NODE_AUTH_MODE explicitly; see UPGRADING.md, "Magnus 3.0.0: node keys only".\n' "$(jq -r .components.magnus.version "$HIVE_MANIFEST")" >&2
       fi
+      if jq -e '.components.magnus!=null' "$HIVE_CONFIG" >/dev/null && [[ -n "${HIVE_MANIFEST:-}" ]] && jq -e '.components.magnus.upgrade!=null' "$HIVE_MANIFEST" >/dev/null 2>&1; then
+        printf 'Hive: this release pins Magnus %s, which upgrades from Magnus %s only. An upgrade first checks the running Magnus and its JWT_SECRET and stops before any change otherwise; after the pre-change backup it removes %s from config/magnus.env where set. See UPGRADING.md, "Magnus 4.0.0".\n' \
+          "$(jq -r .components.magnus.version "$HIVE_MANIFEST")" "$(jq -r .components.magnus.upgrade.minUpgradeFrom "$HIVE_MANIFEST")" "$(jq -r '.components.magnus.upgrade.removedEnvironment|join(", ")' "$HIVE_MANIFEST")" >&2
+      fi
       hive_plan; return;;
     status)
       if [[ "$HIVE_JSON" == true ]]; then hive_status_json; return; fi
@@ -1330,8 +1348,9 @@ hive_main() {
   esac
   hive_need openssl; hive_need sha256sum; hive_manifest
   # Before the plan is confirmed and before anything changes: a Magnus 2.x that the pinned Magnus 3
-  # would refuse to start on stops the upgrade here.
-  if [[ "$command" == upgrade ]]; then hive_magnus_upgrade_check; fi
+  # would refuse to start on stops the upgrade here, and a Magnus or an environment that the pinned
+  # Magnus 4 cannot start from (its upgrade contract) stops an upgrade or a rollback into it.
+  if [[ "$command" == upgrade ]] || { [[ "$command" == rollback ]] && jq -e '.components.magnus.upgrade!=null' "$HIVE_MANIFEST" >/dev/null 2>&1; }; then hive_magnus_upgrade_check; fi
   hive_plan
   if [[ "$confirmed" != true ]]; then
     [[ "$interactive" == true && -t 0 ]] || hive_die 'Applying changes requires --yes or interactive confirmation'

@@ -95,6 +95,24 @@ for case in '2.12.0 true' '2.13.1 true' '3.0.0 true' '2.11.0 absent' '2.12.0-rc.
   [[ $(HIVE_MANIFEST=$temporary/release.json hive_host control "$request_script" | jq -r .issuers) == "$expected" ]] || fail "Emberpath $version did not send emberpathNativeIssuers=$expected"
 done
 [[ $(env -u HIVE_MANIFEST bash -c 'source "$0"; HIVE_ROOT=$1 HIVE_CONFIG=$2 HIVE_VERSION=0.1.0 HIVE_ID=example-suite; hive_host control "$3"' "$ROOT/scripts/suite/controller.sh" "$temporary" "$HIVE_CONFIG" "$request_script" | jq -r .issuers) == absent ]] || fail 'A run without a release sent emberpathNativeIssuers'
+# Hosts learn the settings the release's Magnus removed (its upgrade contract), names only;
+# otherwise the request has no such field.
+request_script=$'IFS= read -r packet\njq -c \'{removed:(.magnusRemovedEnvironment // "absent")}\' <<< "$packet"\n'
+jq -n '{components:{magnus:{version:"4.0.0",upgrade:{minUpgradeFrom:"3.7.0",removedEnvironment:["IAM_CORE_URL","HIVE_ROUTER_CA_PATH"]}}}}' > "$temporary/release.json"
+[[ $(HIVE_MANIFEST=$temporary/release.json hive_host control "$request_script" | jq -c .removed) == '["IAM_CORE_URL","HIVE_ROUTER_CA_PATH"]' ]] || fail 'The removed Magnus settings were not sent'
+# A Magnus on another host: that host's request places Magnus there (so its migrate step removes
+# the settings), and the control host's does not.
+cp "$HIVE_CONFIG" "$temporary/config.saved"
+jq --arg directory "$temporary/fleet" '.hosts.fleet={target:"local",directory:$directory} | .components.magnus={host:"fleet"}' "$temporary/config.saved" > "$HIVE_CONFIG"
+request_script=$'IFS= read -r packet\njq -c \'{magnus:(.placements.magnus!=null),removed:(.magnusRemovedEnvironment // "absent")}\' <<< "$packet"\n'
+[[ $(HIVE_MANIFEST=$temporary/release.json hive_host fleet "$request_script") == '{"magnus":true,"removed":["IAM_CORE_URL","HIVE_ROUTER_CA_PATH"]}' ]] || fail 'The Magnus host was not told to remove the settings'
+[[ $(HIVE_MANIFEST=$temporary/release.json hive_host control "$request_script" | jq -c .magnus) == false ]] || fail 'Magnus was placed on the control host'
+cp "$temporary/config.saved" "$HIVE_CONFIG"
+request_script=$'IFS= read -r packet\njq -c \'{removed:(.magnusRemovedEnvironment // "absent")}\' <<< "$packet"\n'
+for release in '{components:{magnus:{version:"3.7.0"}}}' '{components:{}}' '{components:{magnus:{version:"4.0.0",upgrade:{minUpgradeFrom:"3.7.0",removedEnvironment:[]}}}}'; do
+  jq -n "$release" > "$temporary/release.json"
+  [[ $(HIVE_MANIFEST=$temporary/release.json hive_host control "$request_script" | jq -r .removed) == absent ]] || fail "Removed Magnus settings were sent for $release"
+done
 export CORRUPT_HOST_FRAME=true
 jq 'del(.hosts.control.sudoPasswordFile)' "$HIVE_CONFIG" > "$temporary/plain.json"; mv "$temporary/plain.json" "$HIVE_CONFIG"
 if hive_host control "$script" > "$temporary/corruption" 2>&1; then fail 'Corrupt transport frame was accepted'; fi

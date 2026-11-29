@@ -167,8 +167,11 @@ hive_memory_identity_relink() {
   declare -gA hive_identity_staged=()
   hive_memory_identity_relink_files "$@"
   hive_emberpath_issuer_files "$@"
+  hive_magnus_removed_environment_files "$@"
   hive_embermend_grant_stage "$1" "$(jq -r '.embermendJobsRecover==true' <<< "$input")"
   (( ${#hive_identity_staged[@]} == 0 )) || hive_identity_commit "$1" "$journal"
+  # Reported once the change is in place and pinned, not when it is staged.
+  if (( ${#hive_magnus_removed_notes[@]} )); then printf '%s\n' "${hive_magnus_removed_notes[@]}" >&2; fi
 }
 # Emberpath 2.12.0 and later read Oathweave's native issuer names for the security exporter from
 # OATHWEAVE_NATIVE_ISSUERS and deprecate HIVE_ROUTER_IAM_ISSUER: it still works while the new name
@@ -239,6 +242,73 @@ hive_env_preflight() { # CANDIDATE
     done
   done < <(jq -r '.services|to_entries[]|.key as $component|.value.env_file[]?|[$component,(if type=="string" then . else .path end)]|@tsv' "$candidate")
   [[ "$failed" != true ]] || die 'Environment values above cannot be read as Docker Compose reads them; fix them by hand, then repeat. Nothing was stopped or changed'
+}
+# Magnus 4.0.0 removed settings (magnusRemovedEnvironment, which the controller takes from the
+# signed manifest's Magnus upgrade contract, release-contracts.mjs): the server's IAM_CORE_URL,
+# IAM_TOKEN_ISSUER and IAM_TOKEN_AUDIENCE, and the console's HIVE_ROUTER_ADMIN_URL and
+# HIVE_ROUTER_CA_PATH. That Magnus refuses to start with IAM_CORE_URL set and ignores or warns about
+# the others; the suite never wrote any of them, so only a hand edit leaves one. A non-empty
+# IAM_CORE_URL (a Magnus in external IAM mode) never reaches this step: the controller's check and
+# hive_magnus_upgrade_preflight refuse it before anything stops, so only an empty assignment of it
+# is removed here. An upgrade into such a release removes every line that assigns one of them, in
+# any form Docker Compose reads (export, blanks, KEY: VALUE), from Magnus's environment files,
+# after the pre-change backup, which keeps the old files, and with the memory identity change above
+# (staged, journaled and pinned the same way). Every other line stays byte for byte. A rollback
+# needs nothing back: the Magnus before (3.7.0) runs without them. Releases without the contract
+# change nothing.
+hive_magnus_removed_environment_files() {
+  local candidate=$1 file source name checked=false
+  local -a names
+  declare -ga hive_magnus_removed_notes=()
+  jq -e '.placements.magnus!=null and (.magnusRemovedEnvironment|type=="array" and length>0)' <<< "$input" >/dev/null 2>&1 || return 0
+  mapfile -t names < <(jq -r '.magnusRemovedEnvironment[]' <<< "$input")
+  while IFS= read -r file; do
+    [[ -n "$file" && -f "$file" && ! -L "$file" ]] || continue
+    for name in "${names[@]}"; do
+      [[ "$name" =~ ^[A-Z][A-Z0-9_]*$ ]] || die 'A removed Magnus setting name is invalid'
+      source=${hive_identity_staged[$file]:-$file}
+      hive_env_has "$source" "$name" || continue
+      if [[ "$checked" != true ]]; then assert_deployment_inputs "$candidate"; hive_env_check_file "$file" || die "$file cannot be rewritten safely; nothing was changed"; checked=true; fi
+      hive_identity_env_unset_stage "$file" "$name"
+      hive_magnus_removed_notes+=("Magnus settings: $name was removed from $file; the pinned Magnus no longer reads it")
+    done
+  done < <(jq -r '.services.magnus.env_file[]? | if type=="string" then . else .path end' "$candidate" | sort -u)
+}
+# Before anything stops (the compatibility step of an upgrade or a rollback into a release whose
+# Magnus carries an upgrade contract), on the Magnus host: the Magnus this installation runs now,
+# as the active release's manifest pins it, is at least the contract's minUpgradeFrom (a
+# prerelease of it is not), and every Magnus environment file reads as Compose reads it, holds a
+# JWT_SECRET of 32 or more characters distinct from the other purpose secrets, no IAM_CORE_URL
+# and an OATHWEAVE_ISSUER. The controller checks the same before the plan; this also covers a
+# rollback and any way past that check. Read-only; no value is printed.
+hive_magnus_upgrade_preflight() { # CANDIDATE
+  local candidate=$1 manifest="$directory/manifest.$plan.json" contract floor previous pinned file state target
+  contract=$(jq -c '.components.magnus.upgrade // empty' "$manifest" 2>/dev/null) || die 'The release manifest cannot be read'
+  [[ -n "$contract" ]] || return 0
+  jq -e '.placements.magnus!=null' <<< "$input" >/dev/null && jq -e '.services.magnus!=null' "$candidate" >/dev/null || return 0
+  declare -F hive_magnus_environment_state >/dev/null || die 'This controller bundle lacks the Magnus environment check (magnus-environment-host.sh); nothing was stopped or changed'
+  # A fresh installation, or Magnus added by this change: no running Magnus to move.
+  [[ -f "$directory/receipt.json" && -f "$directory/compose.json" ]] && jq -e '.services.magnus!=null' "$directory/compose.json" >/dev/null 2>&1 || return 0
+  floor=$(jq -r .minUpgradeFrom <<< "$contract"); target=$(jq -r '.components.magnus.version // "this release"' "$manifest")
+  previous=$(jq -r '.version // ""' "$directory/receipt.json")
+  pinned=''
+  if [[ "$previous" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ && -f "$directory/releases/$previous/manifest" && ! -L "$directory/releases/$previous/manifest" ]]; then
+    pinned=$(jq -r '.components.magnus.version // ""' "$directory/releases/$previous/manifest")
+  fi
+  [[ -n "$pinned" ]] || die "The Magnus this installation runs could not be identified, and Magnus $target moves from Magnus $floor or later only; nothing was stopped or changed"
+  hive_magnus_floor_met "$pinned" "$floor" || die "Magnus $pinned cannot move to $target directly: Magnus $target moves from Magnus $floor or later only. Nothing was stopped or changed"
+  while IFS= read -r file; do
+    [[ -n "$file" && -f "$file" && ! -L "$file" ]] || continue
+    state=$(hive_magnus_environment_state "$file")
+    jq -e '.readable' <<< "$state" >/dev/null || { hive_env_check_file "$file" || true; die "$file cannot be read as Docker Compose reads it; fix it by hand, then repeat. Nothing was stopped or changed"; }
+    [[ $(jq -r .iamCoreUrl <<< "$state") != set ]] || die "IAM_CORE_URL is set in $file: Magnus $target no longer has the external IAM mode and refuses to start. Move Magnus to Oathweave mode and remove IAM_CORE_URL first. Nothing was stopped or changed"
+    [[ $(jq -r .oathweaveIssuer <<< "$state") == set ]] || die "OATHWEAVE_ISSUER is not set in $file, so Magnus does not run in Oathweave mode, the only mode Magnus $target has. Nothing was stopped or changed"
+    case $(jq -r .jwtSecret <<< "$state") in
+      set) ;;
+      reused) die "JWT_SECRET in $file has the value of another Magnus secret; Magnus $target requires it distinct. Nothing was stopped or changed";;
+      *) die "Magnus $target always requires a JWT_SECRET of at least 32 characters in $file. Nothing was stopped or changed";;
+    esac
+  done < <(jq -r '.services.magnus.env_file[]? | if type=="string" then . else .path end' "$candidate" | sort -u)
 }
 # The operator's Embermend grant for the Embermend that runs next. Embermend 0.7.0 adds the
 # operator-only permission jobs:recover (embermendJobsRecover, from the signed manifest), and an

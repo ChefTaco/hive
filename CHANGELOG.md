@@ -6,6 +6,41 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- **Magnus 4.0.0 support.** A Magnus upgrade contract in `scripts/suite/release-contracts.mjs`
+  (`MAGNUS_UPGRADE_CONTRACTS`) gives a manifest pinning Magnus 4.0.0 or later the Magnus component's
+  `upgrade`: `minUpgradeFrom` 3.7.0 and the settings Magnus 4.0.0 removed (`IAM_CORE_URL`,
+  `IAM_TOKEN_ISSUER`, `IAM_TOKEN_AUDIENCE`, `HIVE_ROUTER_ADMIN_URL`, `HIVE_ROUTER_CA_PATH`). The
+  controller validates it. Manifests pinning an older Magnus are unchanged.
+- `hive.sh upgrade`, and `rollback`, into such a release refuse before the plan when:
+  - the running suite-managed Magnus is older than `minUpgradeFrom`, or a prerelease of it. The
+    refusal names the newest signed release that pins it and is not withdrawn;
+  - Magnus's configured environment file has a line Docker Compose would read differently, a NUL
+    byte or invalid UTF-8;
+  - the file has a non-empty `IAM_CORE_URL` (external IAM mode, which is refused, never deleted) or
+    no `OATHWEAVE_ISSUER`;
+  - its `JWT_SECRET` is missing, under 32 characters, the same as another Magnus purpose secret, or
+    different from the running container's (compared by digest).
+
+  The Magnus host reads the file with the shared Compose reader and reports names and states only.
+  The compatibility step on the Magnus host repeats the floor and file checks for an upgrade and a
+  rollback before anything stops. `hive.sh plan` mentions the contract. With an external Magnus,
+  the upgrade warns what moving that Magnus to 4.0.0 takes, `magnus-ui credentials --check` on its
+  standalone console included.
+- The upgrade's migration step removes those settings from Magnus's environment after the
+  pre-change backup, in every form Compose reads (`export`, blanks, `KEY: VALUE`, CRLF). The change
+  is staged, journaled and pinned with the upgrade's other configuration changes, and reported once
+  in place. Every other line, and a missing final newline, stays byte for byte.
+- The release upgrade round trip seeds the five settings by hand on a Magnus profile. It checks
+  that an IAM-mode Magnus is refused, that the settings are gone after the upgrade, and that the new
+  Magnus and, after the rollback, the earlier one start.
+
+### Changed
+
+- `external-magnus.env` also tells the operator to remove `IAM_TOKEN_ISSUER` and
+  `IAM_TOKEN_AUDIENCE` and that Magnus 4 always needs its own `JWT_SECRET`.
+
 ## [3.17.1] - 2026-11-29
 
 A controller fix for 3.17.0, which refuses an environment value written double-quoted and escaped:

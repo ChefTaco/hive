@@ -404,6 +404,7 @@ case "$action" in
       hive_schema_upgrade_preflight "$directory/candidate.$plan.json" "$directory/manifest.$plan.json"
     fi
     if [[ "$operation" == upgrade || "$operation" == rollback ]] && declare -F hive_env_preflight >/dev/null; then hive_env_preflight "$directory/candidate.$plan.json"; fi
+    if [[ "$operation" == upgrade || "$operation" == rollback ]] && declare -F hive_magnus_upgrade_preflight >/dev/null; then hive_magnus_upgrade_preflight "$directory/candidate.$plan.json"; fi
     if [[ "$operation" == rollback ]] && declare -F hive_embermend_grant_rollback_check >/dev/null; then hive_embermend_grant_rollback_check "$directory/candidate.$plan.json"; fi
     ;;
   stage)
@@ -529,8 +530,8 @@ case "$action" in
     done < <(jq -r '.services|keys[]' "$directory/candidate.$plan.json")
     if [[ $(jq -r .operation <<< "$input") == upgrade ]]; then
       hive_upgrade_schema_migrations "$directory/candidate.$plan.json" "$manifest" "$directory" "$(jq -r .allowMigrations <<< "$input")"
-      # The memory credential follows a verified HiveMem identity rename before any service starts,
-      # and Emberpath's security exporter issuer setting takes the name its pinned image reads.
+      # Before any service starts: the memory credential follows a verified HiveMem rename, Emberpath's
+      # issuer setting takes its pinned image's name, and the settings a pinned Magnus 4 removed go.
       hive_memory_identity_relink "$directory/candidate.$plan.json" "$manifest"
     fi
     ;;

@@ -446,9 +446,12 @@ Fresh setup with an external Magnus:
   `NODE_EXTRA_CA_CERTS` if it is not publicly trusted). `OPERATOR_SUBJECT` is the initial
   operator's Oathweave ID (`config/.initializer/secrets/identity-id`) and `MAGNUS_ID` a generated
   Magnus account ID (`config/.initializer/secrets/magnus-id`). The second link, Studio's service
-  identity, is there only with Studio. A Magnus trusts one Oathweave issuer: remove `IAM_CORE_URL`
-  (Magnus 3.x refuses it beside `OATHWEAVE_ISSUER`, and Magnus 4.0.0 and later refuse it outright);
-  merge the links with any that Magnus already has.
+  identity, is there only with Studio. A Magnus trusts one Oathweave issuer: remove `IAM_CORE_URL`,
+  `IAM_TOKEN_ISSUER` and `IAM_TOKEN_AUDIENCE` (Magnus 3.x refuses `IAM_CORE_URL` beside
+  `OATHWEAVE_ISSUER`, and Magnus 4.0.0 and later refuse it outright and always need their own
+  `JWT_SECRET` of 32 or more characters); merge the links with any that Magnus already has. Before
+  moving that Magnus to 4.0.0, follow [Magnus 4.0.0](../UPGRADING.md#magnus-400-from-3180) (its
+  standalone console's `magnus-ui credentials --check` included).
   The JSON is single-quoted, which Docker Compose, systemd and dotenv files remove. Then restart
   that Magnus.
 
@@ -984,9 +987,11 @@ upgrade (its command ledger, receipts and decisions) stay readable only with tha
 guide describes how to retire it: move its value to `RESULT_SIGNING_PREVIOUS_SECRET` in the
 agent's `.env` and restart the agent. Older records keep verifying, new ones use a node-local key,
 and the agent can then no longer be downgraded to 2.10.x without losing them, so the installer
-leaves that step to you. An existing installation's `config/magnus.env` is never changed by an
-upgrade either; Magnus 3.0.0 still accepts the secrets there and needs them only under an
-explicit `NODE_AUTH_MODE=compat` or `warn`. After the upgrade, `hive.sh post-upgrade` reads
+leaves that step to you. An upgrade does not change the node secrets in an existing
+installation's `config/magnus.env` either; Magnus 3.0.0 still accepts them there and needs them
+only under an explicit `NODE_AUTH_MODE=compat` or `warn`. (An upgrade into a release pinning Magnus
+4.0.0 removes only the settings Magnus 4 dropped; see
+[Magnus 4.0.0](../UPGRADING.md#magnus-400-from-3180).) After the upgrade, `hive.sh post-upgrade` reads
 Magnus's fleet summary (`GET /api/v1/node-credentials/summary`) and lists any blockers, or marks
 the `magnus-node-keys` setup step done when there are none.
 
