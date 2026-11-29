@@ -297,7 +297,7 @@ bootstrap.certificateFile and privateKeyFile, copies them into the ingress, reco
 restarts only the ingress. Without --release it uses this checkout's own release. A migrated
 installation uses migrate-native tls-refresh.
 skills-prepare stages only an explicit immutable Skills client and writes protected owner proposals; it never activates mappings.
-skills-executor migrate [--registry-id ID] moves an existing installation's HiveSkills Magnus executor from the static bearer to its Oathweave client, verified before the bearer is retired (status, rollback).
+skills-executor migrate [--registry-id ID] [--target TARGET] moves an existing installation's HiveSkills Magnus executor from the static bearer to its Oathweave client, verified before the bearer is retired (status, rollback).
 agents-accept verifies manually started agents without restarting suite services.
 registry looks up and edits this installation's Hive Registry (the install catalog; HiveSkills
 is the separate skills registry): registry list|installed|summary|history|get ID|connection ID|
@@ -1157,7 +1157,7 @@ hive_status_hosts() { # REGISTRY_REPORT
 hive_main() {
   local command=install confirmed=false interactive=true hold_on_failure=false
   HIVE_ADMIN_ACCESS_SUDO_FILE=''
-  HIVE_ARDENT_PROFILE=assistant HIVE_ARDENT_MODEL_URL='' HIVE_ARDENT_MODEL='' HIVE_ARDENT_RETRY_INSTALL=false HIVE_SKILLS_EXECUTOR_REGISTRY=''
+  HIVE_ARDENT_PROFILE=assistant HIVE_ARDENT_MODEL_URL='' HIVE_ARDENT_MODEL='' HIVE_ARDENT_RETRY_INSTALL=false HIVE_SKILLS_EXECUTOR_REGISTRY='' HIVE_SKILLS_EXECUTOR_TARGET=''
   HIVE_RETENTION_KEEP='' HIVE_RETENTION_KEEP_DAYS='' HIVE_RETENTION_KEEP_FULL='' HIVE_RETENTION_APPLY=false HIVE_RETENTION_AT='' HIVE_RETENTION_CONTROLLER='' HIVE_RETENTION_TRIGGER='' HIVE_OPERATOR_CONFIG=''
   HIVE_ARCHIVE='' HIVE_RECONCILIATION='' HIVE_NATIVE_RECOVERY_FILE='' HIVE_NATIVE_RECOVERY_INPUT=null HIVE_NATIVE_RECOVERY_CONFIGURATION_SHA='' HIVE_NATIVE_RECOVERY_MANIFEST_SEMANTIC_SHA='' HIVE_NATIVE_BACKUP_TOOL='' HIVE_ALLOW_MIGRATIONS=false HIVE_RELAX_AUTH_LIMITS=false HIVE_BACKUP_STOPPED=false HIVE_PREPARE_RECONCILIATION=false
   HIVE_CONFIG='' HIVE_VERSION='' HIVE_MANIFEST='' HIVE_SIGNATURE='' HIVE_TRUST_KEY='' HIVE_CINDERTRACE_SOURCES='' HIVE_CINDERTRACE_RUN=false HIVE_AGENT_TARGET='' HIVE_AGENT_SSH_CONFIG='' HIVE_AGENT_SUDO_FILE='' HIVE_AGENT_INSTALL_NODE=false HIVE_AGENT_TRUST=false
@@ -1239,6 +1239,10 @@ hive_main() {
         [[ "$command" == skills-executor ]] || hive_die '--registry-id applies only to skills-executor migrate'
         (($#>=2)) && [[ -n $2 && $2 != --* ]] || hive_die "Missing value: $1"
         HIVE_SKILLS_EXECUTOR_REGISTRY=$2; shift 2;;
+      --target)
+        [[ "$command" == skills-executor ]] || hive_die '--target applies only to skills-executor migrate'
+        (($#>=2)) && [[ -n $2 && $2 != --* ]] || hive_die "Missing value: $1"
+        HIVE_SKILLS_EXECUTOR_TARGET=$2; shift 2;;
       --)
         [[ "$command" == admin-access ]] || hive_die 'Unexpected option delimiter'
         shift; registry_arguments+=("$@"); break;;

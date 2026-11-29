@@ -9,14 +9,24 @@ All notable changes to this project are documented in this file. The format is b
 ### Added
 
 - `hive.sh skills-executor migrate|status|rollback` moves an existing installation's HiveSkills
-  Magnus executor from the static bearer to the `hiveskills-magnus-executor` Oathweave client. It
-  creates the client and HiveSkills's owner-only secret, adds the `HIVESKILLS_SERVICE` link to
-  Magnus and its gateway, and switches HiveSkills. It then checks a token fetched inside HiveSkills
-  against Magnus's executor routes and only then retires the static `credentialFile` and the grant's
-  `tokenSha256`. Each step is journaled and backed up, and a rerun finishes or repeats it as a no-op.
-  A failure puts the static bearer back. With an external Magnus, Hive prints the link to add there,
-  waits for it, and checks it before relying on it. Read `UPGRADING.md`, "HiveSkills's Magnus
-  executor through Oathweave".
+  Magnus executor from the static bearer to the `hiveskills-magnus-executor` Oathweave client.
+  - It asks Magnus, with the static bearer and for a real target, which registry it takes the
+    bearer for. The target is HiveSkills's own, the installation file's, or `--target`.
+  - It creates the client and HiveSkills's copy of its secret, owned and protected like the static
+    credential file. It adds the `HIVESKILLS_SERVICE` link to Magnus and its gateway, then switches
+    HiveSkills.
+  - It retires the static `credentialFile` and the grant's `tokenSha256` only after a token read
+    and fetched inside HiveSkills, as HiveSkills does, gets Magnus's answer for the same registry
+    and target, and HiveSkills has logged no fallback. A `5xx`, `HIVESKILLS_UNCONFIGURED` or an
+    answer without a Magnus error code never counts.
+  - Each step is journaled and backed up, and a rerun finishes it or does nothing. A failure puts
+    the static bearer back. The rollback restores a file whole only while nobody changed it since,
+    and otherwise only the settings it wrote. A busy host stops the command without a rollback.
+  - With an external Magnus, Hive prints the link to add there, waits for it, and checks it before
+    relying on it.
+  - `skills-prepare` refuses while the installation file still names the retired static bearer.
+
+  Read `UPGRADING.md`, "HiveSkills's Magnus executor through Oathweave".
 
 ## [3.18.1] - 2026-11-29
 

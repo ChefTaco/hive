@@ -45,10 +45,18 @@ keeps working. To move to the short-lived Oathweave tokens, run once:
 
 - It needs a release pinning a Magnus later than 3.6.0 and a HiveSkills later than 1.11.1 (3.17.0
   or later), with HiveSkills on the Oathweave host. Otherwise it refuses before any change.
+- It finds the registry by asking Magnus, with the static bearer, about a real target that
+  HiveSkills deploys to, so an installation file without `skillsDeployment` needs no extra input.
+  `--target TARGET` names the target when HiveSkills has none Magnus answers for.
 - It takes an online backup, then creates the client, links it in Magnus, switches HiveSkills and
-  checks a token fetched inside HiveSkills against Magnus. Only after that check passes does it
-  retire the static bearer. A failed step puts the static bearer back. See
+  checks a token fetched inside HiveSkills against Magnus. Only after that check passes, and
+  HiveSkills has logged no fallback, does it retire the static bearer. A failed step puts the static
+  bearer back. A busy host stops it without a rollback; repeat the command. See
   [Moving an existing installation](deployment/SKILLS_DEPLOYMENT.md#moving-an-existing-installation).
+- Afterwards Oathweave is required for skill deployments: while it is down, HiveSkills cannot deploy,
+  with no fallback.
+- When the installation file names `skillsDeployment.executor.credentialFile`, remove it and delete
+  or rotate that source token, as the command prints; `skills-prepare` refuses until you do.
 - With an external Magnus, Hive prints the link to add there and waits for it. When it finishes,
   it prints the `tokenSha256` to remove there. See
   [HiveSkills's executor on an external Magnus](deployment/FULL.md#hiveskills-executor-on-an-external-magnus).
