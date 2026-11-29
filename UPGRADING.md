@@ -30,6 +30,30 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Environment files as Hive reads them (from 3.17.1)
+
+Every service reads its `config/*.env` file as a Docker Compose `env_file`, and Hive reads and
+changes it the same way:
+
+| Form | Example | Value |
+| --- | --- | --- |
+| Unquoted | `KEY=[{"kind":"operator"}]` | the rest of the line, up to an inline comment (a space, then `#`), without trailing blanks; `$$` is a literal `$` |
+| Single-quoted | `KEY='[{"kind":"operator"}]'` | everything between the quotes, as it is |
+| Double-quoted | `KEY="[{\"kind\":\"operator\"}]"` | `\\`, `\"` and `\$` are a backslash, a quote and a `$`; `$$` is a literal `$` |
+
+An `export` prefix, blanks before the name and around the `=`, and `KEY: VALUE` in place of
+`KEY=VALUE` are allowed, and the last line of a key wins. Fresh
+setup writes values unquoted, the suite's in-place edits single-quoted, and administrator access
+JSON-escaped in double quotes. A change Hive makes is written where the effective line is, in its
+quoting, so a change and its reverse give back the same bytes. Hive refuses, with the reason, a
+value it cannot read exactly as Compose does: another backslash escape such as `\n`, a variable
+substitution such as `$NAME` or `${NAME}`, a quoted value that does not end on its line, or text
+after a closing quote, or a name with no value at all (`KEY` alone, which Compose takes from its
+own environment). Every other line is copied byte for byte, so a change never touches them. Before
+an upgrade or a rollback stops anything, the files its later steps read or rewrite must also be
+whole: no NUL byte, valid UTF-8, and every line blank, a comment or an assignment read as above.
+Only Compose reads these files; Hive does not hand them to systemd.
+
 ## Embermend `jobs:recover` (from 3.17.0)
 
 The upgrade gives the operator's Embermend grant `jobs:recover` when the grant is exactly the one
@@ -305,6 +329,56 @@ first, on the stopped store, after a backup.
 **Rolling back across this release.** A rollback restores the pre-upgrade backup, which holds the
 data and the credential settings from before the rename, so they stay consistent. A code-only
 rollback keeps the renamed data, which older HiveMem versions read, and the re-linked settings.
+
+## Suite 3.17.1: environment values as Docker Compose reads them
+
+3.17.1 pins exactly the products of 3.17.0; only the controller changes. **Upgrade to 3.17.1, not
+3.17.0.** 3.17.0 is withdrawn with a warning: its upgrade refuses an environment value written
+double-quoted and escaped, the form administrator access publication (`hive.sh admin-access`,
+since 3.11.0) writes JSON in, such as
+
+```text
+EMBERMEND_IDENTITY_GRANTS="[{\"kind\":\"operator\",\"permissions\":[\"read\",\"evidence\",\"assess\"],...}]"
+```
+
+It stopped with "EMBERMEND_IDENTITY_GRANTS in .../config/embermend.env is not a JSON array; fix it
+by hand first", and only at activation, after the one-way migrations had run, so the way back was
+the pre-upgrade backup. Such a value is correct: Docker Compose reads it as the JSON it holds. Do
+not rewrite it. 3.17.1 reads it as Compose does, keeps its quoting when it changes it, and reads
+every value the upgrade will need in its compatibility check, before anything stops. See
+[the environment file format](#environment-files-as-hive-reads-them-from-3171).
+
+- **From 3.16.0** (or a restore of the pre-upgrade backup of a failed 3.17.0 upgrade): every step
+  of [Suite 3.17.0](#suite-3170-hiveskills-format-6-cindertraces-magnus-inventory-and-embermend-jobsrecover)
+  applies, with `--release 3.17.1`, and the upgrade needs `--allow-migrations`. After a restore,
+  set a new `configurationRevision` in `installation.json` only if you changed the configuration
+  by hand since; the failed transaction is closed by the restore.
+- **From 3.17.0:** no migration and no setting changes:
+
+  ```bash
+  ./hive.sh plan --config ~/.config/hive/ID/installation.json --release 3.17.1
+  ./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release 3.17.1
+  ```
+
+  A code-only `rollback` to 3.17.0 works.
+
+**A held 3.17.0 upgrade.** If a 3.17.0 upgrade stopped as above, its transaction is held. Restore
+the `pre-upgrade-*` backup it took, with the 3.17.1 controller, exactly as
+[the 3.17.0 notes](#suite-3170-hiveskills-format-6-cindertraces-magnus-inventory-and-embermend-jobsrecover)
+describe: `restore --prepare-reconciliation` now prepares its preview over the held transaction
+(3.17.0 refused it with "Restore requires installation-bound write reconciliation"), then review
+the template, put back the archive's configuration and repeat with `--reconciliation FILE`. Then
+upgrade to 3.17.1 with `--allow-migrations`; the migrations run again from the restored data.
+
+**The compatibility check refuses unreadable values.** Before anything stops, an upgrade or a
+rollback now reads the values its later steps read or change: Emberpath's issuer and memory
+settings, HiveMem's `HIVEMEM_OATHWEAVE_SERVICES_JSON` and admin token, Embermend's
+`EMBERMEND_IDENTITY_GRANTS` (API and worker), the native issuers of HiveSkills and Ardent Project
+Studio, and Oathweave's issuers and client policies. A value Compose would read differently
+(another backslash escape, a `$NAME` substitution, a quoted value not closed on its line), JSON of
+the wrong type, or a file with a NUL byte, with bytes that are not UTF-8 or with any line Hive
+cannot read that way, is named, and nothing is stopped or changed: fix it by hand, set a new
+`configurationRevision`, and repeat.
 
 ## Suite 3.17.0: HiveSkills format 6, Cindertrace's Magnus inventory and Embermend `jobs:recover`
 
