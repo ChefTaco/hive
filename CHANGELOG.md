@@ -121,7 +121,31 @@ All notable changes to this project are documented in this file. The format is b
   Journaled like `add`. Data, configuration and backups stay; `--purge` deletes the product's
   data, configuration and secrets after the operator types the product name. A product another
   installed product needs is refused, and so is a product `migrate-native` brought.
-
+- Cindertrace's Magnus inventory. Install and upgrade, wherever the suite runs Cindertrace and
+  Magnus, generate an inventory bearer once on Cindertrace's host and set Cindertrace's
+  `MAGNUS_INVENTORY_URL` and `MAGNUS_INVENTORY_TOKEN` and Magnus's
+  `SECURITY_INVENTORY_TOKEN_SHA256` (only the digest), so Cindertrace lists fleet nodes and joins
+  cases by a node's ID, name, host name and address. With an external Magnus the digest is added
+  to `config/.initializer/external-magnus.env` for the operator. A bearer configured by hand, in
+  either product, is kept. See
+  [Cindertrace's Magnus inventory](deployment/FULL.md#cindertraces-magnus-inventory).
+- `embermend:jobs:recover` for the operator (reconcile a job whose outcome is unknown without the
+  wider `recover`), for a release pinning Embermend 0.7.0 or later. Embermend allows only what both
+  the browser token and the grant hold, so each gets it: fresh setup, `admin-access` and `hive.sh
+  add embermend` write it into the `hivexui-embermend` browser client and the operator's Embermend
+  grant; an upgrade into such a release widens an operator grant that is exactly the earlier
+  reviewed one (API and worker alike) in its migration step, after the pre-upgrade backup, staged
+  and pinned with the other configuration changes, and a rollback or restore to an earlier Embermend
+  narrows it before that Embermend starts (a rollback is refused, before anything stops, while a
+  hand-written grant still names it); `admin-access` follows the release both ways;
+  `console-clients add` (run by `post-upgrade`) widens a `hivexui-embermend` policy that is exactly
+  the one an earlier release wrote and adds the permission to `SUITE_ADMIN`. Policies and grants
+  changed by hand are kept. See UPGRADING.
+- `hive.sh remove magnus` also takes Cindertrace's Magnus inventory settings
+  (`MAGNUS_INVENTORY_URL`, `MAGNUS_INVENTORY_TOKEN`, only when they use the bearer Hive generated)
+  and the HiveSkills registry's Magnus executor client (`hiveskills-magnus-executor` in Oathweave and
+  HiveSkills's copy of its secret) out of the other products' configuration, keeping copies like
+  its other changes. Values it rewrites, client secrets included, no longer appear in a command line.
 - Guided administrator access (`admin-access setup`) on installations moved with `migrate-native`.
   Cutover now records a configuration baseline equivalent to a fresh initializer's receipt
   (`config/.initializer/receipt.json`, `"source": "migrate-native"`) over the product environment

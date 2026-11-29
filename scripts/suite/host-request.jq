@@ -16,6 +16,7 @@
   registry:$registry,
   memoryCredential:$memoryCredential,
   auditCollection:$auditCollection,
+  securityInventory:$securityInventory,
   magnusTrust:$magnusTrust,
   cindertrace:$cindertrace,
   magnusAgent:$magnusAgent,
@@ -60,6 +61,7 @@
 + (if $diagnostics!=null then {diagnostics:$diagnostics} else {} end)
 + (if $backupTransfer!=null then {backupTransfer:$backupTransfer} else {} end)
 + (if $uninstall!=null then {uninstall:$uninstall} else {} end)
++ (if $embermendJobsRecover==true then {embermendJobsRecover:true} else {} end)
 + (if $magnusNodeKeysOnly==true then {magnusNodeKeysOnly:true} else {} end)
 + (if $emberpathNativeIssuers==true then {emberpathNativeIssuers:true} else {} end)
 # HiveSkills reaches Magnus with its own Oathweave client (hive_skills_executor_oathweave): only

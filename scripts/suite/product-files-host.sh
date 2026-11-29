@@ -42,7 +42,8 @@ update() { # FILE JSON-OBJECT
     if jq -e --arg key "$key" '.[$key]==null' <<< "$wanted" >/dev/null; then
       if grep -qE "^$key=" -- "$file"; then changes=$(jq -c --arg key "$key" '.+{($key):null}' <<< "$changes"); fi
     elif [[ "$(get "$file" "$key")" != "$(jq -r --arg key "$key" '.[$key]' <<< "$wanted")" ]] || ! grep -qE "^$key=" -- "$file"; then
-      changes=$(jq -c --arg key "$key" --argjson wanted "$wanted" '.+{($key):$wanted[$key]}' <<< "$changes")
+      # Values (secrets included) travel on standard input, never in a command line.
+      changes=$(printf '%s\n%s\n' "$changes" "$wanted" | jq -cs --arg key "$key" '.[0]+{($key):.[1][$key]}')
     fi
   done < <(jq -r 'keys[]' <<< "$wanted")
   [[ "$changes" != '{}' ]] || return 0

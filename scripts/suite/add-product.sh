@@ -126,6 +126,10 @@ hive_add_product() {
   if jq -e '.magnusGateway.grantTerminalToInitialOperator==true' <<< "$options" >/dev/null; then
     entry=$(jq -c '.browserClient={id:"hivexui-magnus",audience:"magnus",permissions:["magnus:view","magnus:operate","magnus:admin","magnus:terminal"]} | .extendsPolicy=true' <<< "$entry")
   fi
+  # Embermend 0.7.0 and later: its console client lists jobs:recover, as fresh setup's does.
+  if [[ "$product" == embermend ]] && hive_embermend_jobs_recover; then
+    entry=$(jq -c '.browserClient.permissions+=["embermend:jobs:recover"]' <<< "$entry")
+  fi
   # The journal and the rewritten installation file belong to the file the operator named.
   [[ $(realpath -e -- "$HIVE_CONFIG") == "$HIVE_OPERATOR_CONFIG" ]] || hive_die 'add rewrites the installation file, which must name the hive-registry component itself: run upgrade first, add the component to the file, then add'
   [[ "$HIVE_RELAX_AUTH_LIMITS" != true ]] || hive_die '--relax-auth-limits does not apply to add'

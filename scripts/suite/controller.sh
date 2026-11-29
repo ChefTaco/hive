@@ -43,6 +43,15 @@ hive_skills_executor_oathweave() {
     after(.components.magnus; [3,6,0]) and after(.components.hiveskills; [1,11,1]) and
     (.components["magnus-gateway"]==null or after(.components["magnus-gateway"]; [3,6,0]))' "$HIVE_MANIFEST" >/dev/null 2>&1
 }
+# True when the release pins Embermend 0.7.0 or later, the first with the operator-only permission
+# jobs:recover (read a job's retained outcome without the wider recover); 0.6.1 refuses a grant
+# that names it. The HiveXUI Embermend browser client and the operator's Embermend grant then list
+# it; a release pinning an older one, or none, keeps the earlier lists exactly. Hosts receive the
+# answer as embermendJobsRecover.
+hive_embermend_jobs_recover() {
+  [[ -n "${HIVE_MANIFEST:-}" && -f "$HIVE_MANIFEST" ]] || return 1
+  jq -e '(.components.embermend.version // "") as $v | ($v|type=="string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (($v|split(".")|map(tonumber)) >= [0,7,0])' "$HIVE_MANIFEST" >/dev/null 2>&1
+}
 # The release's ingress configuration, base64-encoded for the host actions that install it:
 # deployment/Caddyfile as it is, except that with Magnus 3.0.0 or later the agent port no longer
 # relays the shared node secret (x-node-token) to Magnus. Its signature headers, the token
@@ -74,6 +83,7 @@ hive_runtime_files() {
     scripts/suite/registry.sh scripts/suite/registry-host.sh \
     scripts/suite/memory-credential.sh scripts/suite/memory-credential-host.sh \
     scripts/suite/audit-collection.sh scripts/suite/audit-collection-host.sh \
+    scripts/suite/security-inventory.sh scripts/suite/security-inventory-host.sh \
     scripts/suite/magnus-gateway.sh scripts/suite/magnus-gateway-host.sh \
     scripts/suite/migrate-native.sh scripts/suite/migrate-native-host.sh scripts/suite/migrate-native-data.mjs scripts/suite/set-admin-password.sh \
     scripts/suite/cindertrace.sh scripts/suite/cindertrace-host.sh scripts/suite/ownership-host.sh \
@@ -868,6 +878,8 @@ hive_host() {
     --argjson registry "${HIVE_REGISTRY_INPUT:-null}" \
     --argjson memoryCredential "${HIVE_MEMORY_CREDENTIAL_INPUT:-null}" \
     --argjson auditCollection "${HIVE_AUDIT_COLLECTION_INPUT:-null}" \
+    --argjson securityInventory "${HIVE_SECURITY_INVENTORY_INPUT:-null}" \
+    --argjson embermendJobsRecover "$(if hive_embermend_jobs_recover; then printf true; else printf false; fi)" \
     --argjson magnusTrust "${HIVE_MAGNUS_TRUST_INPUT:-null}" \
     --argjson cindertrace "${HIVE_CINDERTRACE_INPUT:-null}" \
     --argjson magnusAgent "${HIVE_MAGNUS_AGENT_INPUT:-null}" \

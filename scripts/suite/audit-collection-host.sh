@@ -41,23 +41,31 @@ get() {
 }
 # Replaces or appends KEY='VALUE' lines for the changed keys only, keeping every other line, the
 # owner and the mode, and the initializer's record of the file.
+# The initializer's record of FILE follows its content, when it records FILE at all.
+record_receipt() {
+  local file=$1 receipt="$config/.initializer/receipt.json" sha
+  [[ -f "$receipt" && ! -L "$receipt" ]] || return 0
+  sha=$(sha256sum -- "$file" | cut -d ' ' -f1)
+  jq -e --arg path "$file" --arg sha "$sha" '.files[$path]!=null and .files[$path]!=$sha' "$receipt" >/dev/null || return 0
+  jq --arg path "$file" --arg sha "$sha" '.files[$path]=$sha' "$receipt" > "$receipt.new"
+  chmod 600 -- "$receipt.new"; mv -T -- "$receipt.new" "$receipt"
+}
 changed=()
 update() {
-  local file=$1 wanted=$2 current='{}' key changes keys temporary receipt="$config/.initializer/receipt.json"
+  local file=$1 wanted=$2 current='{}' key changes keys temporary
   while IFS= read -r key; do
     current=$(jq -c --arg key "$key" --arg value "$(get "$file" "$key")" '.+{($key):$value}' <<< "$current")
   done < <(jq -r 'keys[]' <<< "$wanted")
   changes=$(jq -c --argjson current "$current" 'with_entries(select(.value!=$current[.key]))' <<< "$wanted")
-  [[ "$changes" != '{}' ]] || return 0
+  # Already as wanted: only the initializer's record may lag, after an interrupted earlier run
+  # that moved the file but did not record it.
+  if [[ "$changes" == '{}' ]]; then record_receipt "$file"; return 0; fi
   jq -e --arg sq "'" 'all(to_entries[]; (.key|test("^[A-Z][A-Z0-9_]*$")) and (.value|type)=="string" and (.value|contains($sq)|not) and (.value|test("[\n\r]")|not))' <<< "$changes" >/dev/null || die 'A value cannot be represented in an environment file'
   keys=$(jq -r 'keys|join("|")' <<< "$changes")
   temporary=$(mktemp "$config/.audit-collection.XXXXXX")
   { grep -vE "^($keys)=" -- "$file" || true; jq -r --arg sq "'" 'to_entries[]|.key+"="+$sq+.value+$sq' <<< "$changes"; } > "$temporary"
   chown --reference="$file" -- "$temporary"; chmod 600 -- "$temporary"; sync -f "$temporary"; mv -T -- "$temporary" "$file"
-  if [[ -f "$receipt" && ! -L "$receipt" ]] && jq -e --arg path "$file" '.files[$path]!=null' "$receipt" >/dev/null; then
-    jq --arg path "$file" --arg sha "$(sha256sum -- "$file" | cut -d ' ' -f1)" '.files[$path]=$sha' "$receipt" > "$receipt.new"
-    chmod 600 -- "$receipt.new"; mv -T -- "$receipt.new" "$receipt"
-  fi
+  record_receipt "$file"
   changed+=("${file##*/}")
 }
 credentials() {
