@@ -360,7 +360,10 @@ every value the upgrade will need in its compatibility check, before anything st
   ./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release 3.17.1
   ```
 
-  A code-only `rollback` to 3.17.0 works.
+  A code-only `rollback` to 3.17.0 works only while no Embermend grant is written double-quoted:
+  that rollback runs 3.17.0's controller, which stops with "is not a JSON array" after the services
+  have stopped and holds the suite. With such a grant, keep 3.17.1, or restore the pre-upgrade
+  backup instead of rolling back.
 
 **A held 3.17.0 upgrade.** If a 3.17.0 upgrade stopped as above, its transaction is held. Restore
 the `pre-upgrade-*` backup it took, with the 3.17.1 controller, exactly as

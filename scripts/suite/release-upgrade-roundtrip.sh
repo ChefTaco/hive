@@ -142,6 +142,13 @@ if [[ "$rollback" == true && -n "$crossing" ]]; then
   step "rollback skipped: $from cannot read the storage format of ${crossing% } after $to"
   rollback=false
 fi
+# A controller before 3.17.1 runs the rollback to its release and cannot read the double-quoted
+# grant the embermend profile wrote (3.17.0 stops with "is not a JSON array" after the services
+# stopped), so that rollback is not offered; UPGRADING 3.17.1 sends such installations to a restore.
+if [[ "$rollback" == true && "$profile" == embermend && ! -f "$old/scripts/suite/env-file-host.sh" ]]; then
+  step "rollback skipped: the $from controller cannot read the double-quoted Embermend grant"
+  rollback=false
+fi
 # post-upgrade can add settings (from 3.15.1, the browser sign-in settings), which changes the
 # deployment inputs FROM's plan pinned. A rollback to that plan then stops with "Deployment input
 # artifacts changed for this plan" until the configuration has a new revision, as UPGRADING.md
