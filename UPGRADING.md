@@ -32,6 +32,29 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## HiveSkills's Magnus executor through Oathweave (from 3.18.2)
+
+For installations with HiveSkills, Oathweave and a Magnus (suite-managed or external) whose
+HiveSkills reaches Magnus with the static executor bearer, which is every one set up before Hive
+created the `hiveskills-magnus-executor` client. Nothing changes on upgrade; the static bearer
+keeps working. To move to the short-lived Oathweave tokens, run once:
+
+```bash
+./hive.sh skills-executor migrate --config ~/.config/hive/ID/installation.json
+```
+
+- It needs a release pinning a Magnus later than 3.6.0 and a HiveSkills later than 1.11.1 (3.17.0
+  or later), with HiveSkills on the Oathweave host. Otherwise it refuses before any change.
+- It takes an online backup, then creates the client, links it in Magnus, switches HiveSkills and
+  checks a token fetched inside HiveSkills against Magnus. Only after that check passes does it
+  retire the static bearer. A failed step puts the static bearer back. See
+  [Moving an existing installation](deployment/SKILLS_DEPLOYMENT.md#moving-an-existing-installation).
+- With an external Magnus, Hive prints the link to add there and waits for it. When it finishes,
+  it prints the `tokenSha256` to remove there. See
+  [HiveSkills's executor on an external Magnus](deployment/FULL.md#hiveskills-executor-on-an-external-magnus).
+- Oathweave, HiveSkills, and a suite-managed Magnus and its gateway restart one at a time. The
+  static bearer works throughout, so no step needs downtime beyond those restarts.
+
 ## Certificate refresh after the native files are retired (from 3.18.1)
 
 For installations moved with `hive.sh migrate-native`. `migrate-native tls-refresh` now also works

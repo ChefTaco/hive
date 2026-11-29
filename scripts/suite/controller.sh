@@ -83,7 +83,7 @@ hive_runtime_files() {
   printf '%s\n' LICENSE hive.sh deployment/Caddyfile \
     scripts/suite/controller.sh scripts/suite/host-request.jq scripts/suite/entry-point.sh scripts/suite/hive-entry.sh scripts/suite/release-launcher.sh scripts/suite/lifecycle.sh scripts/suite/host-runtime.sh \
     scripts/suite/guided-setup.sh scripts/suite/console-certificate-service.sh scripts/install-prerequisites.sh scripts/console-certificate.sh scripts/prepare-terminal.sh \
-    scripts/suite/skills-integration.sh scripts/suite/skills-integration-host.sh scripts/suite/skills-preparation-host.sh \
+    scripts/suite/skills-integration.sh scripts/suite/skills-integration-host.sh scripts/suite/skills-preparation-host.sh scripts/suite/skills-executor.sh scripts/suite/skills-executor-host.sh \
     scripts/suite/adapters.sh scripts/suite/native-initialization-host.sh scripts/suite/adapters-host.sh scripts/suite/inference-registration.sh \
     scripts/suite/public-runtime.sh scripts/suite/preflight-host.sh scripts/suite/initialize.sh \
     scripts/suite/initialize-host.sh scripts/suite/initialize-full-host.sh scripts/suite/env-file-host.sh scripts/suite/magnus-environment-host.sh scripts/suite/initialize-migrations-host.sh scripts/suite/integrity-host.sh scripts/suite/input-artifacts-host.sh scripts/suite/check-data.mjs \
@@ -172,7 +172,7 @@ hive_setup_hosts_ready() {
 
 hive_usage() {
   cat <<'EOF'
-Usage: hive.sh [init|plan|install|status|doctor|logs|support-bundle|upgrade|post-upgrade|setup|rollback|backup|backups|adopt|restore|rehearse|add|remove|uninstall|agents-accept|skills-prepare|registry|magnus-trust|migrate-native|tls-refresh|cindertrace-collector|magnus-agent|ardent|console-clients|admin-access|entry-point]
+Usage: hive.sh [init|plan|install|status|doctor|logs|support-bundle|upgrade|post-upgrade|setup|rollback|backup|backups|adopt|restore|rehearse|add|remove|uninstall|agents-accept|skills-prepare|skills-executor|registry|magnus-trust|migrate-native|tls-refresh|cindertrace-collector|magnus-agent|ardent|console-clients|admin-access|entry-point]
   --config FILE          Installation JSON. Commands other than install, init and plan find
                          it themselves when there is exactly one under ~/.config/hive (or
                          $XDG_CONFIG_HOME/hive), or when HIVE_INSTALLATION names it
@@ -297,6 +297,7 @@ bootstrap.certificateFile and privateKeyFile, copies them into the ingress, reco
 restarts only the ingress. Without --release it uses this checkout's own release. A migrated
 installation uses migrate-native tls-refresh.
 skills-prepare stages only an explicit immutable Skills client and writes protected owner proposals; it never activates mappings.
+skills-executor migrate [--registry-id ID] moves an existing installation's HiveSkills Magnus executor from the static bearer to its Oathweave client, verified before the bearer is retired (status, rollback).
 agents-accept verifies manually started agents without restarting suite services.
 registry looks up and edits this installation's Hive Registry (the install catalog; HiveSkills
 is the separate skills registry): registry list|installed|summary|history|get ID|connection ID|
@@ -899,6 +900,7 @@ hive_host() {
     --argjson cindertrace "${HIVE_CINDERTRACE_INPUT:-null}" \
     --argjson magnusAgent "${HIVE_MAGNUS_AGENT_INPUT:-null}" \
     --argjson consoleClients "${HIVE_CONSOLE_CLIENTS_INPUT:-null}" \
+    --argjson skillsExecutor "${HIVE_SKILLS_EXECUTOR_INPUT:-null}" \
     --argjson browserSignin "${HIVE_BROWSER_SIGNIN_INPUT:-null}" \
     --argjson adminAccess "${HIVE_ADMIN_ACCESS_INPUT:-null}" \
     --argjson retention "${HIVE_RETENTION_INPUT:-null}" \
@@ -1155,7 +1157,7 @@ hive_status_hosts() { # REGISTRY_REPORT
 hive_main() {
   local command=install confirmed=false interactive=true hold_on_failure=false
   HIVE_ADMIN_ACCESS_SUDO_FILE=''
-  HIVE_ARDENT_PROFILE=assistant HIVE_ARDENT_MODEL_URL='' HIVE_ARDENT_MODEL='' HIVE_ARDENT_RETRY_INSTALL=false
+  HIVE_ARDENT_PROFILE=assistant HIVE_ARDENT_MODEL_URL='' HIVE_ARDENT_MODEL='' HIVE_ARDENT_RETRY_INSTALL=false HIVE_SKILLS_EXECUTOR_REGISTRY=''
   HIVE_RETENTION_KEEP='' HIVE_RETENTION_KEEP_DAYS='' HIVE_RETENTION_KEEP_FULL='' HIVE_RETENTION_APPLY=false HIVE_RETENTION_AT='' HIVE_RETENTION_CONTROLLER='' HIVE_RETENTION_TRIGGER='' HIVE_OPERATOR_CONFIG=''
   HIVE_ARCHIVE='' HIVE_RECONCILIATION='' HIVE_NATIVE_RECOVERY_FILE='' HIVE_NATIVE_RECOVERY_INPUT=null HIVE_NATIVE_RECOVERY_CONFIGURATION_SHA='' HIVE_NATIVE_RECOVERY_MANIFEST_SEMANTIC_SHA='' HIVE_NATIVE_BACKUP_TOOL='' HIVE_ALLOW_MIGRATIONS=false HIVE_RELAX_AUTH_LIMITS=false HIVE_BACKUP_STOPPED=false HIVE_PREPARE_RECONCILIATION=false
   HIVE_CONFIG='' HIVE_VERSION='' HIVE_MANIFEST='' HIVE_SIGNATURE='' HIVE_TRUST_KEY='' HIVE_CINDERTRACE_SOURCES='' HIVE_CINDERTRACE_RUN=false HIVE_AGENT_TARGET='' HIVE_AGENT_SSH_CONFIG='' HIVE_AGENT_SUDO_FILE='' HIVE_AGENT_INSTALL_NODE=false HIVE_AGENT_TRUST=false
@@ -1233,6 +1235,10 @@ hive_main() {
         case $1 in --profile) HIVE_ARDENT_PROFILE=$2;; --model-url) HIVE_ARDENT_MODEL_URL=$2;; --model) HIVE_ARDENT_MODEL=$2;; esac
         shift 2;;
       --retry-install) [[ "$command" == ardent ]] || hive_die '--retry-install applies only to ardent setup'; HIVE_ARDENT_RETRY_INSTALL=true; shift;;
+      --registry-id)
+        [[ "$command" == skills-executor ]] || hive_die '--registry-id applies only to skills-executor migrate'
+        (($#>=2)) && [[ -n $2 && $2 != --* ]] || hive_die "Missing value: $1"
+        HIVE_SKILLS_EXECUTOR_REGISTRY=$2; shift 2;;
       --)
         [[ "$command" == admin-access ]] || hive_die 'Unexpected option delimiter'
         shift; registry_arguments+=("$@"); break;;
@@ -1266,14 +1272,14 @@ hive_main() {
       *)
         [[ "$1" != --* ]] || hive_die 'Unknown option'
         case "$command" in
-          registry|migrate-native|cindertrace-collector|magnus-agent|ardent|console-clients|admin-access|setup|backups|add|logs|remove) registry_arguments+=("$1");;
+          registry|migrate-native|cindertrace-collector|magnus-agent|ardent|console-clients|admin-access|setup|backups|add|logs|remove|skills-executor) registry_arguments+=("$1");;
           magnus-trust) trust_arguments=("$1" "${trust_arguments[@]}");;
           *) hive_die 'Unknown option';;
         esac
         shift;;
     esac
   done
-  case "$command" in init|plan|install|status|doctor|logs|support-bundle|upgrade|post-upgrade|setup|rollback|backup|backups|adopt|restore|rehearse|add|remove|uninstall|agents-accept|skills-prepare|registry|magnus-trust|migrate-native|tls-refresh|cindertrace-collector|magnus-agent|ardent|console-clients|admin-access) ;; *) hive_die 'Unknown command';; esac
+  case "$command" in init|plan|install|status|doctor|logs|support-bundle|upgrade|post-upgrade|setup|rollback|backup|backups|adopt|restore|rehearse|add|remove|uninstall|agents-accept|skills-prepare|skills-executor|registry|magnus-trust|migrate-native|tls-refresh|cindertrace-collector|magnus-agent|ardent|console-clients|admin-access) ;; *) hive_die 'Unknown command';; esac
   [[ "$HIVE_PREPARE_RECONCILIATION" != true || -z "$HIVE_RECONCILIATION" ]] || hive_die 'Choose --prepare-reconciliation or --reconciliation, not both'
   [[ "$command" != uninstall || "$HIVE_AGENT_DELETE_PROFILES" != true || "$HIVE_UNINSTALL_PURGE" == true ]] || hive_die '--delete-agent-profiles needs --purge: uninstall without it keeps all data'
   if [[ "$HIVE_RELAX_AUTH_LIMITS" == true ]]; then
@@ -1343,6 +1349,7 @@ hive_main() {
     backups) hive_backups_command "${registry_arguments[@]}"; return;;
     post-upgrade) hive_need openssl; hive_need sha256sum; hive_manifest; HIVE_CONFIRMED=$confirmed hive_post_upgrade; return;;
     add) hive_need openssl; hive_need sha256sum; hive_manifest; HIVE_CONFIRMED=$confirmed HIVE_ADD_INTERACTIVE=$interactive hive_add_product "${registry_arguments[@]}"; return;;
+    skills-executor) hive_need openssl; hive_need sha256sum; hive_manifest; HIVE_CONFIRMED=$confirmed hive_skills_executor_command "${registry_arguments[@]}"; return;;
     remove) HIVE_CONFIRMED=$confirmed HIVE_REMOVE_INTERACTIVE=$interactive hive_remove_product "${registry_arguments[@]}"; return;;
     uninstall) HIVE_CONFIRMED=$confirmed HIVE_UNINSTALL_INTERACTIVE=$interactive hive_uninstall; return;;
   esac

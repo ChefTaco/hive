@@ -90,10 +90,57 @@ the token it says so and names the link to add.
 `executor.credentialFile` is then optional. Without it the proposal has no static credential and
 `magnusGrants.<registry>` has no `tokenSha256`: Oathweave is the only credential, with no fallback.
 A release with an older Magnus or HiveSkills, an installation set up before (no client secret on
-the registry host), or HiveSkills on another host than Oathweave keeps the static credential only,
-and `skills-prepare` refuses a deployment without `credentialFile` there. Do not add the
-`HIVESKILLS_SERVICE` link to a Magnus 3.6.0 or earlier, or its fleet gateway: they refuse the role
-at startup. Remove it before rolling Magnus back.
+the registry host) until it is moved as described below, or HiveSkills on another host than
+Oathweave keeps the static credential only, and `skills-prepare` refuses a deployment without
+`credentialFile` there. Do not add the `HIVESKILLS_SERVICE` link to a Magnus 3.6.0 or earlier, or
+its fleet gateway: they refuse the role at startup. Remove it before rolling Magnus back.
+
+#### Moving an existing installation
+
+An installation whose HiveSkills already reaches Magnus with the static bearer moves to the
+Oathweave client with one command, without downtime: Magnus accepts the static bearer and the
+token side by side, and HiveSkills keeps the static bearer as its fallback until the token is
+proven.
+
+```bash
+./hive.sh skills-executor migrate --config ~/.config/hive/ID/installation.json
+```
+
+It prints its plan and asks before changing anything (`--yes` skips the question). It needs a
+release whose Magnus is later than 3.6.0 (server and fleet gateway) and whose HiveSkills is later
+than 1.11.1, HiveSkills on the Oathweave host, and an executor that answers with the static bearer
+now; otherwise it refuses before any change and says why. The registry is the installation file's
+`skillsDeployment.registryId`, or the one grant in `MAGNUS_HIVESKILLS_DEPLOYMENTS_JSON` whose
+`tokenSha256` is HiveSkills's bearer; name another with `--registry-id ID`. The steps, each recorded
+in the journal `skills-executor.json` beside the installation file:
+
+1. Hive checks that Magnus accepts the static bearer now and records Magnus's answer, then takes an
+   online backup of the installation (`pre-skills-executor-…`). No service stops.
+2. It creates the `hiveskills-magnus-executor` client with a generated secret in Oathweave and
+   writes HiveSkills's owner-only copy of it (Oathweave restarts). A secret written by fresh setup
+   is reused.
+3. It adds the `HIVESKILLS_SERVICE` link to Magnus and its fleet gateway (they restart). With an
+   external Magnus you add it; see
+   [HiveSkills's executor on an external Magnus](FULL.md#hiveskills-executor-on-an-external-magnus).
+4. It adds the `oathweave` section to `HIVE_SKILLS_MAGNUS_EXECUTOR_JSON`, keeping `credentialFile`
+   (HiveSkills restarts).
+5. Inside the running HiveSkills container it fetches a client-credentials token as HiveSkills does
+   and asks Magnus's `/api/v1/hiveskills/jobs` route with it. The token passes only when Magnus
+   answers it as it answered the static bearer.
+6. Only then it retires the static bearer: `credentialFile` leaves the executor and the file moves
+   into the migration copies (HiveSkills restarts), and the registry's `tokenSha256` leaves
+   Magnus's grant (Magnus and its gateway restart).
+
+Before a step changes a file, Hive copies it to `.skills-executor/<migration>/` in the
+installation directory of that host, and every recreated container must come back healthy. When a
+step or the token check fails, Hive puts every copied file back, removes what it created and
+restarts what it changed, so HiveSkills uses the static bearer again; the journal says
+`rolled-back`, and the next `migrate` starts over. A run that stopped part-way (a lost connection
+or a killed command) continues where it stopped on the next `migrate`; a completed migration
+reruns as a no-op. `./hive.sh skills-executor status` shows the step, which credential HiveSkills
+uses and, with a suite-managed Magnus, whether the link is there and which grants still have a
+static bearer. `./hive.sh skills-executor rollback --yes` puts the static bearer back at any point,
+a completed migration included, from the same copies.
 
 For a new deployment, complete the ordinary Magnus node enrollment/drain workflow
 and identify the existing profile independently. Keep any old deployment operation

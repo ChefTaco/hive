@@ -6,6 +6,18 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- `hive.sh skills-executor migrate|status|rollback` moves an existing installation's HiveSkills
+  Magnus executor from the static bearer to the `hiveskills-magnus-executor` Oathweave client. It
+  creates the client and HiveSkills's owner-only secret, adds the `HIVESKILLS_SERVICE` link to
+  Magnus and its gateway, and switches HiveSkills. It then checks a token fetched inside HiveSkills
+  against Magnus's executor routes and only then retires the static `credentialFile` and the grant's
+  `tokenSha256`. Each step is journaled and backed up, and a rerun finishes or repeats it as a no-op.
+  A failure puts the static bearer back. With an external Magnus, Hive prints the link to add there,
+  waits for it, and checks it before relying on it. Read `UPGRADING.md`, "HiveSkills's Magnus
+  executor through Oathweave".
+
 ## [3.18.1] - 2026-11-29
 
 A controller release: every product pin is that of 3.18.0. `hive.sh migrate-native tls-refresh` works
