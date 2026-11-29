@@ -24,11 +24,61 @@ migration; see [Suite 3.15.2](#suite-3152-emberpath-client-keys-for-agents-and-s
 every installation moving from a release before 3.17.0 to 3.17.0 or later (HiveSkills 1.12.0's data
 format; see [Suite 3.17.0](#suite-3170-hiveskills-format-6-cindertraces-magnus-inventory-and-embermend-jobsrecover)). An
 installation that runs Magnus moves to 3.9.0 or later (Magnus 3) from 3.8.1 only, after its nodes
-have their keys; see [Suite 3.9.0](#suite-390-magnus-301-node-keys-only). A failed or uncertain step
+have their keys; see [Suite 3.9.0](#suite-390-magnus-301-node-keys-only). An installation that runs
+Magnus moves to a release pinning Magnus 4.0.0 only from one whose Magnus is 3.7.0 or later (suite
+3.17.0); see [Magnus 4.0.0](#magnus-400-from-3180). A failed or uncertain step
 holds its transaction for recovery, as described in
 [when a command stops](deployment/README.md#when-a-command-stops-transactions-and-recovery); never
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
+
+## Magnus 4.0.0 (from 3.18.0)
+
+Magnus 4.0.0 removes what Magnus 3 announced: the server's external IAM mode (`IAM_CORE_URL`,
+`IAM_TOKEN_ISSUER`, `IAM_TOKEN_AUDIENCE`), the standalone console's embedded Emberpath admin proxy
+(`HIVE_ROUTER_ADMIN_URL`, `HIVE_ROUTER_CA_PATH`, `/api/hive-router/dashboard`) and the console's
+legacy control-node credential key. It has no migration and still stages Ardent 3.6.0. For an
+installation that runs Magnus (the full profile) the upgrade does the following:
+
+- **From Magnus 3.7.0 only.** Magnus 4.0.0 upgrades from 3.7.0, its bridge release. Before the plan
+  is confirmed, `hive.sh upgrade` reads the running Magnus on its host and refuses, naming suite
+  3.17.0 as the step to take first, when it is older. Nothing changes. The signed manifest carries
+  this as the Magnus component's `upgrade.minUpgradeFrom`.
+- **`JWT_SECRET` is always required.** The same check refuses while `config/magnus.env` has no
+  `JWT_SECRET` of at least 32 characters. Fresh setup has always generated one; set a dedicated
+  random value (`openssl rand -hex 32`) if you removed it, restart Magnus on the current release and
+  repeat.
+- **The removed settings go.** Hive never wrote them, and a Magnus 3 beside Oathweave refuses
+  `IAM_CORE_URL` anyway, so only a hand edit leaves one. When `config/magnus.env` still assigns any
+  of the five, the upgrade removes those lines in its migration step, after the pre-change backup
+  (which keeps the old file), staged, journaled and pinned with its other configuration changes;
+  every other line stays. The check names them first. `MAGNUS_ROUTER_URL` and the `HIVE_ROUTER_URL`,
+  `_MODEL`, `_API_KEY` and `_HEALTH_URL` aliases are unchanged and stay.
+- **No console credentials to check.** Magnus's `magnus-ui credentials --check` checks the
+  standalone console's control-node credentials. A suite installation runs no standalone console:
+  HiveXUI is its Magnus console and holds no control-node credentials, so there is nothing to
+  check or re-encrypt. A standalone console you run yourself against the suite's Magnus is not
+  upgraded by Hive; follow Magnus's notes for it.
+- Sign-in is unchanged: the suite's Magnus runs in Oathweave mode (`OATHWEAVE_ISSUER`) and HiveXUI
+  sends Oathweave tokens for the audience `magnus`.
+- Install the 4.0.0 host agent first, as for every Magnus release (`./hive.sh magnus-agent install`
+  from the new release's checkout; `post-upgrade` does it on the Magnus host). The agent's integrity
+  is in the signed manifest; Hive installs the package directly, so Magnus's `--allow-major` does
+  not apply.
+- Magnus 4.0.0's new settings are optional and the suite sets none: `MAGNUS_BACKUP_KEEP_DAYS`,
+  `MAGNUS_BACKUP_PRUNE` and `MAGNUS_AUDIT_RETENTION_DAYS` (at least 90; unset keeps the audit log
+  forever). Add them to `config/magnus.env` if you want them. Hive's own backups are unaffected.
+
+A rollback to 3.17.0 needs nothing restored: Magnus 3.7.0 reads the same data and runs without the
+removed settings. Put one back only if you also go back to using it.
+
+**External Magnus.** An external Magnus is upgraded outside the installation, and suite 3.18.0
+works with it on 3.x. `hive.sh upgrade` prints what moving it to 4.0.0 takes: start from 3.7.0;
+with its standalone console stopped and as the account the console runs as, make
+`magnus-ui credentials --check` pass against the real console state (`--reencrypt` first if it
+names legacy values); move its server to Oathweave mode and remove the five settings above; keep a
+`JWT_SECRET` of at least 32 characters. Magnus's own `UPGRADING.md`, "Version 4.0.0", has the
+details.
 
 ## Environment files as Hive reads them (from 3.17.1)
 

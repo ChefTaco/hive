@@ -6,6 +6,28 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- **Magnus 4.0.0 support.** A Magnus upgrade contract in `scripts/suite/release-contracts.mjs`
+  (`MAGNUS_UPGRADE_CONTRACTS`) gives a manifest pinning Magnus 4.0.0 or later the Magnus component's
+  `upgrade`: `minUpgradeFrom` 3.7.0 and the settings Magnus 4.0.0 removed (`IAM_CORE_URL`,
+  `IAM_TOKEN_ISSUER`, `IAM_TOKEN_AUDIENCE`, `HIVE_ROUTER_ADMIN_URL`, `HIVE_ROUTER_CA_PATH`). The
+  controller validates it. Manifests pinning an older Magnus are unchanged.
+- `hive.sh upgrade` into such a release refuses before anything changes when the running
+  suite-managed Magnus is older than `minUpgradeFrom` (naming the signed suite release that pins it)
+  or `config/magnus.env` has no `JWT_SECRET` of at least 32 characters, and names the removed
+  settings it will take out. The Magnus host reports JWT_SECRET's state and the names it finds,
+  never a value. `hive.sh plan` mentions the contract. With an external Magnus it warns what moving
+  that Magnus to 4.0.0 takes, `magnus-ui credentials --check` on its standalone console included.
+- The upgrade's migration step removes those settings from Magnus's environment after the
+  pre-change backup, staged, journaled and pinned with the upgrade's other configuration changes;
+  every other line stays byte for byte.
+
+### Changed
+
+- `external-magnus.env` also tells the operator to remove `IAM_TOKEN_ISSUER` and
+  `IAM_TOKEN_AUDIENCE` and that Magnus 4 always needs its own `JWT_SECRET`.
+
 ## [3.17.1] - 2026-11-29
 
 A controller fix for 3.17.0, which refuses an environment value written double-quoted and escaped:

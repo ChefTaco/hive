@@ -459,39 +459,87 @@ hive_magnus_upgrade_blocker() { # CODE COUNT
   esac
 }
 
+# The signed releases in this checkout that pin Magnus VERSION, oldest first, comma-separated.
+hive_magnus_releases_pinning() { # VERSION
+  local file
+  for file in "$HIVE_ROOT"/releases/*.json; do
+    [[ "$file" =~ /([0-9]+\.[0-9]+\.[0-9]+)\.json$ && -f "$file" ]] || continue
+    jq -e --arg version "$1" '.components.magnus.version==$version' "$file" >/dev/null 2>&1 && printf '%s\n' "${BASH_REMATCH[1]}"
+  done | sort -V | paste -sd, - | sed 's/,/, /g'
+}
+
 # Before an upgrade to a release that pins Magnus 3.0.0 or later: a suite-managed Magnus that runs
 # 2.x is checked the way Magnus 3's own start-up guard checks its fleet, so that the upgrade stops
 # before it changes anything instead of activating a Magnus that refuses to start. With
 # NODE_AUTH_MODE unset in config/magnus.env (enforce, the 3.0.0 default), every real node needs an
 # active key and an agent that signs its evidence, and no agent may run 2.10.0 or 2.10.1. An
 # explicit mode is the operator's decision, as for Magnus: compat or warn passes with a deprecation
-# note, enforce passes and names what it will refuse. Magnus 3 upgrades from 2.10.2 only. An
-# external Magnus is upgraded outside this installation, so it only gets a warning.
+# note, enforce passes and names what it will refuse. Magnus 3 upgrades from 2.10.2 only. A release
+# whose Magnus carries an upgrade contract (Magnus 4.0.0: components.magnus.upgrade) is also checked
+# against it: the running Magnus must be at least its minUpgradeFrom, and config/magnus.env must
+# hold the JWT_SECRET that Magnus 4 always requires. An external Magnus is upgraded outside this
+# installation, so it only gets a warning.
 hive_magnus_upgrade_check() {
-  local host directory readiness
+  local host directory readiness target contract
   hive_magnus_node_keys_only || return 0
+  target=$(jq -r .components.magnus.version "$HIVE_MANIFEST")
+  contract=$(jq -c '.components.magnus.upgrade // empty' "$HIVE_MANIFEST")
   if jq -e '.components.magnus==null' "$HIVE_CONFIG" >/dev/null; then
     if jq -e '.external.magnus!=null' "$HIVE_CONFIG" >/dev/null; then
       printf 'Hive: warning: this release pins Magnus %s, which accepts node keys only (NODE_AUTH_MODE enforce by default). The external Magnus at %s is upgraded outside this installation: before moving it to 3.x, give every node its key until GET /api/v1/node-credentials/summary reports no blockers, or set NODE_AUTH_MODE=compat explicitly in its environment; otherwise it refuses to start. See UPGRADING.md, "Magnus 3.0.0: node keys only".\n' \
-        "$(jq -r .components.magnus.version "$HIVE_MANIFEST")" "$(jq -r .external.magnus.url "$HIVE_CONFIG")" >&2
+        "$target" "$(jq -r .external.magnus.url "$HIVE_CONFIG")" >&2
+      if [[ -n "$contract" ]]; then
+        printf 'Hive: warning: Magnus %s upgrades from Magnus %s only. Before moving the external Magnus to it: on %s, with its standalone console stopped and as the account the console runs as, make magnus-ui credentials --check pass against the real console state (--reencrypt first if it names legacy values); move its server to Oathweave mode and remove %s from its environment; keep a JWT_SECRET of at least 32 characters there. This installation still works with that Magnus on 3.x. See UPGRADING.md, "Magnus 4.0.0".\n' \
+          "$target" "$(jq -r .minUpgradeFrom <<< "$contract")" "$(jq -r .minUpgradeFrom <<< "$contract")" "$(jq -r '.removedEnvironment|join(", ")' <<< "$contract")" >&2
+      fi
     fi
     return 0
   fi
   host=$(jq -r .components.magnus.host "$HIVE_CONFIG")
   directory=$(jq -r --arg host "$host" '.hosts[$host].directory' "$HIVE_CONFIG")
-  readiness=$(hive_magnus_agent_action "$host" magnus-agent-upgrade-readiness "$(jq -nc --arg directory "$directory" --arg file "$directory/config/magnus.env" '{directory:$directory,magnusEnvironment:$file}')") ||
-    hive_die "The running Magnus on $host could not be checked before the upgrade to Magnus $(jq -r .components.magnus.version "$HIVE_MANIFEST"); nothing was changed"
+  readiness=$(hive_magnus_agent_action "$host" magnus-agent-upgrade-readiness "$(jq -nc --arg directory "$directory" --arg file "$directory/config/magnus.env" --argjson removed "$(hive_magnus_removed_environment)" \
+    '{directory:$directory,magnusEnvironment:$file}+(if ($removed|length)>0 then {removedEnvironment:$removed} else {} end)')") ||
+    hive_die "The running Magnus on $host could not be checked before the upgrade to Magnus $target; nothing was changed"
   hive_magnus_upgrade_decide "$readiness"
+}
+
+# The release's Magnus upgrade contract (CONTRACT) against the Magnus host's READINESS: the running
+# Magnus is at least minUpgradeFrom, and its environment holds a JWT_SECRET of 32 characters or
+# more. The settings the contract removed are named: the upgrade removes them after its pre-change
+# backup. Refuses before anything changes.
+hive_magnus_upgrade_contract_decide() { # READINESS CONTRACT CURRENT TARGET
+  local readiness=$1 contract=$2 current=$3 target=$4 floor releases jwt removed
+  floor=$(jq -r .minUpgradeFrom <<< "$contract")
+  if [[ -z "$current" ]]; then
+    hive_die "The Magnus that runs on this installation could not be identified (its active release names no Magnus version), and Magnus $target upgrades from Magnus $floor only. Repair the active release first; nothing was changed"
+  fi
+  if ! hive_magnus_version_at_least "$current" "$floor"; then
+    releases=$(hive_magnus_releases_pinning "$floor")
+    hive_die "Magnus $current cannot move to $target directly: Magnus $target upgrades from Magnus $floor only. Upgrade to ${releases:+suite $releases, }a suite release that pins Magnus $floor, first, then upgrade to $HIVE_VERSION. Nothing was changed"
+  fi
+  jwt=$(jq -r '.environment.jwtSecret // "unknown"' <<< "$readiness")
+  case "$jwt" in
+    set) ;;
+    missing|short) hive_die "Magnus $target always requires JWT_SECRET, at least 32 characters, but config/magnus.env $([[ "$jwt" == missing ]] && printf 'sets none' || printf 'sets a shorter one'). Set a dedicated random value there (for example openssl rand -hex 32) and restart Magnus on the current release, then repeat the upgrade. Nothing was changed";;
+    *) hive_die "config/magnus.env could not be checked for the JWT_SECRET that Magnus $target always requires; nothing was changed";;
+  esac
+  removed=$(jq -r '(.environment.removed // [])|join(", ")' <<< "$readiness")
+  if [[ -n "$removed" ]]; then
+    printf 'Magnus settings: Magnus %s no longer reads %s; the upgrade removes them from config/magnus.env after its pre-change backup, which keeps the old file.\n' "$target" "$removed" >&2
+  fi
+  printf 'Magnus %s: the running Magnus %s may move to it. This installation runs no standalone Magnus console (HiveXUI is its console), so it holds no control-node credentials for magnus-ui credentials --check; a console you run yourself against this Magnus follows the Magnus %s upgrade notes.\n' "$target" "$current" "$target" >&2
 }
 
 # The decision on the Magnus host's READINESS (magnus-agent-upgrade-readiness). Prints its notes on
 # standard error; refuses with the blockers and the two ways out.
 hive_magnus_upgrade_decide() { # READINESS
-  local readiness=$1 target current mode blockers
+  local readiness=$1 target current mode blockers contract
   target=$(jq -r .components.magnus.version "$HIVE_MANIFEST")
   # A new installation, or one that adds Magnus now: no running Magnus to lock out.
   jq -e '.installed==true and .running==true' <<< "$readiness" >/dev/null || return 0
   current=$(jq -r '.fleet.version // .pinned // ""' <<< "$readiness")
+  contract=$(jq -c '.components.magnus.upgrade // empty' "$HIVE_MANIFEST")
+  if [[ -n "$contract" ]]; then hive_magnus_upgrade_contract_decide "$readiness" "$contract" "$current" "$target"; fi
   if [[ -n "$current" ]] && hive_magnus_version_at_least "$current" 3.0.0; then return 0; fi
   if [[ -n "$current" ]] && ! hive_magnus_version_at_least "$current" 2.10.2; then
     hive_die "Magnus $current cannot move to $target directly: Magnus 3 upgrades from 2.10.2 only. Upgrade to a suite release that pins Magnus 2.10.2 (3.8.1) first, give its nodes their keys, then upgrade to $HIVE_VERSION. Nothing was changed"

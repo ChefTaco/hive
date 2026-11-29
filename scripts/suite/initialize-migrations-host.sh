@@ -167,6 +167,7 @@ hive_memory_identity_relink() {
   declare -gA hive_identity_staged=()
   hive_memory_identity_relink_files "$@"
   hive_emberpath_issuer_files "$@"
+  hive_magnus_removed_environment_files "$@"
   hive_embermend_grant_stage "$1" "$(jq -r '.embermendJobsRecover==true' <<< "$input")"
   (( ${#hive_identity_staged[@]} == 0 )) || hive_identity_commit "$1" "$journal"
 }
@@ -239,6 +240,32 @@ hive_env_preflight() { # CANDIDATE
     done
   done < <(jq -r '.services|to_entries[]|.key as $component|.value.env_file[]?|[$component,(if type=="string" then . else .path end)]|@tsv' "$candidate")
   [[ "$failed" != true ]] || die 'Environment values above cannot be read as Docker Compose reads them; fix them by hand, then repeat. Nothing was stopped or changed'
+}
+# Magnus 4.0.0 removed settings (magnusRemovedEnvironment, which the controller takes from the
+# signed manifest's Magnus upgrade contract, release-contracts.mjs): the server's IAM_CORE_URL,
+# IAM_TOKEN_ISSUER and IAM_TOKEN_AUDIENCE, and the console's HIVE_ROUTER_ADMIN_URL and
+# HIVE_ROUTER_CA_PATH. That Magnus refuses to start with IAM_CORE_URL set and ignores or warns about
+# the others; the suite never wrote any of them, so only a hand edit leaves one. An upgrade into such
+# a release removes every assignment of them from Magnus's environment files, after the pre-change
+# backup, which keeps the old files, and with the memory identity change above (staged, journaled and
+# pinned the same way). Every other line stays byte for byte. A rollback needs nothing back: the
+# Magnus before (3.7.0) runs without them. Releases without the contract change nothing.
+hive_magnus_removed_environment_files() {
+  local candidate=$1 file source name checked=false
+  local -a names
+  jq -e '.placements.magnus!=null and (.magnusRemovedEnvironment|type=="array" and length>0)' <<< "$input" >/dev/null 2>&1 || return 0
+  mapfile -t names < <(jq -r '.magnusRemovedEnvironment[]' <<< "$input")
+  while IFS= read -r file; do
+    [[ -n "$file" && -f "$file" && ! -L "$file" ]] || continue
+    for name in "${names[@]}"; do
+      [[ "$name" =~ ^[A-Z][A-Z0-9_]*$ ]] || die 'A removed Magnus setting name is invalid'
+      source=${hive_identity_staged[$file]:-$file}
+      grep -qE "^$name=" -- "$source" || continue
+      if [[ "$checked" != true ]]; then assert_deployment_inputs "$candidate"; checked=true; fi
+      hive_identity_env_unset_stage "$file" "$name"
+      printf 'Magnus settings: %s was removed from %s; the pinned Magnus no longer reads it\n' "$name" "$file" >&2
+    done
+  done < <(jq -r '.services.magnus.env_file[]? | if type=="string" then . else .path end' "$candidate" | sort -u)
 }
 # The operator's Embermend grant for the Embermend that runs next. Embermend 0.7.0 adds the
 # operator-only permission jobs:recover (embermendJobsRecover, from the signed manifest), and an

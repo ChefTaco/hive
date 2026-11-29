@@ -204,6 +204,32 @@ export function applyProductInitializations(manifest, products) {
   hivemem.initialization = { image: hivemem.image, command, verificationCommand: [...command, '--verify'] };
 }
 
+// A Magnus major's upgrade contract, from Magnus's own release manifest (release/X.Y.Z.json in the
+// Magnus repository): the oldest Magnus it upgrades from (minUpgradeFrom) and the settings it
+// removed (removedEnvironment, server and console). A manifest pinning that Magnus or a later one
+// carries it as components.magnus.upgrade. Before an upgrade changes anything, the controller
+// refuses one from a suite whose Magnus is older than minUpgradeFrom (hive_magnus_upgrade_check);
+// after the pre-change backup, the upgrade takes the removed settings out of Magnus's environment
+// (hive_magnus_removed_environment_files), journaled and pinned like its other configuration
+// changes. Magnus 4.0.0 refuses to start with IAM_CORE_URL set and ignores or warns about the
+// others. Releases pinning an older Magnus keep their manifests byte for byte.
+export const MAGNUS_UPGRADE_CONTRACTS = Object.freeze([
+  Object.freeze({
+    since: '4.0.0',
+    minUpgradeFrom: '3.7.0',
+    removedEnvironment: Object.freeze(['IAM_CORE_URL', 'IAM_TOKEN_ISSUER', 'IAM_TOKEN_AUDIENCE', 'HIVE_ROUTER_ADMIN_URL', 'HIVE_ROUTER_CA_PATH']),
+  }),
+]);
+export function applyMagnusUpgradeContract(manifest, products) {
+  const magnus = manifest.components.magnus;
+  if (!magnus) return;
+  const version = products.magnus?.version;
+  if (typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error('magnus: the upgrade contract needs its exact version');
+  const contract = MAGNUS_UPGRADE_CONTRACTS.filter((entry) => atLeast(version, entry.since)).at(-1);
+  if (!contract) return;
+  magnus.upgrade = { minUpgradeFrom: contract.minUpgradeFrom, removedEnvironment: [...contract.removedEnvironment] };
+}
+
 // Product images each profile needs. chat-migrator is ChatterMost's initialization image.
 export const CORE_PRODUCTS = Object.freeze(['hive-registry', 'oathweave', 'emberpath', 'hivemem', 'hiveskills', 'hivexui', 'ingress']);
 export const FULL_PRODUCTS = Object.freeze(['magnus', 'cindertrace', 'chattermost', 'chat-migrator', 'emberfold', 'magnus-gateway']);

@@ -54,6 +54,15 @@ release's bytes only from the controller source of that release's tag.
    new database migration: the upgrade runs its exact verifier on the restored copy and, when
    that finds the migration pending, requires `--allow-migrations` and runs the product's
    `migrate` command. Embermend 0.3.0 in suite 3.6.0 is the first such migration.
+   A Magnus major that sets `minUpgradeFrom` or removes settings in its own release manifest
+   (`release/X.Y.Z.json` in the Magnus repository) needs an entry in `MAGNUS_UPGRADE_CONTRACTS`
+   in `scripts/suite/release-contracts.mjs` before its first suite release. Every manifest
+   pinning that Magnus or a later one then carries `components.magnus.upgrade`: the controller
+   refuses an upgrade from a suite whose running Magnus is older than `minUpgradeFrom`, and the
+   upgrade removes the listed settings from Magnus's environment after its pre-change backup.
+   Magnus 4.0.0 is the first (from 3.7.0). Say so in the release's `deployment/upgrade-matrix.json`
+   row too: its `from` names the releases that pin a Magnus it upgrades from (for Magnus 4.0.0,
+   3.17.0).
    Optional products (`OPTIONAL_PRODUCTS` in `scripts/suite/release-contracts.mjs`) are offered
    only when the inputs name their image and no profile selects them. Ardent Project Studio is
    one: after its first image is published, add

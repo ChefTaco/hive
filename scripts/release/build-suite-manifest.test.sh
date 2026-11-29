@@ -294,4 +294,33 @@ for change in 'del(.products.magnus.embermendProtocol)' '.products.magnus.emberm
   jq "$change" "$temporary/embermend-inputs.json" > "$temporary/embermend-bad.json"
   if node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/embermend-bad.json" --pinned "$temporary/embermend-pinned.json" --output "$temporary/bad.json" >/dev/null 2>&1; then echo 'An undeclared/incompatible Magnus bridge passed' >&2; exit 1; fi
 done
+# Magnus 4.0.0 carries its upgrade contract: the oldest Magnus it upgrades from and the settings
+# it removed. Older Magnus pins stay byte for byte, and only the magnus component changes.
+jq -e '.components.magnus|has("upgrade")|not' "$temporary/original.json" >/dev/null || { echo 'An older Magnus gained an upgrade contract' >&2; exit 1; }
+for version in 3.7.0 3.9.9; do
+  jq --arg version "$version" '.products.magnus.version=$version' "$temporary/inputs.json" > "$temporary/magnus-inputs.json"
+  node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/magnus-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/magnus.json" >/dev/null
+  jq -e '.components.magnus|has("upgrade")|not' "$temporary/magnus.json" >/dev/null || { echo "Magnus $version gained an upgrade contract" >&2; exit 1; }
+done
+for version in 4.0.0 4.2.1; do
+  jq --arg version "$version" --arg integrity "$integrity" '.products.magnus.version=$version | .products["magnus-gateway"].version=$version | .magnusAgent={name:"@hivemagnus/magnus-agent",version:$version,integrity:$integrity}' "$temporary/inputs.json" > "$temporary/magnus-inputs.json"
+  node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/magnus-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/magnus.json" >/dev/null
+  jq -e '.components.magnus.upgrade=={minUpgradeFrom:"3.7.0",removedEnvironment:["IAM_CORE_URL","IAM_TOKEN_ISSUER","IAM_TOKEN_AUDIENCE","HIVE_ROUTER_ADMIN_URL","HIVE_ROUTER_CA_PATH"]}' "$temporary/magnus.json" >/dev/null || { echo "Magnus $version lacks the reviewed upgrade contract" >&2; exit 1; }
+  diff <(jq 'del(.components.magnus, .components["magnus-gateway"])' "$temporary/magnus.json") <(jq 'del(.components.magnus, .components["magnus-gateway"])' "$temporary/original.json") >/dev/null || { echo 'The Magnus upgrade contract changed another component' >&2; exit 1; }
+  diff <(jq '.components.magnus|del(.upgrade, .version, .agentPackage, .catalog)' "$temporary/magnus.json") <(jq '.components.magnus|del(.version, .catalog)' "$temporary/original.json") >/dev/null || { echo 'The Magnus upgrade contract changed the Magnus service' >&2; exit 1; }
+done
+# The controller's own manifest checks accept the contract and refuse a malformed one.
+cp "$temporary/magnus.json" "$temporary/release.json"
+openssl pkeyutl -sign -inkey "$temporary/publisher.key" -rawin -in "$temporary/release.json" -out "$temporary/release.json.sig"
+HIVE_RELEASE_INPUTS="$temporary/magnus-inputs.json" "$root/scripts/release/check-suite-release.sh" 9.9.9 >/dev/null 2> "$temporary/magnus-check.log" || { cat "$temporary/magnus-check.log" >&2; echo 'A release with the Magnus upgrade contract failed its checks' >&2; exit 1; }
+manifest_check() { (cd "$root" && HIVE_ROOT=$root HIVE_VERSION=9.9.9 HIVE_MANIFEST="$temporary/release.json" HIVE_TRUST_KEY="$temporary/publisher.pub" HIVE_CONFIG="$root/examples/installation.json" bash -c 'source scripts/suite/controller.sh; hive_manifest' >/dev/null 2>&1); }
+manifest_check || { echo 'The controller refused the Magnus upgrade contract' >&2; exit 1; }
+for change in '.components.magnus.upgrade.minUpgradeFrom="3.7"' '.components.magnus.upgrade.removedEnvironment=["iam_core_url"]' '.components.magnus.upgrade.extra=true' '.components.magnus.upgrade.removedEnvironment="IAM_CORE_URL"'; do
+  jq "$change" "$temporary/magnus.json" > "$temporary/release.json"
+  openssl pkeyutl -sign -inkey "$temporary/publisher.key" -rawin -in "$temporary/release.json" -out "$temporary/release.json.sig"
+  if manifest_check; then echo "A malformed Magnus upgrade contract passed: $change" >&2; exit 1; fi
+done
+cp "$temporary/original.json" "$temporary/release.json"
+jq 'del(.products.magnus.version)' "$temporary/inputs.json" > "$temporary/bad-inputs.json"
+if node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/bad-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/bad.json" >/dev/null 2>&1; then echo 'A Magnus pin without an exact version skipped its upgrade contract' >&2; exit 1; fi
 echo 'build-suite-manifest: ok'

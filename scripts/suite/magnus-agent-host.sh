@@ -21,8 +21,9 @@
 #                           Ardent installation's version and the one its node agent stages; read only
 #   magnus-agent-ardent-dependencies  (Magnus host, or the Studio host for an external Magnus) the
 #                           agent dependencies Magnus resolved: name, status, source and reason; read only
-#   magnus-agent-upgrade-readiness  (Magnus host) before an upgrade to Magnus 3: the active Magnus,
-#                           the NODE_AUTH_MODE of its configuration and what its start-up guard would block
+#   magnus-agent-upgrade-readiness  (Magnus host) before an upgrade to Magnus 3 or 4: the active Magnus,
+#                           the NODE_AUTH_MODE of its configuration, what its start-up guard would block,
+#                           whether JWT_SECRET is set and which removed settings remain (names only)
 # A one-time enrollment token arrives like the credentials, in the request's secret on standard
 # input, and reaches the agent's own enroll command on its standard input only.
 # With nodeKeysOnly (a release pinning Magnus 3.0.0 or later) no fleet-wide node secret is written:
@@ -944,10 +945,12 @@ console.log(JSON.stringify({ version: running, supported: true, mode: summary.re
 # The Magnus host's side of the check before an upgrade to a Magnus 3 release: the active suite
 # release and the Magnus it pins, whether that Magnus runs here, the NODE_AUTH_MODE its
 # configuration sets (the value, which is no secret, parsed from the file), and the fleet as above
-# when the active Magnus is older than 3.0.0. A fleet that cannot be read is reported, not fatal:
-# the controller decides.
+# when the active Magnus is older than 3.0.0. For Magnus 4 it also reports whether JWT_SECRET is
+# set (set, short under 32 characters, or missing) and which of the settings named in
+# removedEnvironment the file still assigns: names only, never a value. A fleet that cannot be read
+# is reported, not fatal: the controller decides.
 upgrade_readiness() {
-  local directory environment version='' pinned='' running=false mode fleet=null error='' errors
+  local directory environment version='' pinned='' running=false mode fleet=null error='' errors settings removed
   directory=$(jq -er .directory <<< "$request"); environment=$(jq -er .magnusEnvironment <<< "$request")
   [[ "$directory" =~ ^/[A-Za-z0-9_./-]+$ && "$directory" != *'/../'* ]] || die 'Invalid installation directory'
   if [[ -f "$directory/receipt.json" && ! -L "$directory/receipt.json" ]]; then
@@ -964,6 +967,16 @@ upgrade_readiness() {
       if length>1 and ((startswith("\"") and endswith("\"")) or (startswith($sq) and endswith($sq))) then .[1:-1] else . end) as $values|
       {set:($values|length>0),value:($values|last // ""|gsub("^\\s+|\\s+$";""))}' "$environment")
   fi
+  removed=$(jq -c '.removedEnvironment // []' <<< "$request")
+  jq -e 'type=="array" and length<=64 and all(.[];type=="string" and test("^[A-Z][A-Z0-9_]*$"))' <<< "$removed" >/dev/null || die 'Invalid removed setting names'
+  settings=$(jq -nc '{jwtSecret:"missing",removed:[]}')
+  if [[ -f "$environment" && ! -L "$environment" ]]; then
+    settings=$(jq -Rsc --arg sq "'" --argjson removed "$removed" 'split("\n") as $lines |
+      [$lines[]|select(startswith("JWT_SECRET="))|.[11:]|
+        if length>1 and ((startswith("\"") and endswith("\"")) or (startswith($sq) and endswith($sq))) then .[1:-1] else . end]|last // "" |
+      (if .=="" then "missing" elif length<32 then "short" else "set" end) as $jwt |
+      {jwtSecret:$jwt,removed:[$removed[] as $name|select(any($lines[];startswith($name+"=")))|$name]}' "$environment")
+  fi
   if [[ "$running" == true && ( -z "$pinned" || ! "$pinned" =~ ^([3-9]|[1-9][0-9]+)\. ) ]]; then
     errors=$(mktemp)
     if ! fleet=$(docker compose -f "$directory/compose.json" exec -T magnus node --input-type=module -e "$UPGRADE_READINESS_SCRIPT" 2> "$errors") ||
@@ -972,8 +985,8 @@ upgrade_readiness() {
     fi
     rm -f -- "$errors"
   fi
-  jq -nc --arg release "$version" --arg pinned "$pinned" --argjson running "$running" --argjson mode "$mode" --argjson fleet "$fleet" --arg error "$error" \
-    '{installed:($release!=""),release:(if $release=="" then null else $release end),pinned:(if $pinned=="" then null else $pinned end),running:$running,mode:$mode,fleet:$fleet,error:(if $error=="" then null else $error end)}'
+  jq -nc --arg release "$version" --arg pinned "$pinned" --argjson running "$running" --argjson mode "$mode" --argjson fleet "$fleet" --arg error "$error" --argjson settings "$settings" \
+    '{installed:($release!=""),release:(if $release=="" then null else $release end),pinned:(if $pinned=="" then null else $pinned end),running:$running,mode:$mode,fleet:$fleet,environment:$settings,error:(if $error=="" then null else $error end)}'
 }
 
 # Docker health checks briefly add a process outside the application tree. Wait
