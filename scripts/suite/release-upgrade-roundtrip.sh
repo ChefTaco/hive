@@ -146,10 +146,11 @@ fi
 # deployment inputs FROM's plan pinned. A rollback to that plan then stops with "Deployment input
 # artifacts changed for this plan" until the configuration has a new revision, as UPGRADING.md
 # tells operators; the round trip does the same.
-if [[ "$rollback" == true ]] && grep -q '^Added in ' "$output/post-upgrade.log"; then
+# The embermend profile's hand edit of the grant changes them the same way.
+if [[ "$rollback" == true ]] && { grep -q '^Added in ' "$output/post-upgrade.log" || [[ "$profile" == embermend ]]; }; then
   revision=$(jq -r '.configurationRevision // "1"' "$config")
   jq --arg revision "$revision-rollback" '.configurationRevision=$revision' "$config" > "$config.next" && mv -- "$config.next" "$config"
-  step "post-upgrade changed the configuration: configurationRevision $revision -> $revision-rollback before the rollback"
+  step "the configuration changed after the install: configurationRevision $revision -> $revision-rollback before the rollback"
 fi
 if [[ "$rollback" == true ]]; then
   run "$old" rollback --release "$from" --yes
