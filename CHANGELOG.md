@@ -113,6 +113,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Hive Registry 1.6.1 (image `hive-registry` 2.0.15) carries the Registry fix listed below to
+  installations: a product's `consolePath`, `browserPrefix` and capability paths may not start
+  with `//` or `/\`.
+
 - The HiveSkills registry's own Oathweave client for the Magnus executor routes, for a release
   whose Magnus is later than 3.6.0 (server and fleet gateway) and whose HiveSkills is later than
   1.11.1. Fresh setup with `skillsDeployment` and HiveSkills on the Oathweave host declares the
