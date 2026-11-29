@@ -32,4 +32,5 @@ if crossing "$temporary/from.json" 2>/dev/null; then fail 'A missing manifest wa
 # 3.18.0 moves only Magnus, which has no storage format change.
 [[ -z $(crossing "$ROOT/releases/3.17.1.json" "$ROOT/releases/3.18.0.json") ]] || fail '3.18.0 from 3.17.1 should cross no format'
 [[ -z $(crossing "$ROOT/releases/3.18.0.json" "$ROOT/releases/3.18.1.json") ]] || fail '3.18.1 from 3.18.0 should cross no format'
+[[ -z $(crossing "$ROOT/releases/3.18.1.json" "$ROOT/releases/3.18.2.json") ]] || fail '3.18.2 from 3.18.1 should cross no format'
 printf 'Passed: rollback crossings of synthetic and signed releases.\n'

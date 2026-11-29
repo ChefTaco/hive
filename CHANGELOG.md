@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [3.18.2] - 2026-11-29
+
+A controller release: every product pin is that of 3.18.1. `hive.sh skills-executor
+migrate|status|rollback` moves an existing installation's HiveSkills Magnus executor from the static
+bearer to its Oathweave client, with a suite-managed or an external Magnus. Nothing changes on
+upgrade; the static bearer keeps working until you run it. No migration. Read `UPGRADING.md`,
+"Suite 3.18.2", and "HiveSkills's Magnus executor through Oathweave".
+
 ### Added
 
 - `hive.sh skills-executor migrate|status|rollback` moves an existing installation's HiveSkills
