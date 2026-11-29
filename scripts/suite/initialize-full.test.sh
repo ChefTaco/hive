@@ -505,7 +505,21 @@ remove_step() { # ACTION REQUEST
 }
 magnus_request=$(source "$ROOT/scripts/suite/add-product.sh"; hive_add_catalog | jq -c '.magnus|{product:"magnus",components,browserClient,runtime,removal:"pre-remove-magnus-example"}')
 before_oathweave=$(cat "$install_config/oathweave.env")
+# Cindertrace's Magnus inventory, as install and upgrade configure it (security-inventory.sh).
+printf "MAGNUS_INVENTORY_URL='https://magnus:4000/api/v1/security-integration/inventory'\nMAGNUS_INVENTORY_TOKEN='%s'\n" "$(printf 'e%.0s' {1..64})" >> "$install_config/cindertrace.env"
+jq --arg path "$install_config/cindertrace.env" --arg sha "$(sha256sum "$install_config/cindertrace.env" | cut -d ' ' -f1)" '.files[$path]=$sha' "$install_config/.initializer/receipt.json" > "$temporary/receipt.next" && mv "$temporary/receipt.next" "$install_config/.initializer/receipt.json"
+cp "$install_config/cindertrace.env" "$temporary/cindertrace-before.env"
+# The HiveSkills registry's executor client secret, as fresh setup writes it beside HiveSkills.
+printf '%s\n' "$(printf 'f%.0s' {1..64})" > "$install_config/hiveskills/skills-executor-client-secret"; chmod 600 "$install_config/hiveskills/skills-executor-client-secret"
+# Without Hive's own bearer the inventory settings were made by hand, and remove keeps them.
 remove_step remove-product-configure "$magnus_request" > "$temporary/remove-configure.json" || fail 'remove could not take Magnus out of a fresh installation'
+grep -q '^MAGNUS_INVENTORY_TOKEN=' "$install_config/cindertrace.env" || fail 'remove deleted inventory settings made by hand'
+[[ ! -e "$install_config/hiveskills/skills-executor-client-secret" ]] && cmp -s "$install_config/.removals/magnus/pre-remove-magnus-example/skills-executor-client-secret.before" <(printf '%s\n' "$(printf 'f%.0s' {1..64})") || fail 'remove kept the HiveSkills executor client secret, or kept no copy of it'
+# With the bearer Hive generated, they go with Magnus (a repeat of the same removal step).
+install -d -m 700 "$install_config/.credentials"; printf '%s\n' "$(printf 'e%.0s' {1..64})" > "$install_config/.credentials/cindertrace-magnus-inventory"; chmod 600 "$install_config/.credentials/cindertrace-magnus-inventory"
+remove_step remove-product-configure "$magnus_request" > "$temporary/remove-configure.json" || fail 'The repeated removal step failed'
+! grep -q '^MAGNUS_INVENTORY_' "$install_config/cindertrace.env" && grep -q '^SECURITY_DISPATCH_ENABLED=false$' "$install_config/cindertrace.env" || fail 'Cindertrace kept its inventory of the removed Magnus, or lost another setting'
+cmp -s "$(compgen -G "$install_config/.removals/magnus/pre-remove-magnus-example/cindertrace.env.before")" "$temporary/cindertrace-before.env" || fail 'remove kept no copy of cindertrace.env'
 sed -n 's/^IAM_BROWSER_CLIENT_POLICIES=//p' "$install_config/oathweave.env" | tr -d "'" | jq -e '.["hivexui-magnus"]==null and .["hivexui-chattermost"]!=null' >/dev/null || fail 'The Magnus browser policy stayed'
 ! rg -q '^IAM_MACHINE_CLIENT_|magnus-hivemem' "$install_config/oathweave.env" && ! rg -q '^HIVEMEM_OATHWEAVE_SERVICES_JSON=' "$install_config/hivemem.env" || fail 'Magnus left its HiveMem service identity'
 ! rg -q '^MAGNUS_' "$install_config/ingress.env" && jq -e '.products.magnus==null and .identity.clients.magnus==null and .products.chattermost!=null' "$install_config/runtime.json" >/dev/null || fail 'Magnus is still routed or in the console'

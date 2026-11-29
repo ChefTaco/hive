@@ -161,6 +161,7 @@ hive_memory_identity_relink() {
   declare -gA hive_identity_staged=()
   hive_memory_identity_relink_files "$@"
   hive_emberpath_issuer_files "$@"
+  hive_embermend_grant_stage "$1" "$(jq -r '.embermendJobsRecover==true' <<< "$input")"
   (( ${#hive_identity_staged[@]} == 0 )) || hive_identity_commit "$1" "$journal"
 }
 # Emberpath 2.12.0 and later read Oathweave's native issuer names for the security exporter from
@@ -196,6 +197,104 @@ hive_emberpath_issuer_files() {
     fi
     hive_identity_env_unset_stage "$file" HIVE_ROUTER_IAM_ISSUER
   done < <(jq -r '.services.emberpath.env_file[]? | if type=="string" then . else .path end' "$candidate")
+}
+# The operator's Embermend grant for the Embermend that runs next. Embermend 0.7.0 adds the
+# operator-only permission jobs:recover (embermendJobsRecover, from the signed manifest), and an
+# earlier Embermend refuses at startup a grant naming a permission it does not know. Only a grant
+# exactly as fresh setup or admin-access writes it changes: kind operator, the reviewed
+# permissions, and this installation's scope with no applications or targets. Anything else was
+# written by hand and is kept.
+hive_embermend_grant_env_files() { # DEFINITION
+  jq -r '[.services.embermend, .services["embermend-worker"]]|map(select(.!=null))|.[].env_file[]? | if type=="string" then . else .path end' "$1" | sort -u
+}
+hive_embermend_grant_aligned() { # GRANTS WANT: the grants with the reviewed operator grant aligned
+  jq -c --argjson want "$2" --arg installation "$installation" '
+    ["read","evidence","assess","prepare","propose","publish-explanation","ingest","policy"] as $earlier |
+    ($earlier+["jobs:recover"]) as $widened |
+    {installationId:$installation,applicationIds:[],targetIds:[]} as $scope |
+    map(if type=="object" and .kind=="operator" and .scope==$scope and ((keys|sort)==["kind","permissions","scope","subject"]) then
+          (if $want and .permissions==$earlier then .permissions=$widened
+           elif ($want|not) and .permissions==$widened then .permissions=$earlier else . end)
+        else . end)' <<< "$1"
+}
+# Stages the aligned grants of each Embermend environment file (hive_identity_commit moves them into
+# place and pins them), after the pre-change backup.
+hive_embermend_grant_stage() { # DEFINITION WANT
+  local definition=$1 want=$2 file source current next checked=false
+  jq -e '.placements.embermend!=null' <<< "$input" >/dev/null || return 0
+  while IFS= read -r file; do
+    [[ -n "$file" && -f "$file" && ! -L "$file" ]] || continue
+    source=${hive_identity_staged[$file]:-$file}
+    current=$(hive_identity_env_get "$source" EMBERMEND_IDENTITY_GRANTS)
+    [[ -n "$current" ]] || continue
+    jq -e 'type=="array"' <<< "$current" >/dev/null 2>&1 || die "EMBERMEND_IDENTITY_GRANTS in $file is not a JSON array; fix it by hand first"
+    next=$(hive_embermend_grant_aligned "$current" "$want")
+    [[ "$next" != "$(jq -c . <<< "$current")" ]] || continue
+    if [[ "$checked" != true ]]; then assert_deployment_inputs "$definition"; checked=true; fi
+    hive_identity_env_stage "$file" EMBERMEND_IDENTITY_GRANTS "$next"
+    printf 'Embermend grants: the operator grant in %s %s jobs:recover\n' "$file" "$([[ "$want" == true ]] && printf 'now includes' || printf 'no longer includes')" >&2
+  done < <(hive_embermend_grant_env_files "$definition")
+}
+# Before a rollback activates: the grants the target Embermend reads, staged, journaled, moved and
+# pinned as an upgrade's identity change is (a rerun finishes exactly this change).
+hive_embermend_grant_rollback() { # CANDIDATE
+  local journal="$directory/memory-identity.$plan.json"
+  [[ ! -L "$journal" ]] || die 'Unsafe memory identity journal'
+  [[ ! -f "$journal" ]] || hive_identity_resume "$1" "$journal"
+  declare -gA hive_identity_staged=()
+  hive_embermend_grant_stage "$1" "$(jq -r '.embermendJobsRecover==true' <<< "$input")"
+  (( ${#hive_identity_staged[@]} == 0 )) || hive_identity_commit "$1" "$journal"
+}
+# Before anything stops for a rollback to an Embermend without jobs:recover: a grant that would
+# still name it after alignment (one written by hand) would stop that Embermend from starting.
+hive_embermend_grant_rollback_check() { # DEFINITION
+  local file current left
+  jq -e '.placements.embermend!=null and .embermendJobsRecover!=true' <<< "$input" >/dev/null || return 0
+  while IFS= read -r file; do
+    [[ -n "$file" && -f "$file" && ! -L "$file" ]] || continue
+    current=$(hive_identity_env_get "$file" EMBERMEND_IDENTITY_GRANTS)
+    [[ -n "$current" ]] && jq -e 'type=="array"' <<< "$current" >/dev/null 2>&1 || continue
+    left=$(hive_embermend_grant_aligned "$current" false | jq -r '[.[]|select(type=="object" and (.permissions|type=="array") and (.permissions|index("jobs:recover")!=null))|.subject]|join(", ")')
+    [[ -z "$left" ]] || die "The target release's Embermend refuses the jobs:recover permission, which the grant of $left in $file still names (changed by hand, so Hive does not narrow it). Remove jobs:recover from that grant, then repeat the rollback; nothing was stopped"
+  done < <(hive_embermend_grant_env_files "$1")
+}
+# A restore of an archive whose release pins an Embermend without jobs:recover: the reviewed
+# grant is narrowed first, so the configuration matches the archive's again and that Embermend can
+# start. When the configuration still differs, every file is put back and restore refuses as before.
+hive_embermend_grant_restore() { # ARCHIVED_RELEASE_VERSION
+  local release=$1 manifest want file current next saved="$directory/restore-grants.$plan" changed=()
+  jq -e '.placements.embermend!=null' <<< "$input" >/dev/null || return 0
+  [[ -f "$directory/compose.json" ]] || return 0
+  manifest="$directory/releases/$release/manifest"
+  [[ "$release" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && -f "$manifest" && ! -L "$manifest" ]] || return 0
+  want=$(jq -r '(.components.embermend.version // "") as $v | ($v|test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (($v|split(".")|map(tonumber)) >= [0,7,0])' "$manifest")
+  [[ "$want" == false ]] || return 0
+  [[ ! -e "$saved" && ! -L "$saved" ]] || die "An interrupted grant alignment left $saved; put its files back by hand, then repeat the restore"
+  while IFS= read -r file; do
+    [[ -n "$file" && -f "$file" && ! -L "$file" ]] || continue
+    current=$(hive_identity_env_get "$file" EMBERMEND_IDENTITY_GRANTS)
+    [[ -n "$current" ]] && jq -e 'type=="array"' <<< "$current" >/dev/null 2>&1 || continue
+    next=$(hive_embermend_grant_aligned "$current" false)
+    [[ "$next" != "$(jq -c . <<< "$current")" ]] || continue
+    install -d -m 700 -- "$saved"
+    cp -p -- "$file" "$saved/$(printf '%s' "$file" | sha256sum | cut -d ' ' -f1)"
+    declare -gA hive_identity_staged=(); hive_identity_env_stage "$file" EMBERMEND_IDENTITY_GRANTS "$next"
+    mv -T -- "$file.memory-identity-staged" "$file"
+    changed+=("$file")
+  done < <(hive_embermend_grant_env_files "$directory/compose.json")
+  (( ${#changed[@]} )) || return 0
+  # The initializer's record follows, as the archive's records the narrowed grant.
+  local receipt="$directory/config/.initializer/receipt.json"
+  if [[ -f "$receipt" && ! -L "$receipt" ]]; then cp -p -- "$receipt" "$saved/receipt.json"; fi
+  for file in "${changed[@]}"; do hive_identity_receipt_update "$file"; done
+  if [[ $(tree_digest "$directory/config") != "$(jq -er .configSHA256 "$backup/receipt.json")" ]]; then
+    for file in "${changed[@]}"; do mv -T -- "$saved/$(printf '%s' "$file" | sha256sum | cut -d ' ' -f1)" "$file"; done
+    if [[ -f "$saved/receipt.json" ]]; then mv -T -- "$saved/receipt.json" "$receipt"; fi
+    rmdir -- "$saved"
+    return 0
+  fi
+  for file in "${changed[@]}"; do printf 'Embermend grants: the operator grant in %s no longer includes jobs:recover, as release %s expects\n' "$file" "$release" >&2; done
+  rm -rf -- "${saved:?}"
 }
 # Every fallible step, token issuance included, ran while only staged files changed. The journal
 # records the pinned digest before and the digest with the staged files in place (computed before

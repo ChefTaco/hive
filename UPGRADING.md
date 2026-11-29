@@ -28,6 +28,31 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Embermend `jobs:recover` (a release pinning Embermend 0.7.0 or later)
+
+The upgrade gives the operator's Embermend grant `jobs:recover` when the grant is exactly the one
+fresh setup or `admin-access` wrote (kind operator, the reviewed permissions, this installation's
+scope with no applications or targets). It does so after the pre-upgrade backup, with the other
+configuration changes of the upgrade's migration step, so that backup still holds the grant the
+earlier Embermend reads. Then run `post-upgrade` (or `./hive.sh console-clients add`): it widens
+the `hivexui-embermend` browser policy and adds `embermend:jobs:recover` to the `SUITE_ADMIN` role
+in Oathweave. Sign out of the console and in again to use it. A grant or policy you changed by hand
+is kept and named; add the permission there yourself if you want it.
+
+Embermend 0.6.1 refuses at startup a grant naming a permission it does not know. A rollback to a
+release pinning it takes `jobs:recover` out of the reviewed grant before it starts that Embermend,
+and refuses before anything stops while a grant you wrote by hand still names it (remove it there
+first). A restore of an archive of such a release does the same before it compares the
+configuration with the archive's.
+
+## Cindertrace's Magnus inventory (next release)
+
+Upgrading an installation that runs Cindertrace and Magnus configures Cindertrace's Magnus inventory
+and recreates both; nothing to do. With an external Magnus, the upgrade prints where the new
+`SECURITY_INVENTORY_TOKEN_SHA256` entry is: add it to that Magnus's environment and restart it, or
+Cindertrace reports its inventory sync as failing. If you set up the inventory by hand before, it is
+kept. See [Cindertrace's Magnus inventory](deployment/FULL.md#cindertraces-magnus-inventory).
+
 ## Adding and removing products (next release)
 
 `hive.sh add` now also adds `magnus` (with `--agent-port PORT` for the host agent port),

@@ -18,6 +18,9 @@ const ID_PRODUCTS = new Set(['magnus', 'emberpath', 'hivemem', 'hiveskills', 'ci
 export const EMBERMEND_ADMIN_PERMISSIONS = Object.freeze([
   'read', 'evidence', 'assess', 'prepare', 'propose', 'publish-explanation', 'ingest', 'policy',
 ]);
+// Embermend 0.7.0 and later (embermendJobsRecover): the operator may also reconcile a job whose
+// outcome is unknown, without the wider recover.
+export const EMBERMEND_JOBS_RECOVER = 'jobs:recover';
 const TEXT = /^[^\u0000-\u001f\u007f]+$/u;
 const USERNAME = /^[A-Za-z0-9_.-]{1,64}$/;
 const EMBERPATH_USERNAME = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
@@ -144,7 +147,8 @@ function grants(raw) {
 /** Native receipts are normalized by the privileged owner after verifying product-owned evidence.
  * This pure function cannot establish ownership itself and never provisions an account or token. */
 export function planAdminAccess(request, { preview = false } = {}) {
-  need(exact(request, ['identity', 'installation', 'localIds', 'environments', 'components', 'nativeReceipts']));
+  need(exact(request, ['identity', 'installation', 'localIds', 'environments', 'components', 'nativeReceipts', 'embermendJobsRecover']));
+  need(request.embermendJobsRecover === undefined || typeof request.embermendJobsRecover === 'boolean');
   const identity = validateIdentity(request.identity);
   need(typeof request.installation === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(request.installation));
   need(Array.isArray(request.components) && request.components.length > 0 && request.components.length <= COMPONENTS.size
@@ -235,11 +239,19 @@ export function planAdminAccess(request, { preview = false } = {}) {
         }
       }
     } else {
-      const entry = { subject: identity.subject, kind: 'operator', permissions: [...EMBERMEND_ADMIN_PERMISSIONS],
-        scope: { installationId: request.installation, applicationIds: [], targetIds: [] } };
+      const scope = { installationId: request.installation, applicationIds: [], targetIds: [] };
+      const earlier = { subject: identity.subject, kind: 'operator', permissions: [...EMBERMEND_ADMIN_PERMISSIONS], scope };
+      const widened = { ...earlier, permissions: [...EMBERMEND_ADMIN_PERMISSIONS, EMBERMEND_JOBS_RECOVER] };
+      const entry = request.embermendJobsRecover === true ? widened : earlier;
       const existing = rows.find(row => row.subject === identity.subject);
-      need(!existing || same(existing, entry), 'ADMIN_ACCESS_EXISTING_POLICY_CONFLICT');
+      // Either reviewed grant is this setup's own, so a repeat after an upgrade or a rollback is no
+      // conflict: it becomes the one this release's Embermend reads (an earlier Embermend refuses a
+      // grant naming jobs:recover). Anything else is the operator's.
+      need(!existing || same(existing, earlier) || same(existing, widened), 'ADMIN_ACCESS_EXISTING_POLICY_CONFLICT');
       if (!existing) set(component, 'EMBERMEND_IDENTITY_GRANTS', append(environments[component].EMBERMEND_IDENTITY_GRANTS, entry));
+      else if (!same(existing, entry)) {
+        set(component, 'EMBERMEND_IDENTITY_GRANTS', JSON.stringify(rows.map(row => row === existing ? entry : row)));
+      }
     }
   }
   return { environments, changes, nativeProvisioningVerified: !preview };
