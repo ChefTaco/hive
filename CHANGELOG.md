@@ -15,6 +15,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- The pre-push hook also skips commits the push target already has when the remote branch
+  exists, so a branch rebased onto, or merged with, a main that holds an already-published
+  flagged commit can be pushed. New commits in the push are still checked. Repository tooling
+  only; nothing to do when upgrading.
 - `hive.sh add chattermost` generates the operator's ChatterMost account ID with 26 characters, as
   fresh setup does. It generated 64, which ChatterMost refuses (`ADMIN_INITIAL_ID`), so the added
   ChatterMost did not start. See `UPGRADING.md`, "Adding and removing products".
