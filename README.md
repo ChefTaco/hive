@@ -165,11 +165,16 @@ HiveXUI browser clients.
   that runs Magnus from before 3.8.0, for every installation moving from before 3.14.0 to 3.14.0
   or later (Emberpath 2.6.0's data format), and for an installation with a suite-managed Magnus
   (the full profile) moving from before 3.14.2 to 3.14.2 or later (Magnus migration
-  `20261124190000_ardent_agent_operation_definition_kind`). [UPGRADING](UPGRADING.md) lists each
-  case. Code-only rollback across the 3.0.0 PostgreSQL collation change is refused; recovery uses
+  `20261124190000_ardent_agent_operation_definition_kind`) or from before 3.15.2 to 3.15.2 or
+  later, and for every installation moving from before 3.15.0 to 3.15.0 or later (Oathweave's and
+  HiveSkills' data formats) or from before 3.17.0 to 3.17.1 or later (HiveSkills 1.12.0's data
+  format). [UPGRADING](UPGRADING.md) lists each case. Code-only rollback across the 3.0.0 PostgreSQL collation change is refused; recovery uses
   the original-state backup and write reconciliation.
-- **Magnus node keys.** Releases from 3.9.0 pin Magnus 3, which accepts node keys only. An
-  installation that runs Magnus reaches them from 3.8.1, after every Magnus node has its key.
+- **Magnus node keys.** Releases from 3.9.0 pin Magnus 3 or later, which accept node keys only.
+  An installation that runs Magnus reaches them from 3.8.1, after every Magnus node has its key.
+- **Magnus 4.** Releases from 3.18.0 pin Magnus 4.0.0, which upgrades only from Magnus 3.7.0: an
+  installation that runs Magnus moves to 3.18.0 from 3.17.1. 3.17.0 is withdrawn; see
+  [Magnus 4.0.0](UPGRADING.md#magnus-400-from-3180).
 - **Backups and rehearsals.** Each upgrade keeps a backup and a restore rehearsal. `./hive.sh
   backups list|prune` reviews and removes old pairs, `./hive.sh backups schedule enable` prunes
   them daily, and only the newest passed rehearsal keeps its full

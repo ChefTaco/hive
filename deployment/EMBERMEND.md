@@ -1,7 +1,7 @@
 # Embermend integration
 
-Embermend is an optional product of the signed suite releases from 3.2.0; releases 3.12.9 and
-later pin Embermend 0.3.4.
+Embermend is an optional product of the signed suite releases from 3.2.0; releases 3.12.9 to
+3.14.3 pin Embermend 0.3.4, 3.15.0 to 3.16.0 pin 0.6.1, and 3.17.0 and later pin 0.7.0.
 Existing release profiles do not select it. The
 API and durable worker use the same exact image; PostgreSQL 18 is private.
 Selecting it requires a reviewed Magnus release declaring `embermendProtocol: 1`

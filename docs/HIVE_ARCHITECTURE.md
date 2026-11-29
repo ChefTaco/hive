@@ -138,8 +138,8 @@ Magnus host agents, Hermes and Ardent profiles, and native clients run on hosts 
 The controller enrolls them with explicit consent:
 
 - `magnus-agent install` installs the release's verified Magnus agent package and binds the
-  agent's own node key with a one-time enrollment token; the Magnus 3 releases pin accept node
-  keys only. On an installer-owned single-host installation, `magnus-agent enroll` then reviews
+  agent's own node key with a one-time enrollment token; the Magnus 3 and 4 releases pin accept
+  node keys only. On an installer-owned single-host installation, `magnus-agent enroll` then reviews
   and enables full node capabilities. See
   [Magnus host agents](../deployment/FULL.md#magnus-host-agents).
 - `ardent setup` creates an Ardent assistant through Magnus (**New Agent**) on the enrolled host
