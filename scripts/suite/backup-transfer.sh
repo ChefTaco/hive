@@ -118,7 +118,7 @@ hive_backups_export() ( # ARCHIVE
     target=$remote
     # The remote commands are fixed apart from the checked paths and file names; every file
     # travels on stdin.
-    ssh "${hive_backup_ssh_options[@]}" -- "$target" "umask 077 && test ! -e '$path' && test ! -e '$partial' && mkdir -p -- '${path%/*}' && mkdir -m 700 -- '$partial'" < /dev/null ||
+    ssh "${hive_backup_ssh_options[@]}" -- "$target" "umask 077 && test ! -e '$path' && test ! -e '$partial' && mkdir -p -- '${path%/*}' && mkdir -m 700 -- '$partial' && printf '%s\n' '$HIVE_ID' > '$partial/.hive-export-owner'" < /dev/null ||
       hive_die "$partial could not be created on $target (or it or $path exists); nothing was exported"
     made=true
     for file in "$work"/*; do
@@ -129,6 +129,8 @@ hive_backups_export() ( # ARCHIVE
     # mkdir fails when the path exists, so nothing another process placed there is written into.
     mkdir -m 700 -- "$partial" || hive_die "$partial could not be created (or it exists); nothing was exported"
     made=true
+    # Which installation this partial copy belongs to: only its own stale partial copies are removed later.
+    printf '%s\n' "$HIVE_ID" > "$partial/.hive-export-owner"
     for file in "$work"/*; do install -m 600 -- "$file" "$partial/${file##*/}"; done
     actual=$(cd -- "$partial" && sha256sum -- * | LC_ALL=C sort -k2) || actual=''
   fi
@@ -136,7 +138,7 @@ hive_backups_export() ( # ARCHIVE
   # this controller made, the manifest included.
   [[ -n "$actual" && "$actual" == "$expected" ]] || hive_die "The copy in ${remote:+$remote:}$partial did not read back as written and was removed; check the destination and export again"
   if [[ -n "$remote" ]]; then
-    if ! ssh "${hive_backup_ssh_options[@]}" -- "$target" "test ! -e '$path' && mv -T -- '$partial' '$path'" < /dev/null; then
+    if ! ssh "${hive_backup_ssh_options[@]}" -- "$target" "test ! -e '$path' && rm -f -- '$partial/.hive-export-owner' && mv -T -- '$partial' '$path'" < /dev/null; then
       # SSH can fail after the rename ran. A finished copy that reads back as sent, with no partial
       # left, is this export; anything else is not claimed either way.
       actual=$(ssh "${hive_backup_ssh_options[@]}" -- "$target" "test ! -e '$partial' && cd -- '$path' && sha256sum -- $names" < /dev/null | LC_ALL=C sort -k2) || actual=''
@@ -151,16 +153,22 @@ hive_backups_export() ( # ARCHIVE
       fi
     fi
   else
-    { [[ ! -e "$path" && ! -L "$path" ]] && mv -T --no-clobber -- "$partial" "$path" && [[ ! -e "$partial" ]]; } || hive_die "The verified copy could not be renamed to $path (does it exist?); it was removed"
+    { [[ ! -e "$path" && ! -L "$path" ]] && rm -f -- "$partial/.hive-export-owner" && mv -T --no-clobber -- "$partial" "$path" && [[ ! -e "$partial" ]]; } || hive_die "The verified copy could not be renamed to $path (does it exist?); it was removed"
   fi
   made=false
   # Partial copies of this installation older than a day are what an interrupted export left: no
-  # export runs that long, so none is still being written. Removed by a fixed command; others stay.
-  local stale="-maxdepth 1 -type d -name 'hive-backup-$HIVE_ID-*.partial' -mmin +1440"
+  # export runs that long, so none is still being written. Each carries its installation's ID in
+  # .hive-export-owner, so an installation whose ID starts with this one's keeps its own.
+  # Removed by a fixed command; others stay.
+  local parent=${path%/*} owner=$HIVE_ID
   if [[ -n "$remote" ]]; then
-    ssh "${hive_backup_ssh_options[@]}" -- "$target" "find '${path%/*}' $stale -print -exec rm -rf -- {} +" < /dev/null > "$work/stale" || printf 'Hive: stale partial copies on %s could not be checked\n' "$target" >&2
+    ssh "${hive_backup_ssh_options[@]}" -- "$target" "for d in '$parent'/hive-backup-'$owner'-*.partial; do test -d \"\$d\" && test ! -L \"\$d\" && test \"\$(cat -- \"\$d/.hive-export-owner\" 2>/dev/null)\" = '$owner' && test -n \"\$(find \"\$d\" -maxdepth 0 -mmin +1440)\" && rm -rf -- \"\$d\" && printf '%s\\n' \"\$d\"; done; true" < /dev/null > "$work/stale" || printf 'Hive: stale partial copies on %s could not be checked\n' "$target" >&2
   else
-    find "${path%/*}" -maxdepth 1 -type d -name "hive-backup-$HIVE_ID-*.partial" -mmin +1440 -print -exec rm -rf -- {} + > "$work/stale" || printf 'Hive: stale partial copies could not be checked\n' >&2
+    local candidate
+    for candidate in "$parent"/hive-backup-"$owner"-*.partial; do
+      [[ -d "$candidate" && ! -L "$candidate" && -f "$candidate/.hive-export-owner" && $(cat -- "$candidate/.hive-export-owner") == "$owner" && -n $(find "$candidate" -maxdepth 0 -mmin +1440) ]] || continue
+      rm -rf -- "${candidate:?}" && printf '%s\n' "$candidate" >> "$work/stale"
+    done
   fi
   if [[ -s "$work/stale" ]]; then printf 'Hive: removed stale partial copies: %s\n' "$(tr '\n' ' ' < "$work/stale")" >&2; fi
   record=$(hive_backup_exports_file)

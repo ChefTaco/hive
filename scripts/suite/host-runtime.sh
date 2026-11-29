@@ -133,8 +133,15 @@ phase() { jq -r '.phase // "none"' "$transaction" 2>/dev/null || printf 'none\n'
 # A complete transaction, or one aborted before it changed anything, lets the next plan start.
 closed() { [[ $(phase) == complete || $(phase) == aborted ]]; }
 record() {
-  jq -n --arg plan "$plan" --arg phase "$1" --arg version "$version" --arg operation "$(jq -r '.operation' <<< "$input")" \
-    '{schema:1,plan:$plan,phase:$phase,version:$version,operation:$operation}' | atomic_json "$transaction"
+  local taken=null
+  # The pre-change archive an open transaction of this plan took stays named through its phases,
+  # so that a rerun after a hold continues from it (transaction-archive) instead of archiving what
+  # the first attempt already changed.
+  if [[ -f "$transaction" ]] && ! closed; then
+    taken=$(jq -c --arg plan "$plan" 'if .plan==$plan and (.archive|type)=="string" then .archive else null end' "$transaction" 2>/dev/null) || taken=null
+  fi
+  jq -n --arg plan "$plan" --arg phase "$1" --arg version "$version" --arg operation "$(jq -r '.operation' <<< "$input")" --argjson archive "${taken:-null}" \
+    '{schema:1,plan:$plan,phase:$phase,version:$version,operation:$operation}+(if $archive then {archive:$archive} else {} end)' | atomic_json "$transaction"
 }
 # What a plan leaves on this host that an abort must not close over: its data initialization
 # receipt, its staged native agent files and an activation receipt. Plans are content digests, so a
@@ -354,6 +361,12 @@ case "$action" in
       jq --argjson earlier "$earlier" '.earlierPlanFiles=$earlier' "$transaction" | atomic_json "$transaction"
     fi
     ;;
+  transaction-archive)
+    # The pre-change archive the open transaction of this plan and operation took, if any.
+    if [[ -f "$transaction" ]] && ! closed && jq -e --arg plan "$plan" --arg operation "$(jq -r .operation <<< "$input")" '.plan==$plan and .operation==$operation' "$transaction" >/dev/null 2>&1; then
+      jq -r '.archive // empty' "$transaction"
+    fi
+    ;;
   compatibility)
     assert_transaction
     [[ $(phase) != migration-started ]] || die 'A previous migration needs recovery'
@@ -474,6 +487,7 @@ case "$action" in
     verify_archive
     [[ ! -d "$native_capture" ]] || rm -rf -- "$native_capture"
     record backed-up
+    jq --arg archive "$archive" '.archive=$archive' "$transaction" | atomic_json "$transaction"
     ;;
   # The default backup: every store is captured while the suite serves (snapshot-host.sh).
   snapshot) snapshot_online;;
@@ -759,6 +773,9 @@ case "$action" in
       [[ ! -f "$directory/$file" ]] || cp -- "$directory/$file" "$directory/pre-restore-$plan.$file"
       [[ ! -f "$restored/$file" ]] || mv -T -- "$restored/$file" "$directory/$file"
     done
+    # An archive taken after the grant changed holds it widened: the restored release still needs it
+    # narrow before it starts (resume-current).
+    if declare -F hive_embermend_grant_restore >/dev/null; then hive_embermend_grant_restore "$(jq -r '.release.version // empty' "$backup/receipt.json")" after; fi
     record restored
     ;;
   adopt-check)

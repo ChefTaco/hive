@@ -46,6 +46,36 @@ done
 if host abort "$(id 99)" stage; then fail 'Another plan aborted this transaction'; fi
 [[ $(phase) == prepared ]] || fail 'A refused abort changed the transaction'
 
+# The pre-change archive an open transaction took stays named through its later phases, so a rerun
+# after a hold continues from it; another plan, operation or a closed transaction names none.
+cp "$directory/transaction.json" "$temporary/transaction.before"
+jq '.archive="pre-upgrade-20261128000000-0123abcd"' "$directory/transaction.json" > "$temporary/next" && mv "$temporary/next" "$directory/transaction.json"
+host hold "$(id "$plan")" || { cat "$temporary/host.log" >&2; fail 'hold failed'; }
+jq -e '.phase=="recovery-required" and .archive=="pre-upgrade-20261128000000-0123abcd"' "$directory/transaction.json" >/dev/null || fail 'A later phase lost the archive'
+host transaction-archive "$(id "$plan")" && [[ $(tail -n 1 "$temporary/host.log") == pre-upgrade-20261128000000-0123abcd ]] || fail 'The open transaction does not name its archive'
+host transaction-archive "$(id 98)" && [[ ! -s "$temporary/host.log" ]] || fail 'Another plan was given the archive'
+host transaction-archive "$(id "$plan")" '' rollback && [[ ! -s "$temporary/host.log" ]] || fail 'Another operation was given the archive'
+(
+  source "$ROOT/scripts/suite/lifecycle.sh"
+  hive_die() { printf 'Hive: %s\n' "$*" >&2; exit 1; }
+  printf '{"hosts":{"control":{"target":"local","directory":"/opt/hive"}}}\n' > "$temporary/config.json"
+  HIVE_CONFIG=$temporary/config.json HIVE_ARCHIVE='' HIVE_ROOT=$ROOT
+  for stub in hive_registry_provision hive_memory_credential_provision hive_audit_collection_provision hive_security_inventory_provision hive_registry_refresh_ingress hive_doctor hive_stage hive_native_begin_all hive_registry_begin hive_registry_complete hive_checklist_report hive_install_summary hive_initialize; do eval "$stub() { :; }"; done
+  hive_all() { printf '%s %s\n' "$1" "$HIVE_ARCHIVE" >> "$temporary/calls"; }
+  hive_transaction_archive() { printf 'pre-upgrade-20261128000000-0123abcd\n'; }
+  : > "$temporary/calls"; (HIVE_OPERATION=upgrade hive_lifecycle upgrade) > /dev/null 2>&1 || exit 1
+  grep -qx 'backup pre-upgrade-20261128000000-0123abcd' "$temporary/calls" || exit 2
+  # Nothing to continue: a new archive.
+  hive_transaction_archive() { :; }
+  : > "$temporary/calls"; (HIVE_OPERATION=upgrade hive_lifecycle upgrade) > /dev/null 2>&1 || exit 3
+  grep -Eqx 'backup pre-upgrade-[0-9]{14}-[0-9a-f]{8}' "$temporary/calls" && ! grep -qx 'backup pre-upgrade-20261128000000-0123abcd' "$temporary/calls" || exit 4
+  # An archive of another operation is not continued.
+  hive_transaction_archive() { printf 'pre-rollback-20261128000000-0123abcd\n'; }
+  : > "$temporary/calls"; (HIVE_OPERATION=upgrade hive_lifecycle upgrade) > /dev/null 2>&1 || exit 5
+  ! grep -q 'pre-rollback' "$temporary/calls" || exit 6
+) || fail "A rerun after a hold did not continue from its first archive (status $?)"
+cp "$temporary/transaction.before" "$directory/transaction.json"
+
 # Anything that changed the host keeps the transaction open for recovery.
 touch "$directory/bootstrap.$(id "$plan").json"
 if host abort "$(id "$plan")" stage; then fail 'A plan that initialized data aborted'; fi

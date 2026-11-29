@@ -159,10 +159,15 @@ snapshot() { find "$cfg" -type f ! -name '*.lock' -print0 | sort -z | xargs -0 s
 before=$(snapshot)
 ( hive_audit_collection_releases() { printf '%s\n' "$released"; }; hive_audit_collection_provision ) > /dev/null 2>&1 || fail 'A repeat failed'
 [[ $(snapshot) == "$before" ]] || fail 'A repeat rewrote a file'
-# A run interrupted after a file moved but before it was recorded: the next run records it.
+# A run interrupted after a file moved but before it was recorded left its pending marker: the next
+# run records exactly those bytes; without the marker a differing record is a hand edit and stays.
+marker() { printf '%s/.initializer/.pending-%s' "$cfg" "$(printf '%s' "$1" | sha256sum | cut -c1-32)"; }
 jq --arg path "$cfg/oathweave.env" '.files[$path]="stale"' "$cfg/.initializer/receipt.json" > "$temporary/receipt" && mv "$temporary/receipt" "$cfg/.initializer/receipt.json"
+( hive_audit_collection_releases() { printf '%s\n' "$released"; }; hive_audit_collection_provision ) > /dev/null 2>&1 || fail 'A run beside a hand edit failed'
+jq -e --arg path "$cfg/oathweave.env" '.files[$path]=="stale"' "$cfg/.initializer/receipt.json" >/dev/null || fail 'A hand edit was recorded'
+sha256sum "$cfg/oathweave.env" | cut -d ' ' -f1 > "$(marker "$cfg/oathweave.env")"
 ( hive_audit_collection_releases() { printf '%s\n' "$released"; }; hive_audit_collection_provision ) > /dev/null 2>&1 || fail 'The rerun after an interruption failed'
-jq -e --arg path "$cfg/oathweave.env" --arg sha "$(sha256sum "$cfg/oathweave.env" | cut -d ' ' -f1)" '.files[$path]==$sha' "$cfg/.initializer/receipt.json" >/dev/null || fail 'A stale record was not refreshed'
+jq -e --arg path "$cfg/oathweave.env" --arg sha "$(sha256sum "$cfg/oathweave.env" | cut -d ' ' -f1)" '.files[$path]==$sha' "$cfg/.initializer/receipt.json" >/dev/null && [[ ! -e "$(marker "$cfg/oathweave.env")" ]] || fail 'The interrupted change was not recorded'
 # A configuration whose Oathweave secrets were rewritten gets the same secrets back.
 secret=$(cat "$cfg/.credentials/cindertrace-audit-hivemem")
 sed -i '/^IAM_MACHINE_CLIENT_SECRETS=/d' "$cfg/oathweave.env"
