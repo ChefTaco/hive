@@ -198,7 +198,8 @@ A renewed console certificate goes in with `./hive.sh tls-refresh --config FILE`
 files at `bootstrap.certificateFile` and `privateKeyFile` like the initializer does, replaces the
 ingress copies, records their digests in the initialization receipt so retries keep working, and
 restarts only the ingress. An installation moved with `migrate-native` uses its own
-`migrate-native tls-refresh`.
+`migrate-native tls-refresh`, which also renews the suite's certificate copies once the native
+files are archived and removed; see [Certificates](MIGRATE_NATIVE.md#certificates).
 
 A product left out at setup joins later with `./hive.sh add PRODUCT --config FILE` (Magnus, its
 fleet gateway, Ardent Project Studio, Embermend, Emberfold, ChatterMost, Cindertrace, and its

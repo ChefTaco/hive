@@ -32,6 +32,34 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Certificate refresh after the native files are retired (from 3.18.1)
+
+For installations moved with `hive.sh migrate-native`. `migrate-native tls-refresh` now also works
+once the native installation's files have been archived and removed. It then renews the suite's
+own copies in `<directory>/config/ingress/native` (see
+[Certificates](deployment/MIGRATE_NATIVE.md#certificates)):
+
+- Keep the native CA directory, `/var/lib/hive-iam-pki`, when you archive the rest. Without it the
+  refresh refuses, because nothing else can renew the identity (4200) leaf.
+- The console certificate renews with `tailscale cert` only when this host's Tailscale issues
+  certificates for its name. Renew any other certificate yourself and replace the copies of every
+  port that serves it.
+- A local script or timer that renewed the copies by hand while `tls-refresh` could not can be
+  retired: schedule `migrate-native tls-refresh` weekly from this release's checkout instead.
+  It restarts the ingress only when something changed. Each run now checks every served
+  certificate and fails when one has under 7 days left, so keep its failures visible to you.
+- While the native files are present, the copies and the restart work as before. Each run now
+  also does three things:
+  - writes `migration/native-tls.json`;
+  - checks the served certificates;
+  - holds `controller.lock`, so it refuses while another controller command or an unfinished
+    suite transaction is in progress.
+- A run that stopped part-way leaves `migration/tls-pending.json`. The next run finishes or undoes
+  it on its own; do not remove the file by hand.
+- Read the `warnings` field of the result (also in the log). A cached Tailscale certificate, a
+  stopped tailscaled or a certificate Hive cannot renew is reported there, without failing the run
+  while every served certificate has more than 7 days left.
+
 ## Magnus 4.0.0 (from 3.18.0)
 
 Magnus 4.0.0 removes what Magnus 3 announced: the server's external IAM mode (`IAM_CORE_URL`,

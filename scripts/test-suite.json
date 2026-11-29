@@ -42,6 +42,7 @@
     {"run": ["bash", "scripts/suite/retention.test.sh"]},
     {"run": ["bash", "scripts/suite/magnus-agent.test.sh"]},
     {"run": ["bash", "scripts/suite/migrate-native.test.sh"]},
+    {"run": ["bash", "scripts/suite/migrate-native-tls.test.sh"]},
     {"run": ["bash", "scripts/suite/initialize.test.sh"]},
     {"run": ["bash", "scripts/suite/initialize-distributed.test.sh"]},
     {"run": ["bash", "scripts/suite/initialize-migrations.test.sh"]},
