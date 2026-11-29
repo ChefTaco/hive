@@ -108,10 +108,15 @@ run "$old" status --release "$from" > /dev/null
 # The embermend profile: the operator grant narrowed by hand, double-quoted and escaped, first in the
 # file. Every other grant and line stays as setup wrote it.
 grant_lines() { local name; for name in embermend embermend-worker; do grep -n '^EMBERMEND_IDENTITY_GRANTS=' "$installation/config/$name.env"; done | sha256sum | cut -d ' ' -f1; }
+if [[ "$profile" == embermend && ! -f "$new/scripts/suite/env-file-host.sh" ]]; then
+  # A controller before 3.17.1 cannot read that form: the round trip keeps the grant as setup wrote it.
+  step "embermend: $to predates the Compose environment reader; the grant stays as setup wrote it"
+  profile=embermend-plain
+fi
 if [[ "$profile" == embermend ]]; then
   for name in embermend embermend-worker; do
     file="$installation/config/$name.env"
-    grants=$(source "$new/scripts/suite/env-file-host.sh" && hive_env_get "$file" EMBERMEND_IDENTITY_GRANTS) || die "The $name grant could not be read"
+    grants=$(source "$ROOT/scripts/suite/env-file-host.sh" && hive_env_get "$file" EMBERMEND_IDENTITY_GRANTS) || die "The $name grant could not be read"
     narrowed=$(jq -cS 'map(if .kind=="operator" then .permissions=["read","evidence","assess"] else . end)' <<< "$grants") || die 'The grant is not JSON'
     { printf 'EMBERMEND_IDENTITY_GRANTS=%s\n' "$(jq -Rr '@json' <<< "$narrowed")"; grep -v '^EMBERMEND_IDENTITY_GRANTS=' "$file"; } > "$file.next"
     chmod --reference="$file" -- "$file.next"; mv -T -- "$file.next" "$file"
