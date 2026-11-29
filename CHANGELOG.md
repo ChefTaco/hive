@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [3.18.1] - 2026-11-29
+
+A controller release: every product pin is that of 3.18.0. `hive.sh migrate-native tls-refresh` works
+on an installation moved with `migrate-native` whose native files were archived and removed, and
+checks every served certificate. No migration; from 3.18.0 nothing else changes. Read
+`UPGRADING.md`, "Suite 3.18.1", and "Certificate refresh after the native files are retired".
+
 ### Fixed
 
 - **`hive.sh migrate-native tls-refresh` on a migrated installation whose native files were archived
