@@ -1486,7 +1486,7 @@
       }
     }
   },
-  "controllerSHA256": "f4e7c7715645367cbe5b6090fdaa6fdf35cbff48d8897cca7e33341ca1847f1b",
+  "controllerSHA256": "5b2e206f51b113a38fa98b23f0ac30b09f568d6296d335c6eba5714cc4edbd13",
   "withdrawn": [
     {
       "version": "3.2.1",
