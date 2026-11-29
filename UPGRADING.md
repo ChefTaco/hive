@@ -395,6 +395,32 @@ first, on the stopped store, after a backup.
 data and the credential settings from before the rename, so they stay consistent. A code-only
 rollback keeps the renamed data, which older HiveMem versions read, and the re-linked settings.
 
+## Suite 3.18.0: Magnus 4.0.0
+
+3.18.0 pins Magnus 4.0.0 (server, fleet gateway and host agent); every other product is that of
+3.17.1, and no product has a migration, so the upgrade needs no `--allow-migrations`. See
+[Magnus 4.0.0](#magnus-400-from-3180) for what the upgrade checks and changes.
+
+- **From 3.17.1 only.** Magnus 4.0.0 upgrades only from Magnus 3.7.0. From 3.16.0 or earlier, an
+  installation with a suite-managed Magnus is refused before the plan, naming 3.17.1: upgrade to
+  [3.17.1](#suite-3171-environment-values-as-docker-compose-reads-them) first. 3.17.0 is now
+  withdrawn with `refuse`; never use it.
+- **Steps**, where the installation manages the Magnus host agent:
+
+  ```bash
+  ./hive.sh magnus-agent install --config ~/.config/hive/ID/installation.json --release 3.18.0
+  ./hive.sh plan --config ~/.config/hive/ID/installation.json --release 3.18.0
+  ./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release 3.18.0
+  ./hive.sh post-upgrade --config ~/.config/hive/ID/installation.json --release 3.18.0
+  ./hive.sh doctor --config ~/.config/hive/ID/installation.json --release 3.18.0
+  ```
+
+- **An external Magnus** keeps working on 3.x: the upgrade changes only the pins of the products
+  the suite runs and prints what moving that Magnus to 4.0.0 takes.
+- **Rolling back** to 3.17.1 is a code-only `rollback`; Magnus 3.7.0 reads the same data and runs
+  without the removed settings. Set a new `configurationRevision` first if `post-upgrade` or a
+  hand edit changed the configuration.
+
 ## Suite 3.17.1: environment values as Docker Compose reads them
 
 3.17.1 pins exactly the products of 3.17.0; only the controller changes. **Upgrade to 3.17.1, not

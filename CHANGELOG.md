@@ -6,6 +6,21 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [3.18.0] - 2026-11-29
+
+Magnus 4.0.0: the server, the fleet gateway and the host agent. Every other pin is that of 3.17.1.
+Magnus 4.0.0 removes the server's external IAM mode, the standalone console's Emberpath admin
+proxy and the console's legacy credential key; it has no migration and still stages Ardent 3.6.0.
+It upgrades only from Magnus 3.7.0, so a suite-managed Magnus moves to 3.18.0 from 3.17.1, with
+the 4.0.0 host agent installed first and no `--allow-migrations`. 3.17.0 is now withdrawn with
+`refuse`. Read `UPGRADING.md`, "Suite 3.18.0", first.
+
+### Products
+
+- **Magnus 4.0.0** (server, fleet gateway and host agent, from 3.7.0): see Magnus's own notes for
+  4.0.0. The suite's Magnus runs in Oathweave mode and HiveXUI is its console, so sign-in and the
+  console are unchanged. No migration; `embermendProtocol` stays 1.
+
 ### Added
 
 - **Magnus 4.0.0 support.** A Magnus upgrade contract in `scripts/suite/release-contracts.mjs`
