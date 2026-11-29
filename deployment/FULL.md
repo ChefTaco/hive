@@ -630,6 +630,46 @@ Studio's link (step 8), add only the `external` object (step 10), and create onl
 with the three Magnus permissions (step 11, which does that by itself without Studio). This section covers an installation without the
 `magnus` component; moving a Magnus that the installation runs to another host is not covered.
 
+### HiveSkills's executor on an external Magnus
+
+`./hive.sh skills-executor migrate` (see
+[Moving an existing installation](SKILLS_DEPLOYMENT.md#moving-an-existing-installation)) moves
+HiveSkills from the static executor bearer to its Oathweave client. Hive cannot change an external
+Magnus, so you make its two changes there, and Hive checks each before it relies on it:
+
+1. Run `./hive.sh skills-executor migrate --config installation.json`. Hive cannot read the
+   external Magnus's grants, so it asks Magnus through HiveSkills: with the static bearer, about
+   the enabled deployment targets in HiveSkills's own store (or the installation file's
+   `skillsDeployment` targets). Magnus answers with the registry it takes that bearer for, which is
+   the registry of the link. An installation file without `skillsDeployment` needs nothing more.
+   When HiveSkills has no target that Magnus answers for, name one of the registry's targets with
+   `--target TARGET`. `--registry-id ID` is checked against Magnus's answer, never used instead of
+   it. Hive then takes the backup, creates the Oathweave client and HiveSkills's copy of its
+   secret, prints the exact entry to add, and stops with exit status 2 while HiveSkills keeps using
+   the static bearer:
+
+   ```json
+   {"issuer":"<browser issuer>","subject":"hiveskills-magnus-executor","localUserId":"<registry ID>","role":"HIVESKILLS_SERVICE"}
+   ```
+
+2. On the external Magnus, add that entry to `MAGNUS_OATHWEAVE_IDENTITIES_JSON` of the server and of
+   its fleet gateway, keeping every other entry, and restart both. Both need a Magnus later than
+   3.6.0: an earlier one refuses the role at startup. The registry needs no other change; its
+   `MAGNUS_HIVESKILLS_DEPLOYMENTS_JSON` grant stays as it is.
+3. Run the same `migrate` again. Until the external Magnus takes the token for the same registry and
+   target as the static bearer, Hive says why (no link yet, a link to another registry, Magnus not
+   answering), prints the entry again and stops, with nothing else changed;
+   `./hive.sh skills-executor status` shows the same. Once it does, Hive switches HiveSkills to the
+   client, checks the token from inside HiveSkills again, and retires the static bearer on its side.
+4. Hive then prints the last step: remove `tokenSha256` from that registry's entry in
+   `MAGNUS_HIVESKILLS_DEPLOYMENTS_JSON` on the external Magnus and restart it, so the retired bearer
+   is accepted nowhere. Its copy stays in the migration copies on the HiveSkills host. `status`
+   keeps reminding you of it.
+
+`./hive.sh skills-executor rollback --yes` abandons the move at any point; HiveSkills uses the
+static bearer again. When you already removed `tokenSha256`, put it back on the external Magnus
+first; the link may stay or go.
+
 ## Adding a product to an existing installation
 
 `hive.sh add PRODUCT` adds a product, with the private datastores it owns, to an installation that

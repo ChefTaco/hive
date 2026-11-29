@@ -6,6 +6,29 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- `hive.sh skills-executor migrate|status|rollback` moves an existing installation's HiveSkills
+  Magnus executor from the static bearer to the `hiveskills-magnus-executor` Oathweave client.
+  - It asks Magnus, with the static bearer and for a real target, which registry it takes the
+    bearer for. The target is HiveSkills's own, the installation file's, or `--target`.
+  - It creates the client and HiveSkills's copy of its secret, owned and protected like the static
+    credential file. It adds the `HIVESKILLS_SERVICE` link to Magnus and its gateway, then switches
+    HiveSkills.
+  - It retires the static `credentialFile` and the grant's `tokenSha256` only after a token
+    fetched inside HiveSkills, with HiveSkills's own secret reader and token provider, gets Magnus's answer for the same registry
+    and target, and HiveSkills has logged no fallback. A `5xx`, `HIVESKILLS_UNCONFIGURED` or an
+    answer without a Magnus error code never counts.
+  - Each step is journaled and backed up, and a rerun finishes it or does nothing. A failure puts
+    the static bearer back. The rollback restores a file whole only while nobody changed it since,
+    and otherwise only the settings it wrote. It decides every file on every host before it
+    writes any, so a refusal restores nothing. A busy host stops the command without a rollback.
+  - With an external Magnus, Hive prints the link to add there, waits for it, and checks it before
+    relying on it.
+  - `skills-prepare` refuses while the installation file still names the retired static bearer.
+
+  Read `UPGRADING.md`, "HiveSkills's Magnus executor through Oathweave".
+
 ## [3.18.1] - 2026-11-29
 
 A controller release: every product pin is that of 3.18.0. `hive.sh migrate-native tls-refresh` works

@@ -42,8 +42,26 @@ hive_skills_manifest() {
 hive_skills_action() {
   HIVE_HOST_ACTION=$2 hive_host "$1" "$(cat "$HIVE_ROOT/scripts/suite/skills-integration-host.sh" "$HIVE_ROOT/scripts/suite/skills-preparation-host.sh")"
 }
+# skills-executor migrate's journal (scripts/suite/skills-executor.sh): once HiveSkills moved to its
+# Oathweave client, skills-prepare never proposes the retired static bearer again, and it waits
+# for an unfinished move.
+hive_skills_prepare_executor_guard() {
+  local journal phase
+  journal="$(dirname -- "${HIVE_OPERATOR_CONFIG:-$HIVE_CONFIG}")/skills-executor.json"
+  [[ -f "$journal" && ! -L "$journal" ]] || return 0
+  jq -e --arg id "${HIVE_ID:-}" '.installation==$id' "$journal" >/dev/null 2>&1 || return 0
+  phase=$(jq -r .phase "$journal")
+  case "$phase" in
+    rolled-back) return 0;;
+    complete)
+      jq -e '.skillsDeployment.executor.credentialFile==null' "$HIVE_CONFIG" >/dev/null ||
+        hive_die 'HiveSkills moved to its Oathweave executor client (skills-executor migrate): remove skillsDeployment.executor.credentialFile from the installation file, so skills-prepare never proposes the retired static bearer again';;
+    *) hive_die "The executor migration is at step \"$phase\": finish it (./hive.sh skills-executor migrate) or roll it back (./hive.sh skills-executor rollback --yes) first";;
+  esac
+}
 hive_skills_prepare() {
   jq -e 'has("skillsDeployment")' "$HIVE_CONFIG" >/dev/null || hive_die 'skills-prepare requires explicit skillsDeployment configuration; existing profiles are never inferred'
+  hive_skills_prepare_executor_guard
   HIVE_SKILLS_MANIFEST=$(base64 -w0 "$HIVE_MANIFEST") HIVE_SKILLS_SIGNATURE=$(base64 -w0 "$HIVE_SIGNATURE") HIVE_SKILLS_TRUST=$(base64 -w0 "$HIVE_TRUST_KEY")
   local registry_host host status held=false
   registry_host=$(jq -er .components.hiveskills.host "$HIVE_CONFIG")
