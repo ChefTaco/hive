@@ -68,6 +68,11 @@ and the way back is the pre-upgrade backup. Install the 3.7.0 host agent first. 
 
 ### Fixed
 
+- `console-clients check` and `console-clients add`, run on their own, read the signed release
+  (the installation's, or `--manifest`), so with Embermend 0.7.0 or later they expect the
+  `hivexui-embermend` policy with `embermend:jobs:recover`. Before, they used the earlier list
+  without a manifest: `check` then refused the policy `post-upgrade` had widened ("Oathweave runs
+  without the reviewed browser policy for hivexui-embermend") and `add` did not widen it.
 - `backup` refuses, with a clear message, when the open transaction already recorded the requested
   pre-change archive and it is missing, instead of taking it again from the changed state.
 - The security inventory and audit collection pending markers live in `.pending-records/` beside
