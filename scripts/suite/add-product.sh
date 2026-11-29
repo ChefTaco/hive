@@ -198,7 +198,7 @@ hive_add_product() {
       HIVE_BOOTSTRAP_IMAGES=$(hive_release_selected .image)
       HIVE_MAGNUS_NODE_KEYS_ONLY=false; if hive_magnus_node_keys_only; then HIVE_MAGNUS_NODE_KEYS_ONLY=true; fi
       HIVE_HOST_ACTION=add-product HIVE_ADD_INPUT=$request \
-        hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/public-runtime.sh" "$HIVE_ROOT/scripts/suite/initialize-full-host.sh" "$HIVE_ROOT/scripts/suite/product-files-host.sh" "$HIVE_ROOT/scripts/suite/add-product-host.sh")"
+        hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/env-file-host.sh" "$HIVE_ROOT/scripts/suite/public-runtime.sh" "$HIVE_ROOT/scripts/suite/initialize-full-host.sh" "$HIVE_ROOT/scripts/suite/product-files-host.sh" "$HIVE_ROOT/scripts/suite/add-product-host.sh")"
     ) || hive_die "$name could not be configured on $host; the installation is unchanged and serving. Fix the cause and repeat the command to continue"
     result=$(tail -n 1 <<< "$result")
     jq -e '.phase=="complete"' <<< "$result" >/dev/null 2>&1 || hive_die "$host did not confirm the $name configuration"

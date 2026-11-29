@@ -101,8 +101,11 @@ HIVEMEM_OATHWEAVE_SERVICES_JSON=[{"issuer":"oathweave-example-suite","clientId":
 ENV
 printf "OATHWEAVE_NATIVE_ISSUERS='fake-other-issuer'\nHIVE_SKILLS_PORT=4030\n" > "$cfg/hiveskills.env"
 printf 'ARDENT_STUDIO_PORT=8097\n' > "$cfg/ardentstudio.env"
-grants='[{"subject":"fake-operator","kind":"operator","permissions":["read"],"scope":{"installationId":"example-suite","applicationIds":[],"targetIds":[]}}]'
-printf 'EMBERMEND_PORT=4180\nEMBERMEND_IDENTITY_GRANTS=%s\n' "$grants" > "$cfg/embermend.env"; cp "$cfg/embermend.env" "$cfg/embermend-worker.env"
+# The operator grant narrowed by hand, double-quoted and escaped as administrator access writes it,
+# on a line that is not the last.
+grants='[{"kind":"operator","permissions":["read","evidence","assess"],"scope":{"installationId":"example-suite","applicationIds":[],"targetIds":[]},"subject":"fake-operator"}]'
+printf 'EMBERMEND_PORT=4180\nEMBERMEND_IDENTITY_GRANTS=%s\nEMBERMEND_WORKER_CONCURRENCY=2\n' "$(jq -Rr '@json' <<< "$grants")" > "$cfg/embermend.env"; cp "$cfg/embermend.env" "$cfg/embermend-worker.env"
+grep -q '^EMBERMEND_IDENTITY_GRANTS="\[{\\"kind\\"' "$cfg/embermend.env" || fail 'The grant fixture is not double-quoted and escaped' 
 printf 'SECURITY_INGEST_ENABLED=false\nSECURITY_FUSION_STATE_DIR=/data/collector\n' > "$cfg/cindertrace.env"
 printf 'fake-unrelated\n' > "$cfg/emberpath.env"
 chmod 600 "$cfg/"*.env
@@ -142,7 +145,7 @@ value "$cfg/hivemem.env" HIVEMEM_OATHWEAVE_SERVICES_JSON | jq -e '.==[{issuer:"o
 [[ $(value "$cfg/hiveskills.env" OATHWEAVE_NATIVE_ISSUERS) == fake-other-issuer,oathweave-example-suite ]] || fail 'HiveSkills does not accept the native issuer'
 [[ $(value "$cfg/ardentstudio.env" OATHWEAVE_NATIVE_ISSUERS) == oathweave-example-suite ]] || fail 'Studio does not accept the native issuer'
 [[ $(value "$cfg/embermend.env" OATHWEAVE_NATIVE_ISSUERS) == oathweave-example-suite ]] || fail 'Embermend does not accept the native issuer'
-value "$cfg/embermend.env" EMBERMEND_IDENTITY_GRANTS | jq -e '.[0].subject=="fake-operator" and .[1]=={subject:"cindertrace-audit-embermend",kind:"integration",permissions:["audit:read"],scope:{installationId:"example-suite",applicationIds:[],targetIds:[]}} and length==2' >/dev/null || fail 'Embermend lacks the audit grant'
+value "$cfg/embermend.env" EMBERMEND_IDENTITY_GRANTS | jq -e --argjson grants "$grants" '.[0]==$grants[0] and .[1]=={subject:"cindertrace-audit-embermend",kind:"integration",permissions:["audit:read"],scope:{installationId:"example-suite",applicationIds:[],targetIds:[]}} and length==2' >/dev/null || fail 'Embermend lacks the audit grant'
 for key in EMBERMEND_IDENTITY_GRANTS OATHWEAVE_NATIVE_ISSUERS; do [[ $(value "$cfg/embermend-worker.env" "$key") == "$(value "$cfg/embermend.env" "$key")" ]] || fail "The Embermend worker differs in $key"; done
 value "$cfg/cindertrace.env" SECURITY_COLLECTOR_AUDIT_SOURCES_JSON | jq -e '.==[
   {source:"ardentstudio",url:"https://ardentstudio:8097/api/ardentstudio/v1/audit/export",audience:"ardentstudio",scope:"ardentstudio:audit:read",clientId:"cindertrace-audit-ardentstudio",clientSecretFile:"/config/audit-clients/cindertrace-audit-ardentstudio"},
@@ -193,7 +196,7 @@ jq -e '.allowedSources==["hivemem","hiveskills"]' "$cfg/.credentials/cindertrace
 [[ $(grep -c 'plain HTTP' "$temporary/narrow.log") == 2 ]] || fail 'The skipped products are not explained'
 
 # ---- Host step refusals. ----
-script="$ROOT/scripts/suite/audit-collection-host.sh"
+script="$temporary/audit-collection-host.sh"; cat "$ROOT/scripts/suite/env-file-host.sh" "$ROOT/scripts/suite/audit-collection-host.sh" > "$script"
 placements='{"oathweave":{},"cindertrace":{},"hivemem":{},"hiveskills":{}}'
 step() { # ACTION REQUEST [PLACEMENTS]
   jq -nc --arg d "$directory" --arg action "$1" --argjson request "$2" --argjson placements "${3:-$placements}" \

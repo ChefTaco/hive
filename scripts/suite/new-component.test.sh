@@ -13,7 +13,7 @@ mkdir -p "$directory" "$temporary/bin"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/docker.log"\nexit 0\n' "$temporary" > "$temporary/bin/docker"; chmod 700 "$temporary/bin/docker"
 export PATH="$temporary/bin:$PATH"
 script=''
-for file in ownership-host.sh public-runtime.sh integrity-host.sh input-artifacts-host.sh native-initialization-host.sh adapters-host.sh inference-registration.sh initialize-migrations-host.sh host-runtime.sh; do
+for file in ownership-host.sh public-runtime.sh integrity-host.sh input-artifacts-host.sh native-initialization-host.sh adapters-host.sh inference-registration.sh env-file-host.sh initialize-migrations-host.sh host-runtime.sh; do
   script+=$(cat "$ROOT/scripts/suite/$file")$'\n'
 done
 plan=$(printf '%064d' 7)

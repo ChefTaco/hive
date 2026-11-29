@@ -25,6 +25,7 @@
   operation:$operation,
   archive:$archive,
   allowMigrations:$allowMigrations,
+  prepareReconciliation:$prepareReconciliation,
   placements:(.components|with_entries(select(.value.host==$host))),
   console:(if .console.host==$host then .console else null end),
   bootstrap:(.bootstrap // null),

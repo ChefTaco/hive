@@ -78,7 +78,7 @@ hive_runtime_files() {
     scripts/suite/skills-integration.sh scripts/suite/skills-integration-host.sh scripts/suite/skills-preparation-host.sh \
     scripts/suite/adapters.sh scripts/suite/native-initialization-host.sh scripts/suite/adapters-host.sh scripts/suite/inference-registration.sh \
     scripts/suite/public-runtime.sh scripts/suite/preflight-host.sh scripts/suite/initialize.sh \
-    scripts/suite/initialize-host.sh scripts/suite/initialize-full-host.sh scripts/suite/initialize-migrations-host.sh scripts/suite/integrity-host.sh scripts/suite/input-artifacts-host.sh scripts/suite/check-data.mjs \
+    scripts/suite/initialize-host.sh scripts/suite/initialize-full-host.sh scripts/suite/env-file-host.sh scripts/suite/initialize-migrations-host.sh scripts/suite/integrity-host.sh scripts/suite/input-artifacts-host.sh scripts/suite/check-data.mjs \
     scripts/suite/snapshot-host.sh scripts/suite/snapshot-data.mjs scripts/suite/native-backup-host.sh scripts/suite/native-backup-coordinator.mjs scripts/suite/restore-recovery-host.sh \
     scripts/suite/registry.sh scripts/suite/registry-host.sh \
     scripts/suite/memory-credential.sh scripts/suite/memory-credential-host.sh \
@@ -860,6 +860,7 @@ hive_host() {
     --arg operation "${HIVE_OPERATION:-}" \
     --arg archive "${HIVE_ARCHIVE:-}" \
     --argjson allowMigrations "${HIVE_ALLOW_MIGRATIONS:-false}" \
+    --argjson prepareReconciliation "${HIVE_PREPARE_RECONCILIATION:-false}" \
     --argjson serviceUsers "$bootstrap_users" \
     --argjson images "$bootstrap_images" \
     --argjson identityIds "${HIVE_BOOTSTRAP_IDENTITIES:-null}" \
@@ -977,7 +978,7 @@ hive_ssh_options() {
 hive_doctor() {
   local host
   while IFS= read -r host; do
-    hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/public-runtime.sh" "$HIVE_ROOT/scripts/suite/preflight-host.sh")" || hive_die "Host preflight failed: $host"
+    hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/env-file-host.sh" "$HIVE_ROOT/scripts/suite/public-runtime.sh" "$HIVE_ROOT/scripts/suite/preflight-host.sh")" || hive_die "Host preflight failed: $host"
     printf 'Host %s: preflight passed\n' "$host"
   done < <(jq -r '.hosts|keys[]' "$HIVE_CONFIG")
   if jq -e '.external.magnus!=null' "$HIVE_CONFIG" >/dev/null; then

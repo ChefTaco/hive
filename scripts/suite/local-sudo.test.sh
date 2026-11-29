@@ -66,7 +66,7 @@ printf 'Passed: local agent sudo accepts explicit and configured protected files
 # Exercise lifecycle dispatch and the real transport, without invoking a privileged
 # product or Docker. Only the host/product boundary is replaced. The actual native
 # guard must see root; an ordinary operator cannot silently omit native custody.
-for file in ownership-host.sh public-runtime.sh integrity-host.sh input-artifacts-host.sh native-initialization-host.sh adapters-host.sh restore-recovery-host.sh inference-registration.sh initialize-migrations-host.sh rehearsal-copy-host.sh snapshot-host.sh; do
+for file in ownership-host.sh public-runtime.sh integrity-host.sh input-artifacts-host.sh native-initialization-host.sh adapters-host.sh restore-recovery-host.sh inference-registration.sh env-file-host.sh initialize-migrations-host.sh rehearsal-copy-host.sh snapshot-host.sh; do
   : > "$temporary/scripts/suite/$file"
 done
 cp "$ROOT/scripts/suite/native-backup-host.sh" "$temporary/scripts/suite/native-backup-host.sh"

@@ -9,7 +9,7 @@ trap 'rm -rf -- "$temporary"' EXIT
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 (
   set -Eeuo pipefail
-  source "$ROOT/scripts/suite/product-files-host.sh"
+  source "$ROOT/scripts/suite/env-file-host.sh"; source "$ROOT/scripts/suite/product-files-host.sh"
   die() { printf 'die: %s\n' "$*" >&2; exit 1; }
   config="$temporary/config" state="$temporary/state" changed=()
   mkdir -p "$config/.initializer" "$state"

@@ -37,10 +37,9 @@ fi
 placed() { jq -e --arg name "$1" '.placements[$name]!=null' <<< "$input" >/dev/null; }
 https_url() { [[ "$1" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[-A-Za-z0-9._~]+)*/?$ ]]; }
 url_origin() { [[ "$1" =~ ^(https://[^/]+) ]] && printf '%s\n' "${BASH_REMATCH[1]}"; }
-# Compose semantics: the last assignment wins; one pair of quotes is removed.
+# The value as Docker Compose reads it (env-file-host.sh, transported first).
 get() {
-  jq -Rrs --arg key "$2" --arg sq "'" 'split("\n")|map(select(startswith($key+"="))|.[($key|length)+1:]|
-    if length>1 and ((startswith("\"") and endswith("\"")) or (startswith($sq) and endswith($sq))) then .[1:-1] else . end)|last // empty' "$1"
+  hive_env_get "$1" "$2" || die "$2 cannot be read as Docker Compose reads it; fix it by hand first"
 }
 # The one environment file the active Compose definition gives SERVICE. The installation file must
 # name the same one.
@@ -189,7 +188,7 @@ while IFS= read -r change; do
   cp -p -- "$file" "$backup/$(jq -r .service <<< "$change").env"
   keys=$(jq -r 'keys|join("|")' <<< "$values")
   temporary=$(mktemp "$(dirname -- "$file")/.browser-signin.XXXXXX")
-  { grep -vE "^($keys)=" -- "$file" || true; jq -r --arg sq "'" 'to_entries[]|.key+"="+$sq+.value+$sq' <<< "$values"; } > "$temporary"
+  { LC_ALL=C grep -avE "^($keys)=" -- "$file" || true; jq -r --arg sq "'" 'to_entries[]|.key+"="+$sq+.value+$sq' <<< "$values"; } > "$temporary"
   chown --reference="$file" -- "$temporary"; chmod --reference="$file" -- "$temporary"; sync -f "$temporary"; mv -T -- "$temporary" "$file"
   if [[ -f "$initializer" && ! -L "$initializer" ]] && jq -e --arg path "$file" '.files[$path]!=null' "$initializer" >/dev/null; then
     jq --arg path "$file" --arg sha "$(sha256sum -- "$file" | cut -d ' ' -f1)" '.files[$path]=$sha' "$initializer" | replace_json "$initializer"

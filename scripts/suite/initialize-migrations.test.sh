@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+source "$ROOT/scripts/suite/env-file-host.sh"
 source "$ROOT/scripts/suite/initialize-migrations-host.sh"
 temporary=$(mktemp -d)
 trap 'rm -rf -- "$temporary"' EXIT

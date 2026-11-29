@@ -6,6 +6,50 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [3.17.1] - 2026-11-29
+
+A controller fix for 3.17.0, which refuses an environment value written double-quoted and escaped:
+its upgrade stopped with "EMBERMEND_IDENTITY_GRANTS ... is not a JSON array" on an installation
+whose Embermend grant is in that form, as administrator access publication writes JSON
+(`"[{\"kind\":\"operator\",...}]"`), and it stopped only at activation, after the one-way
+migrations had run. Every product pin is that of 3.17.0; only the controller changes. From 3.16.0
+the upgrade still needs `--allow-migrations`; from 3.17.0 it needs none. 3.17.0 is withdrawn with
+a warning in favour of 3.17.1. Read `UPGRADING.md`, "Suite 3.17.1", first.
+
+### Fixed
+
+- **Environment values are read as Docker Compose reads them.** One shared reader and writer
+  (`scripts/suite/env-file-host.sh`) replaces the separate copies in the upgrade's identity and
+  grant steps, the rollback check, restore narrowing, audit collection, the memory credential, the
+  security inventory, Cindertrace collectors, browser sign-in, `hive.sh add`/`remove` and the
+  external Magnus preflight. Unquoted, single-quoted and double-quoted values (with `\\`, `\"`,
+  `\$` and `$$`) mean what they mean to Compose, with `export`, leading blanks, `KEY = v`,
+  `KEY: v` and inline comments. Lines are selected and copied as bytes, so a change leaves every
+  other line, bytes that are not UTF-8 and a missing final newline included, exactly as it was. A value Compose would read differently (another escape, a `$NAME` substitution, a
+  quoted value that does not end on its line) is refused with the reason, never guessed. 3.17.0
+  read the double-quoted form with its backslashes left in, so the upgrade, audit collection and
+  the memory credential refused such JSON, and the rollback check and restore narrowing skipped it.
+- **An in-place change keeps its line's quoting.** The upgrade's grant and identity changes
+  rewrite the effective line where it is, in its own quoting: a double-quoted value stays
+  double-quoted and escaped (3.17.0 rewrote it single-quoted), so a widening and the narrowing
+  that reverses it give back the same bytes in all three forms. A grant narrowed by hand is still
+  left exactly as it is.
+- **The upgrade reads every such value before anything stops.** The compatibility check of an
+  upgrade or a rollback now reads each environment value that the later steps (migrate, activate,
+  post-upgrade) read or change, with the JSON type they need, and every line of those files (no
+  NUL byte, valid UTF-8, nothing Hive would misread), and refuses while every service still runs. 3.17.0 met an unreadable value only at activation, after the migrations.
+- **`restore --prepare-reconciliation` works while an upgrade is held.** The restore preview
+  prepared over an open transaction only with an approval it is meant to produce, so the
+  documented way back from a held upgrade stopped with "Restore requires installation-bound write
+  reconciliation". The preview now prepares without one; the restore itself still requires it.
+
+### Changed
+
+- The release upgrade round trip has a third profile, `embermend`: the full profile with
+  Embermend and the operator grant narrowed by hand, double-quoted and escaped, which the upgrade,
+  `post-upgrade` and the rollback must leave byte for byte. The upgrade matrix can list a release
+  once per starting point.
+
 ## [3.17.0] - 2026-11-29
 
 Cindertrace reads the Magnus fleet inventory, the operator can reconcile an Embermend job with

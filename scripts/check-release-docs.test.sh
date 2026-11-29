@@ -52,10 +52,13 @@ matrix '[{"to":"1.2.2","from":"1.2.1","flag":"no","note":"Old.","upgrading":"sui
 HIVE_DOCS_ROOT=$temporary node "$ROOT/scripts/release/upgrade-matrix.mjs" --write 2>/dev/null && fail 'A matrix without the newest release was written'
 check && fail 'An upgrade matrix without the newest release was accepted'
 grep -q 'the newest release, 1.2.3, has no row' "$temporary/out" || fail 'The missing row was not explained'
-for bad in '[{"to":"1.2.3","from":"1.2.2","flag":"maybe","upgrading":"x"}]' '[{"to":"1.2.3","from":"1.2.2","flag":"when","upgrading":"x"}]' '[{"to":"9.9.9","from":"1.2.2","flag":"no","upgrading":"x"},{"to":"1.2.3","from":"1.2.2","flag":"no","upgrading":"x"}]' '[{"to":"1.2.3","from":"1.2.2","flag":"no","upgrading":"x"},{"to":"1.2.2","from":"1.2.1","flag":"no","upgrading":"x"}]' '[{"to":"1.2.3","from":"a | b","flag":"no","upgrading":"x"}]'; do
+for bad in '[{"to":"1.2.3","from":"1.2.2","flag":"maybe","upgrading":"x"}]' '[{"to":"1.2.3","from":"1.2.2","flag":"when","upgrading":"x"}]' '[{"to":"9.9.9","from":"1.2.2","flag":"no","upgrading":"x"},{"to":"1.2.3","from":"1.2.2","flag":"no","upgrading":"x"}]' '[{"to":"1.2.3","from":"1.2.2","flag":"no","upgrading":"x"},{"to":"1.2.2","from":"1.2.1","flag":"no","upgrading":"x"}]' '[{"to":"1.2.3","from":"a | b","flag":"no","upgrading":"x"}]' '[{"to":"1.2.3","from":"1.2.2","flag":"no","upgrading":"x"},{"to":"1.2.3","from":"1.2.2","flag":"always","upgrading":"x"}]'; do
   matrix "$bad"
   check && fail "An invalid upgrade matrix was accepted: $bad"
 done
+# A release may have one row per starting point.
+matrix '[{"to":"1.2.2","from":"1.2.1","flag":"no","note":"Old.","upgrading":"suite-122-old"},{"to":"1.2.3","from":"1.2.1","flag":"always","note":"Across.","upgrading":"suite-123-things"},{"to":"1.2.3","from":"1.2.2","flag":"no","note":"Next.","upgrading":"suite-123-things"}]'
+HIVE_DOCS_ROOT=$temporary node "$ROOT/scripts/release/upgrade-matrix.mjs" --write && check || { cat "$temporary/out" >&2; fail 'Two rows of one release from different starting points were refused'; }
 check_repository() { bash "$ROOT/scripts/check-release-docs.sh" >/dev/null || fail 'The repository documentation fails its own check'; }
 check_repository
 printf 'Passed: release docs check (install examples, CHANGELOG notes, UPGRADING section, key fingerprint, upgrade matrix).\n'

@@ -4,6 +4,7 @@
 //   node scripts/release/upgrade-matrix.mjs --write   rewrites the section
 //   node scripts/release/upgrade-matrix.mjs --check   fails when the section is stale, a row is
 //                                                    invalid, or the newest release has no row
+// A release may have several consecutive rows, one per starting point (from).
 // HIVE_DOCS_ROOT points the check at another tree (for its test).
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -30,7 +31,13 @@ export function validate(matrix, releases) {
     if ((row.flag === 'when') !== (typeof row.when === 'string' && row.when.trim() !== '')) problems.push(`${at}: "when" is required with flag "when", and only then`);
     for (const field of ['note', 'when']) if (row[field] !== undefined && (typeof row[field] !== 'string' || /[|\n]/.test(row[field]))) problems.push(`${at}: "${field}" is one line without |`);
     if (typeof row.upgrading !== 'string' || !/^[a-z0-9-]+$/.test(row.upgrading)) problems.push(`${at}: "upgrading" is an UPGRADING.md anchor`);
-    if (index > 0 && version.test(row.to) && version.test(matrix.rows[index - 1].to ?? '') && compare(row.to, matrix.rows[index - 1].to) <= 0) problems.push(`${at}: rows are in release order, newest last`);
+    // A release may have one row per starting point (consecutive rows, each with its own "from").
+    const previous = index > 0 ? matrix.rows[index - 1] : null;
+    if (previous && version.test(row.to) && version.test(previous.to ?? '')) {
+      const order = compare(row.to, previous.to);
+      if (order < 0) problems.push(`${at}: rows are in release order, newest last`);
+      else if (order === 0 && matrix.rows.some((other, earlier) => earlier < index && other.to === row.to && other.from === row.from)) problems.push(`${at}: another row of ${row.to} covers the same "from"`);
+    }
   });
   const newest = [...releases].sort(compare).at(-1);
   if (newest && !matrix.rows.some((row) => row.to === newest)) problems.push(`the newest release, ${newest}, has no row: add one saying whether it needs --allow-migrations`);

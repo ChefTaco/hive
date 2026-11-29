@@ -27,10 +27,9 @@ env_file() {
   (( (8#$(stat -c %a "$file") & 077)==0 )) || die "The $1 environment must be owner-only"
   printf '%s\n' "$file"
 }
-# Compose and systemd semantics: the last assignment wins; one pair of quotes is removed.
+# The value as Docker Compose reads it (env-file-host.sh, transported first).
 get() {
-  jq -Rrs --arg key "$2" --arg sq "'" 'split("\n")|map(select(startswith($key+"="))|.[($key|length)+1:]|
-    if length>1 and ((startswith("\"") and endswith("\"")) or (startswith($sq) and endswith($sq))) then .[1:-1] else . end)|last // empty' "$1"
+  hive_env_get "$1" "$2" || die "$2 cannot be read as Docker Compose reads it; fix it by hand first"
 }
 # Replaces or appends KEY='VALUE' lines for the changed keys only, keeping every other
 # line, the owner and the mode, and the initializer's record of the file.
@@ -45,7 +44,7 @@ update() {
   jq -e --arg sq "'" 'all(to_entries[]; (.key|test("^[A-Z][A-Z0-9_]*$")) and (.value|type)=="string" and (.value|contains($sq)|not) and (.value|test("[\n\r]")|not))' <<< "$changes" >/dev/null || die 'A value cannot be represented in an environment file'
   keys=$(jq -r 'keys|join("|")' <<< "$changes")
   temporary=$(mktemp "$config/.memory-credential.XXXXXX")
-  { grep -vE "^($keys)=" -- "$file" || true; jq -r --arg sq "'" 'to_entries[]|.key+"="+$sq+.value+$sq' <<< "$changes"; } > "$temporary"
+  { LC_ALL=C grep -avE "^($keys)=" -- "$file" || true; jq -r --arg sq "'" 'to_entries[]|.key+"="+$sq+.value+$sq' <<< "$changes"; } > "$temporary"
   chown --reference="$file" -- "$temporary"; chmod 600 -- "$temporary"; sync -f "$temporary"; mv -T -- "$temporary" "$file"
   if [[ -f "$receipt" && ! -L "$receipt" ]] && jq -e --arg path "$file" '.files[$path]!=null' "$receipt" >/dev/null; then
     jq --arg path "$file" --arg sha "$(sha256sum -- "$file" | cut -d ' ' -f1)" '.files[$path]=$sha' "$receipt" > "$receipt.new"
@@ -141,7 +140,7 @@ link() {
   local_id=$(renamed "$local_id")
   memory=$(env_file hivemem)
   [[ -n $(get "$memory" OATHWEAVE_JWKS_URL) ]] || die 'HiveMem has no OATHWEAVE_JWKS_URL to verify service tokens'
-  services=$(get "$memory" HIVEMEM_OATHWEAVE_SERVICES_JSON); [[ -n "$services" ]] || services='[]'
+  services=$(get "$memory" HIVEMEM_OATHWEAVE_SERVICES_JSON) || exit 1; [[ -n "$services" ]] || services='[]'
   jq -e 'type=="array"' <<< "$services" >/dev/null 2>&1 || die 'HIVEMEM_OATHWEAVE_SERVICES_JSON is not a JSON array'
   update "$memory" "$(jq -nc --argjson services "$services" --arg issuer "$issuer" --arg client "$client" --arg id "$local_id" '{
     HIVEMEM_OATHWEAVE_SERVICES_JSON:([$services[]|select(.clientId!=$client)]+[{issuer:$issuer,clientId:$client,localId:$id,scopes:["admin:all"]}]|tojson)}')"

@@ -12,7 +12,7 @@ printf '#!/usr/bin/env bash\nexit 0\n' > "$temporary/bin/docker"; chmod 700 "$te
 export PATH="$temporary/bin:$PATH"
 printf '{"installation":"example-suite","host":"control","uuid":"fixture"}' > "$directory/installation.json"
 script=''
-for file in ownership-host.sh public-runtime.sh integrity-host.sh input-artifacts-host.sh native-initialization-host.sh adapters-host.sh inference-registration.sh initialize-migrations-host.sh host-runtime.sh; do
+for file in ownership-host.sh public-runtime.sh integrity-host.sh input-artifacts-host.sh native-initialization-host.sh adapters-host.sh inference-registration.sh env-file-host.sh initialize-migrations-host.sh host-runtime.sh; do
   script+=$(cat "$ROOT/scripts/suite/$file")$'\n'
 done
 host() { # ACTION PLAN [STEP] [OPERATION]
@@ -177,4 +177,35 @@ if HIVE_OPERATION=upgrade controller stage; then fail 'hive_stage passed a faile
 cp "$temporary/plain.json" "$temporary/config.json"
 grep -q 'closed as aborted' "$temporary/controller.log" || { cat "$temporary/controller.log" >&2; fail 'A migrated installation did not abort its failed stage'; }
 grep -q '^alpha abort stage$' "$temporary/actions.log" && grep -q '^beta abort stage$' "$temporary/actions.log" || { cat "$temporary/actions.log" >&2; fail 'A migrated installation left a prepared host open'; }
-printf 'Passed: read-only-check failures abort and keep their record, the next plan proceeds, a repeated install aborts over the unchanged files of the install before it, and host changes or quiescence keep the transaction for recovery.\n'
+
+# Before anything stops, compatibility reads every environment value the later steps (migrate,
+# activate, post-upgrade) read: the grant written double-quoted and escaped, as administrator access
+# writes it, passes; a value Compose would read differently, or JSON of the wrong type, refuses the
+# upgrade and the rollback while the transaction is still only prepared.
+reset_transaction() { rm -f "$directory/transaction.json"; }
+reset_transaction
+env_plan=$(id 77)
+mkdir -p -m 700 "$directory/config"
+env_grants='[{"kind":"operator","permissions":["read","evidence","assess"],"scope":{"installationId":"example-suite","applicationIds":[],"targetIds":[]},"subject":"fake-operator"}]'
+jq -n --arg file "$directory/config/embermend.env" '{services:{embermend:{image:("example.com/embermend@sha256:"+("0"*64)),env_file:[$file]},"embermend-worker":{image:("example.com/embermend@sha256:"+("0"*64)),env_file:[{path:$file}]}}}' > "$directory/candidate.$env_plan.json"
+jq -n '{components:{embermend:{},"embermend-worker":{}}}' > "$directory/manifest.$env_plan.json"
+grant_line() { printf 'EMBERMEND_PORT=4180\nEMBERMEND_IDENTITY_GRANTS=%s\nEMBERMEND_WORKER_CONCURRENCY=2\n' "$1" > "$directory/config/embermend.env"; chmod 600 "$directory/config/embermend.env"; }
+for operation in upgrade rollback; do
+  reset_transaction
+  host prepare "$env_plan" '' "$operation" || { cat "$temporary/host.log" >&2; fail "prepare failed for the $operation"; }
+  grant_line "$(jq -Rr '@json' <<< "$env_grants")"
+  host compatibility "$env_plan" '' "$operation" || { cat "$temporary/host.log" >&2; fail "A double-quoted escaped grant stopped the $operation"; }
+  grant_line '"[{\"kind\":\"operator\",\"note\":\"a\nb\"}]"'
+  if host compatibility "$env_plan" '' "$operation"; then fail "The $operation went on with a grant Hive cannot read as Compose does"; fi
+  grep -q '(EMBERMEND_IDENTITY_GRANTS): its double-quoted value has a backslash escape' "$temporary/host.log" && grep -q 'Nothing was stopped or changed' "$temporary/host.log" || { cat "$temporary/host.log" >&2; fail 'The unreadable grant was not named'; }
+  grant_line "'{\"kind\":\"operator\"}'"
+  if host compatibility "$env_plan" '' "$operation"; then fail "The $operation went on with a grant that is not a JSON array"; fi
+  grep -q 'EMBERMEND_IDENTITY_GRANTS in .* is not a JSON array' "$temporary/host.log" || { cat "$temporary/host.log" >&2; fail 'The wrong JSON type was not named'; }
+  # The file itself: a byte that is not UTF-8 on another line, or a NUL byte, is refused too.
+  grant_line "$(jq -Rr '@json' <<< "$env_grants")"; printf 'SMTP_PASSWORD=caf\xe9\n' >> "$directory/config/embermend.env"
+  if host compatibility "$env_plan" '' "$operation"; then fail "The $operation went on with an environment file that is not UTF-8"; fi
+  grep -q 'embermend.env is not valid UTF-8' "$temporary/host.log" || { cat "$temporary/host.log" >&2; fail 'The invalid UTF-8 file was not named'; }
+  [[ $(phase) == prepared ]] || fail "The refused $operation moved past prepared"
+done
+host abort "$env_plan" compatibility rollback || { cat "$temporary/host.log" >&2; fail 'The refused compatibility check did not abort'; }
+printf 'Passed: read-only-check failures abort and keep their record, the next plan proceeds, a repeated install aborts over the unchanged files of the install before it, host changes or quiescence keep the transaction for recovery, and an environment value the later steps cannot read refuses the upgrade before anything stops.\n'
