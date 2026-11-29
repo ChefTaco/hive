@@ -446,8 +446,9 @@ Fresh setup with an external Magnus:
   `NODE_EXTRA_CA_CERTS` if it is not publicly trusted). `OPERATOR_SUBJECT` is the initial
   operator's Oathweave ID (`config/.initializer/secrets/identity-id`) and `MAGNUS_ID` a generated
   Magnus account ID (`config/.initializer/secrets/magnus-id`). The second link, Studio's service
-  identity, is there only with Studio. A Magnus trusts one Oathweave issuer and refuses
-  `OATHWEAVE_ISSUER` together with `IAM_CORE_URL`; merge the links with any that Magnus already has.
+  identity, is there only with Studio. A Magnus trusts one Oathweave issuer: remove `IAM_CORE_URL`
+  (Magnus 3.x refuses it beside `OATHWEAVE_ISSUER`, and Magnus 4.0.0 and later refuse it outright);
+  merge the links with any that Magnus already has.
   The JSON is single-quoted, which Docker Compose, systemd and dotenv files remove. Then restart
   that Magnus.
 

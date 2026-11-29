@@ -30,7 +30,8 @@ hive_backup_path_pattern='^/[A-Za-z0-9._/-]+$'
 # directories (a copy beside what it protects is lost with it). Both sides are canonical.
 hive_backup_destination_unsafe() { # PATH [local]
   local path system directory
-  path=$(realpath -m -- "$1")
+  # A remote path names the destination host's files: this machine's symbolic links mean nothing there.
+  if [[ "${2:-}" == local ]]; then path=$(realpath -m -- "$1"); else path=$(realpath -m -s -- "$1"); fi
   [[ "$path" != / ]] || return 0
   for system in /proc /sys /dev /run /boot /etc /usr /bin /sbin /lib /lib32 /lib64 /libx32 /var/lib/docker; do
     [[ "$path" != "$system" && "$path" != "$system"/* ]] || return 0
@@ -135,11 +136,33 @@ hive_backups_export() ( # ARCHIVE
   # this controller made, the manifest included.
   [[ -n "$actual" && "$actual" == "$expected" ]] || hive_die "The copy in ${remote:+$remote:}$partial did not read back as written and was removed; check the destination and export again"
   if [[ -n "$remote" ]]; then
-    ssh "${hive_backup_ssh_options[@]}" -- "$target" "test ! -e '$path' && mv -T -- '$partial' '$path'" < /dev/null || hive_die "The verified copy could not be renamed to $path on $target (does it exist?); it was removed"
+    if ! ssh "${hive_backup_ssh_options[@]}" -- "$target" "test ! -e '$path' && mv -T -- '$partial' '$path'" < /dev/null; then
+      # SSH can fail after the rename ran. A finished copy that reads back as sent, with no partial
+      # left, is this export; anything else is not claimed either way.
+      actual=$(ssh "${hive_backup_ssh_options[@]}" -- "$target" "test ! -e '$partial' && cd -- '$path' && sha256sum -- $names" < /dev/null | LC_ALL=C sort -k2) || actual=''
+      if [[ -n "$actual" && "$actual" == "$expected" ]]; then
+        made=false
+        printf 'Hive: SSH reported a failure after the rename, but %s on %s reads back as sent; it is recorded as this export\n' "$path" "$target" >&2
+      elif ssh "${hive_backup_ssh_options[@]}" -- "$target" "test -d '$partial'" < /dev/null; then
+        hive_die "The verified copy could not be renamed to $path on $target (does it exist?); its partial copy was removed"
+      else
+        made=false
+        hive_die "The rename of $partial to $path on $target has an unknown outcome; check both on $target before relying on either, and export again"
+      fi
+    fi
   else
     { [[ ! -e "$path" && ! -L "$path" ]] && mv -T --no-clobber -- "$partial" "$path" && [[ ! -e "$partial" ]]; } || hive_die "The verified copy could not be renamed to $path (does it exist?); it was removed"
   fi
   made=false
+  # Partial copies of this installation older than a day are what an interrupted export left: no
+  # export runs that long, so none is still being written. Removed by a fixed command; others stay.
+  local stale="-maxdepth 1 -type d -name 'hive-backup-$HIVE_ID-*.partial' -mmin +1440"
+  if [[ -n "$remote" ]]; then
+    ssh "${hive_backup_ssh_options[@]}" -- "$target" "find '${path%/*}' $stale -print -exec rm -rf -- {} +" < /dev/null > "$work/stale" || printf 'Hive: stale partial copies on %s could not be checked\n' "$target" >&2
+  else
+    find "${path%/*}" -maxdepth 1 -type d -name "hive-backup-$HIVE_ID-*.partial" -mmin +1440 -print -exec rm -rf -- {} + > "$work/stale" || printf 'Hive: stale partial copies could not be checked\n' >&2
+  fi
+  if [[ -s "$work/stale" ]]; then printf 'Hive: removed stale partial copies: %s\n' "$(tr '\n' ' ' < "$work/stale")" >&2; fi
   record=$(hive_backup_exports_file)
   install -d -m 700 -- "$(dirname -- "$record")"
   jq -nc --arg archive "$archive" --arg destination "${remote:+$remote:}$path" --arg at "$stamp" --argjson encrypted "$([[ -n "$recipient" ]] && printf true || printf false)" --argjson hosts "$files" \

@@ -84,6 +84,11 @@ All notable changes to this project are documented in this file. The format is b
   refuses unsafe destinations: a symbolic link, a directory another account owns or any account
   may write, the system's own trees and the installation's own directories. See
   [off-host copies](deployment/BACKUPS.md#off-host-copies).
+- `backups export` over SSH: when the connection drops after the copy was renamed into place, the
+  finished copy is read back and recorded instead of being reported as removed, and an outcome it
+  cannot establish is reported as unknown. Each export removes partial copies of this installation
+  older than a day at the destination. A remote path is checked without resolving this machine's
+  symbolic links.
 
 ### Added
 
