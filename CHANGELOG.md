@@ -6,6 +6,33 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- **`hive.sh migrate-native tls-refresh` on a migrated installation whose native files were archived
+  and removed.** It read the native environment files and failed once they were gone. It now tells
+  the two states apart: from the new record `migration/native-tls.json` when an earlier refresh
+  wrote it, and otherwise from the native environment files themselves. It refuses when only some
+  of them are gone.
+  - **Native files present:** unchanged. It copies the native certificates into the ingress, renews
+    the identity leaf from the native CA when under 7 days remain, and restarts the ingress.
+  - **Native files retired:** the ingress copies in `config/ingress/native` are the source of
+    truth, renewed in place, with the native CA directory (`/var/lib/hive-iam-pki`):
+    - the console pair, and every port serving the same pair, with `tailscale cert` when under 21
+      days remain and this host's Tailscale issues certificates for its name. `console.crt`, which
+      the ingress serves on the console port, follows it;
+    - the identity leaf from the native CA when under 7 days remain, with the same subject, names
+      and key, for 30 days.
+
+    Each replaced file is backed up first to `migration/tls-backups/<time>/`. The ingress restarts
+    only when a file changed. A failure while installing the files, during the restart or in the
+    served check of a renewed certificate restores the previous files. It refuses before any
+    change when a copy, the native CA or the CA's issuance of the identity leaf is missing, while a
+    suite transaction is held, or while another controller command runs.
+- `migrate-native tls-refresh` now checks every served certificate after the restart, in both
+  states. Each one must be the installed one, have at least 7 days left, be valid for the
+  installation's host name and chain to a trusted root, or be the pinned self-signed certificate.
+  It prints the result as one JSON line.
+
 ## [3.18.0] - 2026-11-29
 
 Magnus 4.0.0: the server, the fleet gateway and the host agent. Every other pin is that of 3.17.1.

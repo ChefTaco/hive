@@ -132,7 +132,7 @@ Every step leaves a receipt in `<directory>/migration/steps`, and repeating a co
 | `status` | Lists the receipts | Any |
 | `rollback` | See below | Started |
 | `issue-admin-token` | Issues a new reset token for the configured administrator | Stopped |
-| `tls-refresh` | Reloads native certificates; see below | Stopped |
+| `tls-refresh` | Reloads the native certificates, or renews the suite's copies once the native files are retired; see [Certificates](#certificates) | Stopped |
 | `refresh-memory-token` | Copies a renewed `HIVE_ROUTER_MEMORY_PROXY_TOKEN` from the native Router environment into the suite Emberpath and recreates it. Not needed from 2.0.2: see [Memory credential](#memory-credential) | Stopped |
 
 Run `prepare` close to the maintenance window, then `cutover` without changing the configuration:
@@ -212,11 +212,58 @@ baseline goes with the suite it described, to `attempts/<time>/configuration-bas
 
 ### Certificates
 
-`tls-refresh` copies the current native certificates into the ingress and restarts it. Native
-renewal is otherwise unchanged except for the identity leaf, which the disabled timer used to renew:
-when that leaf has under seven days left, `tls-refresh` issues a new one from the native CA with the
-same names and key, kept with the suite configuration. **Schedule `tls-refresh` at least weekly.**
-Renew any certificate near expiry before `cutover`.
+The ingress serves each native port from its own copy of that port's certificate, in
+`<directory>/config/ingress/native/<port>.crt` and `.key`; the console port is served from
+`config/ingress/console.crt` and `.key`, a copy of the console port's pair. **Schedule
+`tls-refresh` at least weekly**, and renew any certificate near expiry before `cutover`.
+`tls-refresh` works in one of two ways, chosen by what is on the host:
+
+- **The native files are present.** The native files are the source of every certificate:
+  `tls-refresh` copies them into the ingress and restarts it. Native renewal (for example a
+  Let's Encrypt or `tailscale cert` renewal of the Router's pair) is unchanged and keeps writing the
+  native files, except for the identity leaf, which the disabled timer used to renew: when that
+  leaf has under seven days left, `tls-refresh` issues a new one from the native CA with the same
+  subject, names and key, for 30 days, kept in `config/.migration/identity-leaf.pem`. Native files
+  are not changed. Each run records the native environment files it read in
+  `<directory>/migration/native-tls.json`.
+- **The native files are retired.** Once the suite has taken over, the owner may archive and
+  remove the native installation (`/opt/hive-router`, `/opt/hive-iam`, `/opt/hivemem`,
+  `/opt/hive-skills`). Keep the native CA directory, `/var/lib/hive-iam-pki`: it renews the
+  identity leaf. From then on the ingress copies are the source of truth for every certificate,
+  and `tls-refresh` renews them in place:
+  - the console port's pair, and every port whose copy is the same pair (for example 4020 and 4030),
+    when it has under 21 days left and this host's Tailscale issues certificates for its name:
+    one `tailscale cert` for the name on the certificate, checked for that name, its key and at
+    least 21 days, then written to each of those ports and to `console.crt`. Any other pair is
+    reported and left alone: renew it yourself, put it in place of those ports' files in
+    `config/ingress/native` and run `tls-refresh` again, which also updates `console.crt`;
+  - the identity leaf, when it has under seven days left, from `/var/lib/hive-iam-pki` exactly as
+    above;
+  - other certificates (such as a self-signed HiveMem certificate) are only checked, with a warning
+    from 21 days before expiry.
+
+  Every file it replaces is copied first, with its owner and mode, to
+  `<directory>/migration/tls-backups/<time>/`. It restarts the ingress only when a file changed,
+  so a run with nothing due changes nothing. If installing the files or the restart fails, or a
+  renewed certificate is then not served as expected, the previous files are restored (and the
+  ingress restarted with them), and the command fails.
+
+`tls-refresh` tells the two apart from `migration/native-tls.json` when an earlier refresh wrote it,
+and otherwise from the native environment files themselves (`/opt/hive-router/shared/.env`,
+`/opt/hive-iam/.env`, `/opt/hivemem/.env`): all present is the first way, all absent the second.
+It refuses, and changes nothing, when only some of them are gone, or when the native files are
+retired and the suite's copies are incomplete, the native CA is missing, or that CA did not issue
+the identity leaf. It also refuses while a suite transaction is held or another controller command
+runs.
+
+After the restart, either way, every listener is checked as its clients reach it (at
+`nativeMigration.verifyAddress`, default `127.0.0.1`): it must present the certificate installed
+for that port, with at least seven days left, valid for the installation's host name (the origin's
+name, or the short host name for a certificate without it), and with a chain to a root its clients
+trust: the system roots, the native CA or `nativeMigration.verifyExtraTrustFile`. A self-signed
+certificate must be served exactly as installed. A failed check fails the command. It prints one
+JSON line: `source` (`native` or `retired`), what changed, whether the ingress restarted, the backup
+and each port's served certificate.
 
 ### Emberpath sign-in
 

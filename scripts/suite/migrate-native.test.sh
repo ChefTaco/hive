@@ -292,7 +292,20 @@ cmp -s "$directory/config/ingress.env" "$temporary/without-external.ingress.env"
 native_leaf=$(sha256sum "$source_root/opt/hive-iam/certs/server.crt")
 touch "$directory/compose.json"
 : > "$temporary/docker.calls"
-host_action native-tls-refresh 2>/dev/null || fail 'tls-refresh'
+# The ingress is a stub: each port serves what it would load from its files.
+mkdir -m 700 "$temporary/tlsbin"
+cat > "$temporary/tlsbin/openssl" <<STUB
+#!/usr/bin/env bash
+if [[ "\$1" == s_client ]]; then
+  while [[ \$# -gt 0 && "\$1" != -connect ]]; do shift; done
+  if [[ "\${2##*:}" == 443 ]]; then cat "$config/console.crt"; else cat "$config/native/\${2##*:}.crt"; fi
+  exit 0
+fi
+exec $(command -v openssl) "\$@"
+STUB
+chmod 700 "$temporary/tlsbin/openssl"
+input native-tls-refresh | PATH="$temporary/tlsbin:$temporary/bin:$PATH" bash "$ROOT/scripts/suite/migrate-native-host.sh" > "$temporary/tls-refresh.json" 2>/dev/null || fail 'tls-refresh'
+jq -e '.source=="native" and .ingressRestarted==true and (.served|length)==5' "$temporary/tls-refresh.json" >/dev/null || fail 'tls-refresh checks every served certificate'
 [[ $(sha256sum "$source_root/opt/hive-iam/certs/server.crt") == "$native_leaf" ]] || fail 'The native leaf must stay as it was'
 openssl x509 -in "$config/native/4200.crt" -noout -checkend 2000000 >/dev/null || fail 'The suite copy must be renewed'
 openssl verify -CAfile "$source_root/var/lib/hive-iam-pki/ca.crt" -verify_hostname "$fqdn" "$config/native/4200.crt" >/dev/null || fail 'The renewed leaf keeps its authority and names'
