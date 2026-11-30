@@ -32,6 +32,14 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Suite 3.20.2: native backups of Lucent 0.2 profiles
+
+Upgrade from 3.20.1 (or earlier, as for 3.20.1). No database migration is required. Run
+`./hive.sh post-upgrade` from the 3.20.2 checkout to install the Magnus 4.2.3 host agent, then
+install the staged Ardent 3.8.3 on nodes with managed Ardent profiles before installing or upgrading
+Lucent 0.2 profiles there. A node already on Ardent 3.8.1 or 3.8.2 with Lucent 0.2 profiles refuses
+native backups until Ardent 3.8.3 is installed.
+
 ## Suite 3.20.1: Ardent thinking setting and the release default
 
 Upgrade from 3.20.0, 3.19.1 or the 3.18 line as for 3.20.0. No database migration is required. After
