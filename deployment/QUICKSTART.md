@@ -319,7 +319,7 @@ across several releases needs the flag when any release it crosses does):
 | [3.18.2](../UPGRADING.md#suite-3182-the-hiveskills-executor-through-oathweave) | 3.17.1 | No | The products of 3.18.0 (Magnus 4.0.0) with the newer controller: the steps of 3.18.0 apply. Install the 4.0.0 Magnus host agent first. |
 | [3.18.2](../UPGRADING.md#suite-3182-the-hiveskills-executor-through-oathweave) | 3.18.0 or 3.18.1 | No | Only the controller changes: `hive.sh skills-executor` (migrate, status, rollback) moves HiveSkills's Magnus executor from the static bearer to its Oathweave client when you run it. A code-only rollback works. |
 | [3.19.1](../UPGRADING.md#suite-3191-lucent-in-new-agent) | 3.18.0, 3.18.1 or 3.18.2 | No | Install the Magnus 4.1.1 host agent first. HiveXUI 0.18.0, Ardent Project Studio 0.10.0, Ardent 3.7.0 and Emberfold 0.6.0 support the optional Lucent 0.1.0 extension. |
-| [3.20.0](../UPGRADING.md#suite-3200-the-cognitive-lab) | 3.18.0, 3.18.1, 3.18.2 or 3.19.1 | No | Magnus 4.2.0 (stages Ardent 3.8.1 and the reviewed Lucent 0.2.0), HiveXUI 0.19.0 and Ardent Project Studio 0.11.0 (the Cognitive Lab), HiveMem 1.13.0, Emberpath 2.13.0 and Emberfold 0.7.0, none with a migration. Install the 4.2.0 Magnus host agent first. |
+| [3.20.0](../UPGRADING.md#suite-3200-the-cognitive-lab) | 3.18.0, 3.18.1, 3.18.2 or 3.19.1 | No | Magnus 4.2.1 (stages Ardent 3.8.1 and the reviewed Lucent 0.2.2), HiveXUI 0.19.0 and Ardent Project Studio 0.11.0 (the Cognitive Lab), HiveMem 1.13.0, Emberpath 2.13.0 and Emberfold 0.7.0, none with a migration. Install the 4.2.1 Magnus host agent first. |
 <!-- upgrade-matrix:end -->
 
 Use an exact version instead of `latest` to review and apply a specific release. Existing

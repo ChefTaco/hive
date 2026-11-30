@@ -685,7 +685,7 @@
       }
     },
     "magnus": {
-      "image": "ghcr.io/cheftaco/magnus-server@sha256:d8c638b270b2d839dd302cbe7a8d248e33d87eb689ea9e5cca28d8ea670b1e67",
+      "image": "ghcr.io/cheftaco/magnus-server@sha256:941234997b9c717cff612209b71fdb4caf390d6f01b5ab3c372446caa0f14fc2",
       "kind": "application",
       "storageFormat": "magnus-v1",
       "requiresLocal": [
@@ -720,7 +720,7 @@
         }
       },
       "initialization": {
-        "image": "ghcr.io/cheftaco/magnus-server@sha256:d8c638b270b2d839dd302cbe7a8d248e33d87eb689ea9e5cca28d8ea670b1e67",
+        "image": "ghcr.io/cheftaco/magnus-server@sha256:941234997b9c717cff612209b71fdb4caf390d6f01b5ab3c372446caa0f14fc2",
         "command": [
           "migrate"
         ],
@@ -728,7 +728,7 @@
           "verify-initialization"
         ]
       },
-      "version": "4.2.0",
+      "version": "4.2.1",
       "embermendProtocol": 1,
       "upgrade": {
         "minUpgradeFrom": "4.0.0",
@@ -742,8 +742,8 @@
       },
       "agentPackage": {
         "name": "@hivemagnus/magnus-agent",
-        "version": "4.2.0",
-        "integrity": "sha512-8Q9NqB5rcSxbEe6g/PRQCKO1zVNEokffh93aBJ8qFF8jkS7FW0M3NS97OfSdBYmH8yG8bQ1KZ0/hB5oUTH6BYA=="
+        "version": "4.2.1",
+        "integrity": "sha512-+42b3R/u2BRfSI6myXcBOz4ALVtRzsAWplu6bI5YeOzycBQ3sR+dASDZ0IJek01b6twOTihnzv+iX8ivM03r9g=="
       },
       "catalog": {
         "displayName": "Magnus",
@@ -1204,7 +1204,7 @@
       }
     },
     "magnus-gateway": {
-      "image": "ghcr.io/cheftaco/magnus-fleet-gateway@sha256:b94fb692372ed4bcffca722c77b2e0fd58f05f5b5e356734922abb560427c10a",
+      "image": "ghcr.io/cheftaco/magnus-fleet-gateway@sha256:962da5d15fc9d3f6999cce96edb45ce802c6648991b6594f853c38f842e2013c",
       "kind": "application",
       "storageFormat": "magnus-gateway-known-hosts-v1",
       "requiresLocal": [
@@ -1229,7 +1229,7 @@
           "start_period": "5s"
         }
       },
-      "version": "4.2.0",
+      "version": "4.2.1",
       "catalog": {
         "displayName": "Magnus Fleet Gateway",
         "description": "Optional web terminal for the Magnus console. Holds the restricted SSH key. Off unless selected.",

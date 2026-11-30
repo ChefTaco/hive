@@ -34,20 +34,20 @@ delete transaction or runtime receipts to force another attempt. See also
 
 ## Suite 3.20.0: the Cognitive Lab
 
-Upgrade from 3.19.1 or the 3.18 line. Install the Magnus 4.2.0 host agent first. A suite-managed
+Upgrade from 3.19.1 or the 3.18 line. Install the Magnus 4.2.1 host agent first. A suite-managed
 Magnus must already be on 4.0.0 or later. For an external Magnus, update that installation and its
-node agents separately. No database migration is required: Magnus 4.2.0, HiveMem 1.13.0 and
+node agents separately. No database migration is required: Magnus 4.2.1, HiveMem 1.13.0 and
 Emberpath 2.13.0 keep their storage formats, so the upgrade needs no `--allow-migrations` from
 3.18.0 or later.
 
 The Cognitive Lab's operator parts need Ardent Project Studio 0.11.0, which this release pins, and a
-node agent at studio level 7, which the 4.2.0 agent provides. Without it, the Lab says which
+node agent at studio level 7, which the 4.2.1 agent provides. Without it, the Lab says which
 upgrade it needs; older agents keep working otherwise. Upgrade the agents on the nodes that host
 Lucent profiles.
 
 On each node, stop its running managed Ardent profiles before using **Install package** to install
 the staged Ardent 3.8.1, as for 3.19.1. A profile that carries the reviewed Lucent 0.1.0 has that
-archive replaced by the reviewed 0.2.0 in place; any other Lucent archive stops the Ardent upgrade
+archive replaced by the reviewed 0.2.2 in place; any other Lucent archive stops the Ardent upgrade
 for review. Restart the profiles you stopped.
 
 HiveMem 1.13.0 accepts the memory types `self_knowledge` and `developmental`. A rollback to an
