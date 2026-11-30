@@ -75,7 +75,7 @@ unattended. Use the exact version setup reported for repeatable planning and app
 
 ```bash
 ./hive.sh plan    --config ~/.config/hive/ID/installation.json --release 3.20.0
-./hive.sh install --config ~/.config/hive/ID/installation.json --release 3.20.0 --non-interactive --yes
+./hive.sh install --config ~/.config/hive/ID/installation.json --release 3.20.1 --non-interactive --yes
 ./hive.sh status  --config ~/.config/hive/ID/installation.json
 ./hive.sh doctor  --config ~/.config/hive/ID/installation.json
 ```

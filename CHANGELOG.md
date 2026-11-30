@@ -6,6 +6,17 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [3.20.1] - 2026-11-30
+
+Magnus 4.2.2 stages Ardent 3.8.2, which adds the llama.cpp `thinking` setting: `false` turns off the
+default reasoning of chat templates such as Qwen (`reasoning_effort` cannot), for example on a
+profile that runs Lucent studies. New Agent's reviewed Lucent stays 0.2.2. The controller now
+follows a newer release checkout that shares its controller with the release named in the
+installation file: after an upgrade from 3.19.1, `post-upgrade`, `magnus-agent`, `doctor` and
+`backup` use 3.20.1 without `--release` (before, they kept the file's release and its older
+Magnus agent pin). `rollback` keeps the file's release as its default target. Every other pin is
+that of 3.20.0, and no product migrates data.
+
 ## [3.20.0] - 2026-11-30
 
 The Cognitive Lab is a Studio area in HiveXUI 0.19.0 beside Team, Room and Agents. Ardent Project
