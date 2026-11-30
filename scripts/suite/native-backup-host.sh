@@ -58,22 +58,26 @@ native_backup_product() {
   printf '%s\n' "$request" | native_backup_cli "$root" native-snapshot "$action" --request-file -
 }
 # The agent's own refusal, from what a failed native-snapshot call printed: Magnus prints
-# {"success":false,"error":{"code":...,"message":...}} on stdout and exits 1. Prints one line,
-# "CODE: message", and returns 1 for anything else (a CLI that did not run or printed no such
-# answer). The message is the agent's text, so it is reduced before it is shown: printable ASCII
-# only, a value after a credential-like name (secret, token, password, key, credential) and any
-# long opaque run (32 or more letters, digits, +, _, = or -) masked, and at most 240 characters.
+# {"success":false,"error":{"code":...,"message":...}} on stdout and exits 1. Prints exactly one
+# line, "CODE: message", from the first refusal on the last non-empty line, and returns 1 for
+# anything else (a CLI that did not run or printed no such answer). The message is the agent's
+# text, so it is reduced before it is shown: printable ASCII only; the value after a
+# credential-like name (secret, token, password, key, credential, auth), quoted or not, the word
+# after Bearer or Basic, and any long opaque run (32 or more letters, digits, +, _, = or -) are
+# masked; at most 240 characters.
 native_backup_refusal() {
   local reason
-  reason=$(printf '%s\n' "${1:-}" | head -c 65536 | grep -v '^[[:space:]]*$' | tail -n 1 | jq -er '
-    select(type=="object" and .success==false and (.error|type=="object")) | .error |
+  reason=$(printf '%s\n' "${1:-}" | head -c 65536 | grep -v '^[[:space:]]*$' | tail -n 1 | jq -ers '
+    [.[]|select(type=="object" and .success==false and (.error|type=="object"))][0] // empty | .error |
     ((.code|select(type=="string" and test("^[A-Z][A-Z0-9_]{0,63}$"))) // "UNKNOWN") as $code |
     (((.message|select(type=="string")) // "")
       | gsub("[^ -~]"; " ")
-      | gsub("(?<name>[A-Za-z0-9_.-]*(secret|token|passw|credential|key)[A-Za-z0-9_.-]*)\\s*[=:]\\s*[^\\s,;]+"; "\(.name)=[redacted]"; "i")
+      | gsub("\\b(?<scheme>bearer|basic)\\s+[^\\s,;\"'"'"'}]+"; "\(.scheme) [redacted]"; "i")
+      | gsub("[\"'"'"']?(?<name>[A-Za-z0-9_.-]*(secret|token|passw|credential|key|auth)[A-Za-z0-9_.-]*)[\"'"'"']?\\s*[=:]\\s*(\"[^\"]*\"?|'"'"'[^'"'"']*'"'"'?|[^\\s,;}]+)"; "\(.name)=[redacted]"; "i")
       | gsub("[A-Za-z0-9+_=-]{32,}"; "[redacted]")
       | gsub("\\s+"; " ") | ltrimstr(" ") | rtrimstr(" ")) as $message |
     $code + ": " + (if $message=="" then "(no message)" elif ($message|length)>240 then $message[0:237]+"..." else $message end)' 2>/dev/null) || return 1
+  [[ -n "$reason" && "$reason" != *$'\n'* ]] || return 1
   printf '%s\n' "$reason"
 }
 # A failed native-snapshot call as one clause for an error message: the agent's refusal when it

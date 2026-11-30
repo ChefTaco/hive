@@ -16,8 +16,10 @@ All notable changes to this project are documented in this file. The format is b
   refusal prints the agent's code and message, with what to do and that nothing was stopped. A
   refused shutdown, resume or recovery adds the same reason to its message, and so do the checks of
   stopped native profiles that a held backup and a restore continuation run. The agent's text is
-  reduced first: printable ASCII only, values after credential-like names and long opaque strings
-  masked, at most 240 characters. Nothing else in the agent's output or environment is printed.
+  reduced first: printable ASCII only; values after credential-like names (quoted or not, JSON keys
+  included), the word after `Bearer` or `Basic` and long opaque strings masked; at most 240
+  characters; exactly one line, from the first refusal. Nothing else in the agent's output or
+  environment is printed.
 - **A withdrawn release is refused on every path to it.** The launcher refused a withdrawn release
   (3.17.0 is withdrawn with `refuse` from 3.18.0) only for `plan`, `install`, `init` and `upgrade`
   given `--release`. The controller now checks the release it has selected, before anything is
