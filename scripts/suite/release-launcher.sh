@@ -198,7 +198,7 @@ hive_release_launch() {
     esac
   done
   # Without --release the controller selects the release (from --manifest, the installation file
-  # or this checkout) and checks its withdrawal itself, after the signature is verified.
+  # or this checkout) and checks its withdrawal itself; the signed manifest must then name it.
   [[ -n "$requested" ]] || return 0
   # A rollback runs in this checkout's controller, as before: only the withdrawal is checked here.
   case "$command" in install|init|plan|upgrade|admin-access) ;;
