@@ -6,6 +6,20 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [3.20.0] - 2026-11-30
+
+The Cognitive Lab is a Studio area in HiveXUI 0.19.0 beside Team, Room and Agents. Ardent Project
+Studio 0.11.0 serves its operator routes (Lucent status, beliefs and lineages, the safety review
+queue, mode changes and policy rollback, belief challenges) through Magnus 4.2.1's allow-listed
+Lucent relay, which needs the 4.2.1 node agent (studio level 7). Magnus 4.2.1 stages Ardent 3.8.1
+(capability version 2 cognitive hooks, `plugins_config`, typed development memories, attention
+manifests from Emberfold 0.7.0 and journal classification of the Lucent 0.2 tables) and offers the
+reviewed Lucent 0.2.2 in **New Agent**, replacing a retained reviewed 0.1.0 in place. HiveMem
+1.13.0 adds the `self_knowledge` and `developmental` memory types, which reasoning jobs never
+consolidate or rescore. Emberpath 2.13.0 returns optional cognitive signals (token log
+probabilities, entropy, sample agreement and reasoning budget, each with its provenance) when a
+request asks for them. None of these products migrates data; every other pin is that of 3.19.1.
+
 ## [3.19.1] - 2026-11-30
 
 HiveXUI 0.18.0 offers Lucent in **New Agent**. Magnus 4.1.1 stages Ardent 3.7.0
