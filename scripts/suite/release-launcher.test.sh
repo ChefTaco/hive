@@ -234,6 +234,25 @@ bash "$TEST_ROOT/hive.sh" upgrade --release 2.0.4 2> "$temporary/error" || fail 
 grep -q 'warning: release 2.0.4 was withdrawn: Synthetic warning.' "$temporary/error" || fail 'A warned release did not warn'
 bash "$TEST_ROOT/hive.sh" plan --release 2.0.6 2> "$temporary/error" || fail 'An unsigned withdrawal was trusted'
 bash "$TEST_ROOT/hive.sh" admin-access setup alice --release 2.0.5 --yes 2>/dev/null || fail 'Withdrawal stopped guided access to an installed release'
+# A code-only rollback into a refused release stops before any controller runs, naming the
+# replacement; a rollback to another release runs that release's verified controller.
+reject bash "$TEST_ROOT/hive.sh" rollback --config 'relative config.json' --release 2.0.5 --yes
+grep -q 'Release 2.0.5 was withdrawn: Synthetic defect. Use 2.0.6 instead.' "$temporary/error" || fail 'A rollback into a withdrawn release was not refused with its reason'
+reject bash "$TEST_ROOT/hive.sh" rollback --release latest
+grep -q 'names the exact release' "$temporary/error" || fail 'A rollback to latest was not refused'
+bash "$TEST_ROOT/hive.sh" rollback --config 'relative config.json' --release 2.0.4 --yes 2> "$temporary/error" || fail 'A rollback to a warned release was refused'
+[[ $(cat "$TEST_RESULT") == local ]] || fail 'A rollback to the release of this checkout did not run locally'
+grep -q 'warning: release 2.0.4 was withdrawn' "$temporary/error" || fail 'A rollback to a warned release did not warn'
+HIVE_ALLOW_WITHDRAWN_RELEASE=2.0.5 bash "$TEST_ROOT/hive.sh" rollback --config 'relative config.json' --release 2.0.5 --yes 2> "$temporary/error" || fail 'The explicit override did not allow a recovery rollback'
+jq -e '.args==["rollback","--config","relative config.json","--release","2.0.5","--yes"]' "$TEST_RESULT" >/dev/null || fail 'The rollback did not run the verified release controller'
+grep -Fq "running release 2.0.5 from $XDG_DATA_HOME/hive/releases/2.0.5" "$temporary/error" || fail 'The rollback did not report the release controller'
+# Custom signed files do not bypass a withdrawal; other commands are not affected by it.
+reject bash "$TEST_ROOT/hive.sh" install --release 2.0.5 --manifest synthetic.json
+grep -q 'Release 2.0.5 was withdrawn' "$temporary/error" || fail 'A custom manifest bypassed the withdrawal'
+bash "$TEST_ROOT/hive.sh" rollback --release 2.0.4 --manifest synthetic.json 2>/dev/null
+[[ $(cat "$TEST_RESULT") == local ]] || fail 'A custom manifest for a warned release did not run locally'
+bash "$TEST_ROOT/hive.sh" backup --release 2.0.5 2>/dev/null
+[[ $(cat "$TEST_RESULT") == local ]] || fail 'A withdrawal stopped a command on the installed release'
 rm -f -- "$TEST_ROOT/releases/2.0.99.json" "$TEST_ROOT/releases/2.0.99.json.sig" "$TEST_ROOT/releases/2.0.100.json" "$TEST_ROOT/releases/2.0.100.json.sig"
 # The repository's own rotation history is a valid chain ending at trust/publisher.pub.
 bash "$ROOT/scripts/release/publisher-key-rotation.sh" check >/dev/null || fail 'The repository publisher key rotation history is invalid'

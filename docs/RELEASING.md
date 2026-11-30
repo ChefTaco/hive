@@ -142,10 +142,15 @@ each version is an earlier signed release in `releases/`, the action is `refuse`
 reason is one line of at most 300 characters and a replacement is later. The list is cumulative:
 the build fails when it drops an entry of the newest earlier manifest. The launcher reads the
 newest manifest in its own checkout whose signature verifies, and before `plan`, `install`,
-`init` or `upgrade` with `--release` (exact or `latest`) refuses a `refuse` release and warns
-about a `warn` one. `HIVE_ALLOW_WITHDRAWN_RELEASE=X.Y.Z` runs exactly that refused release, for a
-recovery that needs it. A withdrawal reaches a launcher with the release that carries it: an older
-checkout, or a custom `--manifest`, does not know it.
+`init`, `upgrade` or `rollback` with `--release` (exact, or `latest` except for `rollback`) refuses a
+`refuse` release and warns about a `warn` one, also when `--manifest`, `--signature` or
+`--trust-key` name custom signed files. A `rollback` to an exact release then runs that release's
+verified controller, as an upgrade does. `HIVE_ALLOW_WITHDRAWN_RELEASE=X.Y.Z` runs exactly that
+refused release, for a recovery that needs it. Other commands (`backup`, `status` and the rest) are
+not affected, so an installation that runs a withdrawn release can still be backed up and upgraded
+away. A withdrawal reaches a launcher with the release that carries it: a checkout of an older
+release, including the withdrawn release itself, does not know it, so run `rollback --release` from
+a current checkout rather than from the retained checkout of the release you return to.
 
 ## The publisher key
 
