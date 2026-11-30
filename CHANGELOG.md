@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [3.20.2] - 2026-11-30
+
+Magnus 4.2.3 stages Ardent 3.8.3. Ardent 3.8.1 and 3.8.2 classified three Lucent 0.2 tables that
+carry a status column as passive, so a stopped profile with Lucent 0.2 was never idle and its
+native backups and upgrades were refused. Ardent 3.8.3 classifies them as settled state tables.
+The Magnus node agent also writes its Ardent package receipt as 0600 explicitly. Every other pin is
+that of 3.20.1, and no product migrates data.
+
 ## [3.20.1] - 2026-11-30
 
 Magnus 4.2.2 stages Ardent 3.8.2, which adds the llama.cpp `thinking` setting: `false` turns off the
