@@ -57,6 +57,32 @@ native_backup_product() {
   local action=$1 request=$2 root=$3
   printf '%s\n' "$request" | native_backup_cli "$root" native-snapshot "$action" --request-file -
 }
+# The agent's own refusal, from what a failed native-snapshot call printed: Magnus prints
+# {"success":false,"error":{"code":...,"message":...}} on stdout and exits 1. Prints one line,
+# "CODE: message", and returns 1 for anything else (a CLI that did not run or printed no such
+# answer). The message is the agent's text, so it is reduced before it is shown: printable ASCII
+# only, a value after a credential-like name (secret, token, password, key, credential) and any
+# long opaque run (32 or more letters, digits, +, _, = or -) masked, and at most 240 characters.
+native_backup_refusal() {
+  local reason
+  reason=$(printf '%s\n' "${1:-}" | head -c 65536 | grep -v '^[[:space:]]*$' | tail -n 1 | jq -er '
+    select(type=="object" and .success==false and (.error|type=="object")) | .error |
+    ((.code|select(type=="string" and test("^[A-Z][A-Z0-9_]{0,63}$"))) // "UNKNOWN") as $code |
+    (((.message|select(type=="string")) // "")
+      | gsub("[^ -~]"; " ")
+      | gsub("(?<name>[A-Za-z0-9_.-]*(secret|token|passw|credential|key)[A-Za-z0-9_.-]*)\\s*[=:]\\s*[^\\s,;]+"; "\(.name)=[redacted]"; "i")
+      | gsub("[A-Za-z0-9+_=-]{32,}"; "[redacted]")
+      | gsub("\\s+"; " ") | ltrimstr(" ") | rtrimstr(" ")) as $message |
+    $code + ": " + (if $message=="" then "(no message)" elif ($message|length)>240 then $message[0:237]+"..." else $message end)' 2>/dev/null) || return 1
+  printf '%s\n' "$reason"
+}
+# A failed native-snapshot call as one clause for an error message: the agent's refusal when it
+# gave one, else empty.
+native_backup_refusal_clause() {
+  local reason
+  reason=$(native_backup_refusal "${1:-}") || return 0
+  printf ' (the Magnus agent refused: %s)' "$reason"
+}
 native_backup_binding() {
   local root=$1 console_name fqdn port url identity
   jq -e '.placements.magnus!=null and .console!=null' <<< "$input" >/dev/null || native_backup_error 'Owned profiles need their local suite Magnus coordinator' || return 1
@@ -170,9 +196,18 @@ native_backup_overlap() {
     native_backup_error 'Declared agents overlap Magnus native custody; select one recovery owner'
 }
 native_backup_inspect() {
-  local discovery=$1 inventory
-  inventory=$(native_backup_product inspect '{}' "$(jq -er .root <<< "$discovery")") || native_backup_error 'Installed Magnus lacks a usable native-snapshot CLI; update it before backing up these profiles' || return 1
-  jq -e '.schemaVersion==1 and (.inventorySha256|test("^[a-f0-9]{64}$")) and (.targetSha256|test("^[a-f0-9]{64}$")) and (.profiles|type=="array") and .target.uid>0' <<< "$inventory" >/dev/null || return 1
+  local discovery=$1 inventory reason
+  # Two different failures: a CLI that did not run or answered nothing Hive reads, and an agent
+  # that ran and refused (its profiles are not in a state it can snapshot). Nothing is stopped yet.
+  if ! inventory=$(native_backup_product inspect '{}' "$(jq -er .root <<< "$discovery")"); then
+    if reason=$(native_backup_refusal "$inventory"); then
+      native_backup_error "The installed Magnus agent refused to inspect its native profiles: $reason. Nothing was stopped. Fix what it names on this host, then retry; for example, move a profile plugin that lives outside the profile and install directories into them, or remove it. The agent's own native-snapshot inspect, run there as root, gives the same answer"
+      return 1
+    fi
+    native_backup_error 'Installed Magnus lacks a usable native-snapshot CLI (it did not run, or gave no answer Hive can read); update or repair it before backing up these profiles'; return 1
+  fi
+  jq -e '.schemaVersion==1 and (.inventorySha256|test("^[a-f0-9]{64}$")) and (.targetSha256|test("^[a-f0-9]{64}$")) and (.profiles|type=="array") and .target.uid>0' <<< "$inventory" >/dev/null ||
+    native_backup_error 'The installed Magnus agent returned a native-snapshot inventory this controller does not understand; use a Hive release that supports this Magnus' || return 1
   native_backup_overlap "$inventory" || return 1
   printf '%s\n' "$inventory"
 }
@@ -266,7 +301,7 @@ native_backup_begin() {
   native_backup_write "$NATIVE_BACKUP_META" "$meta" || return 1
   native_backup_coordinator reserve "$meta" > "$NATIVE_BACKUP_SESSION/reserve.json" || native_backup_error "Native admission remains held; inspect $NATIVE_BACKUP_SESSION" || return 1
   meta=$(jq '.phase="reserved"' <<< "$meta"); native_backup_write "$NATIVE_BACKUP_META" "$meta" || return 1
-  quiesced=$(native_backup_product quiesce "$(jq -nc --arg session "$session" --arg state "$NATIVE_BACKUP_SESSION/state" --arg inventory "$(jq -er .inventorySha256 <<< "$inventory")" '{session:$session,state:$state,expectedInventorySha256:$inventory}')" "$(jq -er .root <<< "$found")") || native_backup_error "Native shutdown requires recovery: $NATIVE_BACKUP_SESSION" || return 1
+  quiesced=$(native_backup_product quiesce "$(jq -nc --arg session "$session" --arg state "$NATIVE_BACKUP_SESSION/state" --arg inventory "$(jq -er .inventorySha256 <<< "$inventory")" '{session:$session,state:$state,expectedInventorySha256:$inventory}')" "$(jq -er .root <<< "$found")") || native_backup_error "Native shutdown requires recovery: $NATIVE_BACKUP_SESSION$(native_backup_refusal_clause "$quiesced")" || return 1
   jq -e --arg session "$session" '.session==$session and (.stoppedInventorySha256|test("^[a-f0-9]{64}$"))' <<< "$quiesced" >/dev/null || return 1
   meta=$(jq --arg sha "$(jq -er .stoppedInventorySha256 <<< "$quiesced")" '.phase="quiesced"|.stoppedInventorySHA256=$sha' <<< "$meta"); native_backup_write "$NATIVE_BACKUP_META" "$meta" || return 1
   native_backup_coordinator verify "$meta" > "$NATIVE_BACKUP_SESSION/verify.json" || native_backup_error "Native fence verification failed; inspect $NATIVE_BACKUP_SESSION" || return 1
@@ -433,7 +468,7 @@ native_backup_finish() {
   case "$phase" in quiesced|captured|restored|resumed) ;; *) native_backup_error "Native session remains held; inspect $NATIVE_BACKUP_SESSION"; return 1;; esac
   native_backup_coordinator verify "$meta" > "$NATIVE_BACKUP_SESSION/finish-fence.json" || native_backup_error "Native admission is not proven; inspect $NATIVE_BACKUP_SESSION" || return 1
   if [[ "$phase" != resumed ]]; then
-    result=$(native_backup_product resume "$(jq -nc --arg state "$NATIVE_BACKUP_SESSION/state" '{state:$state}')" "$(jq -er .root <<< "$meta")") || native_backup_error "Native services remain held; inspect $NATIVE_BACKUP_SESSION" || return 1
+    result=$(native_backup_product resume "$(jq -nc --arg state "$NATIVE_BACKUP_SESSION/state" '{state:$state}')" "$(jq -er .root <<< "$meta")") || native_backup_error "Native services remain held; inspect $NATIVE_BACKUP_SESSION$(native_backup_refusal_clause "$result")" || return 1
     jq -e '.resumed==true' <<< "$result" >/dev/null || return 1
     meta=$(jq '.phase="resumed"' <<< "$meta"); native_backup_write "$NATIVE_BACKUP_META" "$meta" || return 1
   fi
@@ -497,7 +532,7 @@ native_backup_recover() (
   native_backup_write "$recovery/approval.json" "$approval" || return 1
   result=$(native_backup_product recover-quiesce "$(jq -nc --arg state "$state" --arg session "$session" --arg current "$(jq -er .expectedCurrentInventorySHA256 <<< "$approval")" --arg journal "$journal_sha" '{state:$state,session:$session,expectedCurrent:$current,expectedJournalSHA256:$journal}')" "$(jq -er .root <<< "$meta")") || {
     [[ -z "$result" ]] || native_backup_write "$recovery/product-refusal.json" "$result" || true
-    native_backup_error "Native recovery remains held; inspect $recovery"; return 1;
+    native_backup_error "Native recovery remains held; inspect $recovery$(native_backup_refusal_clause "$result")"; return 1;
   }
   native_backup_write "$recovery/product-recovery.json" "$result" || return 1
   jq -e --arg state "$state" --arg session "$session" --arg target "$(jq -er .targetSha256 <<< "$meta")" --arg previous "$journal_sha" --arg current "$(jq -er .expectedCurrentInventorySHA256 <<< "$approval")" '.schemaVersion==1 and .recovered==true and .state==$state and .session==$session and .targetSha256==$target and .previousJournalSHA256==$previous and .historySHA256==$previous and .historyPath==($state+"/history/journal-"+$previous+".json") and (.journalSHA256|test("^[a-f0-9]{64}$")) and .stoppedInventorySha256==$current and .safety.active==0 and .safety.unknown==0 and .safety.unsupported==0' <<< "$result" >/dev/null || return 1

@@ -39,6 +39,7 @@ native_backup_product() {
   case "$action" in
     inspect)
       [[ ! -e "$temporary/unsupported-cli" ]] || return 1
+      if [[ -e "$temporary/refused-cli" ]]; then cat "$temporary/refused-cli"; return 1; fi
       phase=$(cat "$temporary/product-phase"); sha=$live
       [[ "$phase" != stopped ]] || sha=$stopped; [[ "$phase" != restored ]] || sha=$restored_sha
       [[ "$phase" != live ]] || active=true
@@ -113,7 +114,22 @@ rmdir "$directory/no-native-profiles"; rm "$temporary/no-profiles"
 touch "$temporary/unsupported-cli"
 if native_backup_begin > "$temporary/refused" 2>&1; then fail 'Unknown CLI accepted existing profiles'; fi
 ! grep -qE 'quiesce|coordinator:reserve' "$temporary/calls" || fail 'Unsupported CLI stopped or fenced anything'
+grep -q 'lacks a usable native-snapshot CLI' "$temporary/refused" || fail 'A CLI that gave no answer was not reported as unusable'
 rm "$temporary/unsupported-cli"; : > "$temporary/calls"
+# An agent that runs and refuses is not "missing": its code and message are shown, reduced.
+printf '{"success":false,"error":{"code":"NATIVE_SNAPSHOT_REFUSED","message":"A profile plugin is outside the declared native snapshot roots"}}\n' > "$temporary/refused-cli"
+if native_backup_begin > "$temporary/refused" 2>&1; then fail 'A refused inspection was accepted'; fi
+grep -q 'The installed Magnus agent refused to inspect its native profiles: NATIVE_SNAPSHOT_REFUSED: A profile plugin is outside the declared native snapshot roots. Nothing was stopped' "$temporary/refused" || { cat "$temporary/refused" >&2; fail 'The agent refusal was not shown'; }
+grep -q 'move a profile plugin' "$temporary/refused" || fail 'The refusal has no hint'
+! grep -q 'lacks a usable' "$temporary/refused" || fail 'A refusal was reported as a missing CLI'
+jq -nc --arg message "$(printf 'Cannot read /opt/x\n\033[31mAPI_TOKEN=fake-value-0001 password: fake-password %s %s' "$(printf 'Z%.0s' {1..48})" "$(printf 'long %.0s' {1..80})")" '{success:false,error:{code:"not a code",message:$message}}' > "$temporary/refused-cli"
+if native_backup_begin > "$temporary/refused" 2>&1; then fail 'A refused inspection was accepted'; fi
+grep -q 'refused to inspect its native profiles: UNKNOWN: Cannot read /opt/x' "$temporary/refused" || { cat "$temporary/refused" >&2; fail 'An unexpected code was not replaced'; }
+! grep -qe 'fake-value-0001' -e 'fake-password' -e 'ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ' "$temporary/refused" || fail 'A secret-looking value reached the message'
+! grep -q $'\033' "$temporary/refused" || fail 'A control character reached the message'
+[[ $(grep -o 'UNKNOWN: .*\. Nothing was stopped' "$temporary/refused" | wc -c) -le 280 ]] || fail 'The agent message is not bounded'
+! grep -qE 'quiesce|coordinator:reserve' "$temporary/calls" || fail 'A refused inspection stopped or fenced anything'
+rm "$temporary/refused-cli"; : > "$temporary/calls"
 touch "$temporary/no-space"
 if native_backup_begin > "$temporary/refused" 2>&1; then fail 'Insufficient space accepted'; fi
 ! grep -q quiesce "$temporary/calls" || fail 'Disk refusal occurred after stopping'
@@ -235,6 +251,7 @@ archive=recovery-only; plan=$(printf 'c%.0s' {1..64})
 input=$(jq --arg source "$(printf 'd%.0s' {1..64})" '.controllerSourceSHA256=$source' <<< "$input")
 touch "$temporary/quiesce-failure"
 if native_backup_begin > "$temporary/refused" 2>&1; then fail 'Recovery fixture did not hold its failed shutdown'; fi
+grep -q 'Native shutdown requires recovery: .*(the Magnus agent refused: NATIVE_SNAPSHOT_REFUSED: Inventory changed after shutdown)' "$temporary/refused" || { cat "$temporary/refused" >&2; fail 'The shutdown refusal reason was hidden'; }
 rm "$temporary/quiesce-failure"
 old_scope=$NATIVE_BACKUP_SESSION; old_meta=$NATIVE_BACKUP_META; old_plan=$plan
 jq -nc --arg plan "$plan" '{schema:1,plan:$plan,operation:"backup",phase:"recovery-required",version:"1.0.0"}' > "$directory/transaction.json"
