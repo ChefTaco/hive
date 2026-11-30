@@ -1134,7 +1134,7 @@ tls_source_state() {
   done <<< "$files"
   if ((${#missing[@]}==0)); then printf 'native\n'; return; fi
   if ((present==0)); then printf 'retired\n'; return; fi
-  die "Some native files are gone while others remain (missing: ${missing[*]}). tls-refresh reads either every native file or, once all of them are retired, the suite's own copies; restore the missing files or retire the rest"
+  die "Some native files are gone while others remain (missing: ${missing[*]}). tls-refresh and verify read either every native file or, once all of them are retired, the suite's own copies; restore the missing files or retire the rest"
 }
 # The listeners of a retired installation: the certificate record, else the configuration.
 retired_listeners() {
