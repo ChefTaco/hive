@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [3.19.1] - 2026-11-30
+
+HiveXUI 0.18.0 offers Lucent in **New Agent**. Magnus 4.1.1 stages Ardent 3.7.0
+and verifies the Lucent 0.1.0 extension. Ardent Project Studio 0.10.0 runs studies
+and challenges on the selected agent. Emberfold 0.6.0 reports which sources reached
+the model. Lucent starts in off mode and records study evidence within the profile.
+
 ### Fixed
 
 - **A Magnus agent that refuses a native snapshot is no longer reported as missing.** When the

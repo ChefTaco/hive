@@ -302,10 +302,11 @@ for version in 3.7.0 3.9.9; do
   node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/magnus-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/magnus.json" >/dev/null
   jq -e '.components.magnus|has("upgrade")|not' "$temporary/magnus.json" >/dev/null || { echo "Magnus $version gained an upgrade contract" >&2; exit 1; }
 done
-for version in 4.0.0 4.2.1; do
+for version in 4.0.0 4.0.1 4.1.0 4.2.1; do
+  case "$version" in 4.0.*) floor=3.7.0;; *) floor=4.0.0;; esac
   jq --arg version "$version" --arg integrity "$integrity" '.products.magnus.version=$version | .products["magnus-gateway"].version=$version | .magnusAgent={name:"@hivemagnus/magnus-agent",version:$version,integrity:$integrity}' "$temporary/inputs.json" > "$temporary/magnus-inputs.json"
   node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/magnus-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/magnus.json" >/dev/null
-  jq -e '.components.magnus.upgrade=={minUpgradeFrom:"3.7.0",removedEnvironment:["IAM_CORE_URL","IAM_TOKEN_ISSUER","IAM_TOKEN_AUDIENCE","HIVE_ROUTER_ADMIN_URL","HIVE_ROUTER_CA_PATH"]}' "$temporary/magnus.json" >/dev/null || { echo "Magnus $version lacks the reviewed upgrade contract" >&2; exit 1; }
+  jq -e --arg floor "$floor" '.components.magnus.upgrade=={minUpgradeFrom:$floor,removedEnvironment:["IAM_CORE_URL","IAM_TOKEN_ISSUER","IAM_TOKEN_AUDIENCE","HIVE_ROUTER_ADMIN_URL","HIVE_ROUTER_CA_PATH"]}' "$temporary/magnus.json" >/dev/null || { echo "Magnus $version lacks the reviewed upgrade contract" >&2; exit 1; }
   diff <(jq 'del(.components.magnus, .components["magnus-gateway"])' "$temporary/magnus.json") <(jq 'del(.components.magnus, .components["magnus-gateway"])' "$temporary/original.json") >/dev/null || { echo 'The Magnus upgrade contract changed another component' >&2; exit 1; }
   diff <(jq '.components.magnus|del(.upgrade, .version, .agentPackage, .catalog)' "$temporary/magnus.json") <(jq '.components.magnus|del(.version, .catalog)' "$temporary/original.json") >/dev/null || { echo 'The Magnus upgrade contract changed the Magnus service' >&2; exit 1; }
 done

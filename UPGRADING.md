@@ -32,7 +32,24 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
-## Withdrawn releases and rollbacks (from 3.18.3)
+## Suite 3.19.1: Lucent in New Agent
+
+Upgrade from the 3.18 line. Install the Magnus 4.1.1 host agent first. A suite-managed
+Magnus must already be on 4.0.0 or later. For an external Magnus, update that installation
+and the nodes that will host Lucent separately. No database migration is required from 3.18.
+
+Before a backup or upgrade on a suite-managed Ardent node, run the installed Magnus agent's
+`native-snapshot inspect --json` with its service environment. Its `safety` counts include
+unfinished studies, pending memory projections and uncertain tasks. A nonzero count can keep
+the native services stopped after capture. Review the affected profiles before taking them offline.
+
+On the selected node, stop its running managed Ardent profiles before using **Install package**
+to install the staged Ardent 3.7.0. Magnus checks the published Lucent archive and installed
+files. Restart any profiles you stopped. Select Lucent when creating a profile with **New Agent**.
+Enable its study mode on that profile before starting a study or challenge in Studio’s Cognitive Lab.
+
+
+## Withdrawn releases and rollbacks (from 3.19.1)
 
 3.17.0 stays withdrawn: its controller refuses a double-quoted, escaped environment value (such as
 an Embermend grant administrator access wrote) after it has stopped services. Use 3.17.1 or later.
@@ -45,7 +62,7 @@ the one that withdrew it) does not know about the withdrawal. `HIVE_ALLOW_WITHDR
 still runs exactly that release for a recovery that needs it. Other commands are unchanged, so an
 installation still on 3.17.0 can be backed up and upgraded as usual.
 
-## Native snapshot refusals and retired native installations (from 3.18.3)
+## Native snapshot refusals and retired native installations (from 3.19.1)
 
 - **Backups and upgrades with native agent profiles.** When the Magnus host agent refuses to
   inspect its profiles, Hive now prints the agent's reason, such as `NATIVE_SNAPSHOT_REFUSED: A
