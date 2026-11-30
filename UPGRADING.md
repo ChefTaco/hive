@@ -32,6 +32,14 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Suite 3.20.1: Ardent thinking setting and the release default
+
+Upgrade from 3.20.0, 3.19.1 or the 3.18 line as for 3.20.0. No database migration is required. After
+the suite upgrade, run `./hive.sh post-upgrade` from the 3.20.1 checkout: it now installs the
+Magnus 4.2.2 host agent without `--release`. Then install the staged Ardent 3.8.2 on nodes that
+host managed Ardent profiles (stop them first, as before). To turn reasoning off on a llama.cpp
+profile whose chat template reasons by default, set `providers.llamacpp.thinking: false`.
+
 ## Suite 3.20.0: the Cognitive Lab
 
 Upgrade from 3.19.1 or the 3.18 line. Install the Magnus 4.2.1 host agent first. A suite-managed

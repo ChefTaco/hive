@@ -268,6 +268,18 @@ jq '.release="9.9.0"' "$temporary/installation.json" > "$temporary/upgraded.json
 [[ $(HIVE_ROOT=$checkout HIVE_MANIFEST= HIVE_CONFIG=$temporary/upgraded.json hive_default_release 2> "$temporary/default.log") == 9.9.1 ]] || fail 'The checkout release was not the default after an upgrade'
 grep -qF 'using release 9.9.1' "$temporary/default.log" && grep -qF 'names 9.9.0' "$temporary/default.log" || fail 'The release choice was not reported'
 [[ $(sha256sum "$temporary/upgraded.json") == "$before" ]] || fail 'The installation file was changed'
+# Consecutive releases can share a controller: a file naming an older release with this same
+# controller still yields the newer checkout release, and an older checkout keeps the newer file.
+# A release checkout is a clone of its tag, which identifies it among releases sharing the controller.
+jq '.version="9.9.0"' "$checkout/releases/9.9.1.json" > "$checkout/releases/9.9.0.json"
+git -C "$checkout" tag v9.9.1
+[[ $(HIVE_ROOT=$checkout HIVE_MANIFEST= HIVE_CONFIG=$temporary/upgraded.json hive_default_release 2>/dev/null) == 9.9.1 ]] || fail 'A shared controller kept the older release named in the file'
+[[ $(HIVE_OPERATION=rollback HIVE_ROOT=$checkout HIVE_MANIFEST= HIVE_CONFIG=$temporary/upgraded.json hive_default_release 2>/dev/null) == 9.9.0 ]] || fail 'A rollback lost the release named in the file'
+jq '.release="9.9.2"' "$temporary/installation.json" > "$temporary/newer.json"
+jq '.version="9.9.2"' "$checkout/releases/9.9.1.json" > "$checkout/releases/9.9.2.json"
+[[ $(HIVE_ROOT=$checkout HIVE_MANIFEST= HIVE_CONFIG=$temporary/newer.json hive_default_release 2>/dev/null) == 9.9.2 ]] || fail 'An older checkout replaced a newer release it shares a controller with'
+git -C "$checkout" tag -d v9.9.1 >/dev/null
+rm "$checkout/releases/9.9.0.json" "$checkout/releases/9.9.2.json"
 # A file naming the release this controller pins, an unknown checkout, or an explicit manifest wins.
 jq '.release="9.9.1"' "$temporary/installation.json" > "$temporary/current.json"
 [[ $(HIVE_ROOT=$checkout HIVE_MANIFEST= HIVE_CONFIG=$temporary/current.json hive_default_release 2>&1) == 9.9.1 ]] || fail 'A matching release was reported or replaced'
