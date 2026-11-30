@@ -36,19 +36,14 @@ delete transaction or runtime receipts to force another attempt. See also
 
 3.17.0 stays withdrawn: its controller refuses a double-quoted, escaped environment value (such as
 an Embermend grant administrator access wrote) after it has stopped services. Use 3.17.1 or later.
-From this release the launcher also refuses a code-only rollback into a withdrawn release, and a
-withdrawn release named with custom `--manifest`, `--signature` or `--trust-key` files:
-
-```bash
-./hive.sh rollback --config ~/.config/hive/ID/installation.json --release 3.17.1
-```
-
-Run it from a current checkout. With an exact release it checks the withdrawal and then runs that
-release's verified controller, so you no longer need to switch to the release's retained checkout
-first. A checkout of 3.17.0 itself (or of any release before the one that withdrew it) does not
-know about the withdrawal. `HIVE_ALLOW_WITHDRAWN_RELEASE=X.Y.Z` still runs exactly that release
-for a recovery that needs it. Other commands are unchanged, so an installation still on 3.17.0 can
-be backed up and upgraded as usual.
+From this release a withdrawn release is refused on every path to it, not only with `--release`:
+for `plan`, `install`, `init`, `upgrade` and `rollback`, also when a custom `--manifest` is given
+without `--release`, and when neither is given and the installation file (or the checkout) names
+it. Rollbacks work as before: run them from the checkout whose controller should perform them, as
+the release notes of each release describe. A checkout of 3.17.0 itself (or of any release before
+the one that withdrew it) does not know about the withdrawal. `HIVE_ALLOW_WITHDRAWN_RELEASE=X.Y.Z`
+still runs exactly that release for a recovery that needs it. Other commands are unchanged, so an
+installation still on 3.17.0 can be backed up and upgraded as usual.
 
 ## Native snapshot refusals and retired native installations (from 3.18.3)
 
@@ -60,7 +55,11 @@ be backed up and upgraded as usual.
 - **`migrate-native verify` after the native files are retired.** It no longer refuses: it checks
   what the retained records and the running suite prove (see
   [Verification](deployment/MIGRATE_NATIVE.md#verification)). The native stores are gone, so
-  `migrate-native rollback` is no longer a way back; the pre-change backups are.
+  `migrate-native rollback` is no longer a way back; the pre-change backups are. Before you archive
+  `/var/lib/hive-iam-keyring`, run `migrate-native verify` once with this release: it records the
+  native keyring's SHA-256 in `migration/native-keyring.json`, so later checks can prove the suite
+  still signs with the native key. An installation whose keyring is already gone reports the key as
+  not compared.
 - **`migrate-native tls-refresh` after the native files are retired** now also regenerates
   `config/ingress/native-routes.caddy` and `native-listeners.caddy` when they differ from what this
   controller generates. The first run after the upgrade may therefore replace them and restart the

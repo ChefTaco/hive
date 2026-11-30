@@ -18,28 +18,37 @@ All notable changes to this project are documented in this file. The format is b
   stopped native profiles that a held backup and a restore continuation run. The agent's text is
   reduced first: printable ASCII only, values after credential-like names and long opaque strings
   masked, at most 240 characters. Nothing else in the agent's output or environment is printed.
-- **`hive.sh rollback --release X.Y.Z` checks withdrawn releases.** The launcher refused a withdrawn
-  release (3.17.0 is withdrawn with `refuse` from 3.18.0) for `plan`, `install`, `init` and
-  `upgrade` only. It now also refuses a code-only rollback into one, naming the replacement, and
-  then runs the exact release's verified controller, as an upgrade does; `latest` is refused for a
-  rollback. Custom `--manifest`, `--signature` or `--trust-key` files no longer skip the check.
-  `HIVE_ALLOW_WITHDRAWN_RELEASE=X.Y.Z` still runs exactly that release for a recovery. A checkout
-  of the withdrawn release itself cannot know it was withdrawn: roll back from a current checkout.
+- **A withdrawn release is refused on every path to it.** The launcher refused a withdrawn release
+  (3.17.0 is withdrawn with `refuse` from 3.18.0) only for `plan`, `install`, `init` and `upgrade`
+  given `--release`. The controller now checks the release it has selected, before anything is
+  planned or changed, for `plan`, `install`, `init`, `upgrade` and `rollback`. That covers
+  `--release`, a custom `--manifest` without `--release` (the signed manifest must name the release
+  it claims) and the installation file's or checkout's own release. A `rollback --release` is also
+  checked by the launcher, and still runs in the current checkout's controller; `latest` is refused
+  for it. `HIVE_ALLOW_WITHDRAWN_RELEASE=X.Y.Z` still runs exactly that release for a recovery. A
+  checkout of the withdrawn release itself cannot know it was withdrawn.
 - **`hive.sh migrate-native verify` on a migrated installation whose native files were archived
   and removed.** It read the native environment files and refused. It now tells the two states
   apart as `tls-refresh` does. Retired, it checks the preservation receipt, the probes and served
   copies of every listener (including `tls-refresh`'s certificate check), a token for the native
-  machine client from the suite's copied credentials (verified with the native keyring where it was
-  kept, otherwise the suite's byte-identical copy) against the recorded native issuer, the copied
-  memory credential and the retirement marker. The native stores are retired, so they are not
-  compared and `rollback` is no longer available; the result says so (`source: "retired"`).
+  machine client from the suite's copied credentials against the recorded native issuer, the copied
+  memory credential and the retirement marker. The token is verified with the native keyring where
+  it was kept. Otherwise the suite's copy must match the native keyring's SHA-256, which
+  preservation, and each `verify` while the native keyring is present
+  (`migration/native-keyring.json`), now record. Without such a record the signature is reported as
+  checked with the suite's key only (`signatureVerifiedWithNativeKey: null`,
+  `keyComparedWithNative: false`), never as the native key. The native stores are retired, so they
+  are not compared and `rollback` is no longer available; the result says so (`source: "retired"`).
 - **`hive.sh migrate-native tls-refresh` regenerates the ingress route and listener files on a
   retired installation.** `native-routes.caddy` and `native-listeners.caddy` were written only by a
   native refresh, so a retired installation kept what an earlier controller wrote. They are now
   generated from this controller and the retained listeners (`migration/native-tls.json`, else
   `console.nativeListeners`) and replaced, in the same backed-up change as a certificate renewal,
   only when they differ; the result lists them in `regenerated`. A record that names another
-  service behind a port is refused before any change.
+  service behind a port, a port that is not a port number, or an incomplete generated file is
+  refused before any change. A served-check failure restores them only when it was not there
+  before they changed, so a certificate that already failed does not make every run write,
+  restart and restore again.
 
 ## [3.18.2] - 2026-11-29
 

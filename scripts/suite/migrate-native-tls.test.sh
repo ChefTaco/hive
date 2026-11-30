@@ -88,6 +88,8 @@ cat > "$temporary/bin/docker" <<STUB
 printf '%s\n' "\$*" >> "$temporary/docker.calls"
 # What an ingress served before a restart (stale-PORT) ends with the restart.
 [[ "\$*" != *'restart ingress'* ]] || rm -f "$temporary"/stale-*
+# What an ingress serves only after its next restart (post-restart-PORT).
+if [[ "\$*" == *'restart ingress'* ]]; then for file in "$temporary"/post-restart-*; do [[ -f "\$file" ]] && mv "\$file" "$temporary/serve-\${file##*post-restart-}"; done; fi
 if [[ "\$*" == *'restart ingress'* && -e "$temporary/kill-at-restart" ]]; then rm -f "$temporary/kill-at-restart"; kill -9 "\$PPID"; fi
 [[ "\$*" != *'restart ingress'* || ! -e "$temporary/fail-restart" ]]
 STUB
@@ -224,6 +226,36 @@ before=$(snapshot)
 refused 'names hivemem:18790 behind port 4020, where this controller serves emberpath:4020'
 [[ "$(snapshot)" == "$before" ]] && ! restarted || fail 'A refused regeneration changed something'
 cp "$temporary/record.json" "$directory/migration/native-tls.json"
+# So is a port that is not a port number, before anything is written.
+cp "$temporary/input.json" "$temporary/input.kept"
+for bad in '"4020; :9 {"' 70000 0 4020.5; do
+  jq --argjson bad "$bad" '.console.nativeListeners|=map(if .port==4020 then .port=$bad else . end)' "$temporary/input.kept" > "$temporary/input.json"
+  printf '# stale\n' >> "$ingress/native-listeners.caddy"; before=$(snapshot)
+  refused 'is not a port number'
+  [[ "$(snapshot)" == "$before" ]] && ! restarted || fail "A listener port $bad changed something"
+  cp "$temporary/listeners.native" "$ingress/native-listeners.caddy"
+done
+cp "$temporary/input.kept" "$temporary/input.json"
+# A failure that was there before the fragments changed is not undone: the fragments stay, and the
+# next run changes nothing instead of writing, restarting and restoring them again.
+"$real_openssl" req -x509 -newkey rsa:2048 -nodes -days 3 -subj /CN=hive -addext 'subjectAltName=DNS:hive,DNS:localhost' -keyout "$temporary/memory-short.key" -out "$temporary/memory-short.crt" >/dev/null 2>&1
+cp "$ingress/native/18443.crt" "$temporary/memory.crt.kept"; cp "$ingress/native/18443.key" "$temporary/memory.key.kept"
+cp "$temporary/memory-short.crt" "$ingress/native/18443.crt"; cp "$temporary/memory-short.key" "$ingress/native/18443.key"
+printf '# written by an earlier controller\n' >> "$ingress/native-routes.caddy"
+refused 'port 18443 presents a certificate that expires within 7 days'
+grep -q 'they are kept' "$temporary/refresh.log" || fail 'A pre-existing failure was not reported as such'
+cmp -s "$ingress/native-routes.caddy" "$temporary/routes.native" && [[ $(grep -c 'restart ingress' "$temporary/docker.calls") == 1 ]] || fail 'A pre-existing failure undid the regenerated fragments'
+[[ ! -e "$directory/migration/tls-pending.json" ]] || fail 'A kept change left its marker'
+refused 'port 18443 presents a certificate that expires within 7 days'
+! restarted || fail 'A pre-existing failure restarts the ingress on every run'
+cp "$temporary/memory.crt.kept" "$ingress/native/18443.crt"; cp "$temporary/memory.key.kept" "$ingress/native/18443.key"
+# A failure that appears only after the fragments changed restores them.
+printf '# written by an earlier controller\n' >> "$ingress/native-routes.caddy"; before=$(snapshot)
+cp "$ingress/console.crt" "$temporary/post-restart-18443"
+refused 'the previous files were restored from migration/tls-backups/'
+rm -f "$temporary/serve-18443" "$temporary/post-restart-18443"
+[[ "$(snapshot)" == "$before" ]] || fail 'A failure caused by the regeneration must restore the previous fragments'
+refresh && jq -e '.regenerated==["native-routes.caddy"]' "$temporary/result.json" >/dev/null || { cat "$temporary/refresh.log" >&2; fail 'The regeneration then succeeds'; }
 
 # The console pair is due, and this host cannot renew it: a warning, nothing changes.
 public_pair 10 "$temporary/due"

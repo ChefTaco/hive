@@ -813,20 +813,43 @@ action_migrate_products() {
 # Nothing but the migration has touched the data, so every preserved record is compared exactly.
 datastore_services() { jq -c '[.services|keys[]|select(.=="oathweave-redis" or .=="hivemem-qdrant")]' "$1"; }
 keyring_json() {
-  # The suite's signing and verification keys are the native files, byte for byte.
-  local native_keys copy name file same=true count=0
+  # The suite's signing and verification keys are the native files, byte for byte. The native
+  # files' SHA-256 are kept with the result, so the copy can still be compared with them once the
+  # native keyring is retired.
+  local native_keys copy name file same=true count=0 digests='{}'
   native_keys=$(native_path /var/lib/hive-iam-keyring/current); copy="$directory/data/oathweave/keyring"
   for name in active-private.pem active-public.pem; do
     count=$((count+1)); [[ -f "$copy/$name" && $(sha "$native_keys/$name") == "$(sha "$copy/$name")" ]] || same=false
+    digests=$(jq -c --arg name "$name" --arg sha "$(sha "$native_keys/$name")" '.[$name]=$sha' <<< "$digests")
   done
   if [[ -d "$native_keys/previous" ]]; then
     for file in "$native_keys"/previous/*; do
       [[ -f "$file" ]] || continue
       count=$((count+1)); [[ -f "$copy/previous/${file##*/}" && $(sha "$file") == "$(sha "$copy/previous/${file##*/}")" ]] || same=false
+      digests=$(jq -c --arg name "previous/${file##*/}" --arg sha "$(sha "$file")" '.[$name]=$sha' <<< "$digests")
     done
   fi
   [[ $(find "$copy" -type f | wc -l) == "$count" ]] || same=false
-  jq -n --argjson files "$count" --argjson same "$same" '{files:$files,byteIdentical:$same}'
+  jq -n --argjson files "$count" --argjson same "$same" --argjson digests "$digests" '{files:$files,byteIdentical:$same,sha256:$digests}'
+}
+# The native keyring's SHA-256, as preservation or a later check with the native keyring present
+# recorded them; fails when nothing recorded them.
+recorded_keyring() {
+  local file
+  for file in "$state/preserved.json" "$state/native-keyring.json"; do
+    [[ -f "$file" ]] || continue
+    jq -ec '(.keyring.sha256 // .sha256)|select(type=="object" and length>=2 and all(.[]; type=="string" and test("^[a-f0-9]{64}$")))' "$file" 2>/dev/null && return 0
+  done
+  return 1
+}
+# The suite's copy of the keyring compared with RECORDED: the same files, the same bytes.
+copy_matches_keyring() { # RECORDED
+  local copy="$directory/data/oathweave/keyring" actual='{}' file
+  [[ -d "$copy" ]] || return 1
+  while IFS= read -r file; do
+    actual=$(jq -c --arg name "$file" --arg sha "$(sha "$copy/$file")" '.[$name]=$sha' <<< "$actual")
+  done < <(find "$copy" -type f -printf '%P\n' | sort)
+  jq -e --argjson recorded "$1" '.==$recorded' <<< "$actual" >/dev/null
 }
 issuer_json() {
   local native_issuer suite_issuer
@@ -1003,11 +1026,18 @@ verify_suite() {
   # A native client obtains a token and verifies it against the unchanged native public key.
   # Retired, the native keyring may be gone: the suite's own copy, which preservation proved
   # byte-identical, verifies it, and the issuer is compared with the recorded native one.
-  local client_id token_reply token header payload signature tokens='{"checked":false}' public_key key_source=native expected_issuer
+  # The copy proves nothing about the native key unless it matches recorded native digests: without
+  # them the signature is checked with the copy and reported as not compared with the native key.
+  local client_id token_reply token header payload signature tokens='{"checked":false}' public_key key_source=native expected_issuer native_compared=true recorded
   public_key=$(native_path /var/lib/hive-iam-keyring/current/active-public.pem)
   expected_issuer=$(jq -r '.JWT_ISSUER // empty' <<< "$iam")
   if [[ "$source" == retired ]]; then
-    [[ -f "$public_key" ]] || { public_key="$directory/data/oathweave/keyring/active-public.pem"; key_source=migrated; }
+    if [[ ! -f "$public_key" ]]; then
+      public_key="$directory/data/oathweave/keyring/active-public.pem"; key_source=migrated
+      if recorded=$(recorded_keyring); then
+        copy_matches_keyring "$recorded" || failures+=('The signing keys differ from the native keys recorded at preservation')
+      else native_compared=false; fi
+    fi
     expected_issuer=$(recorded_native_issuer) || { expected_issuer=''; failures+=('No receipt records the native issuer'); }
     [[ -z "$expected_issuer" || $(jq -r '.JWT_ISSUER // empty' <<< "$iam") == "$expected_issuer" ]] || failures+=('The issuer differs from the native issuer')
   fi
@@ -1022,7 +1052,8 @@ verify_suite() {
       b64url_decode "$signature" > "$state/token.signature"
       local verified=false
       if openssl dgst -sha256 -verify "$public_key" -signature "$state/token.signature" "$state/token.signed" >/dev/null 2>&1; then verified=true; fi
-      tokens=$(b64url_decode "$payload" | jq -c --argjson verified "$verified" --arg keySource "$key_source" '{checked:true,issuer:.iss,audience:.aud,signatureVerifiedWithNativeKey:$verified,key:$keySource}')
+      tokens=$(b64url_decode "$payload" | jq -c --argjson verified "$verified" --arg keySource "$key_source" --argjson compared "$native_compared" \
+        '{checked:true,issuer:.iss,audience:.aud,signatureVerified:$verified,signatureVerifiedWithNativeKey:(if $compared then $verified else null end),key:$keySource,keyComparedWithNative:$compared}')
       rm -f -- "$state/token.signed" "$state/token.signature"
       [[ "$verified" == true ]] || failures+=("A new token does not verify with the $key_source signing key")
       [[ $(jq -r .issuer <<< "$tokens") == "$expected_issuer" ]] || failures+=('The native issuer changed')
@@ -1046,6 +1077,10 @@ verify_suite() {
   local keyring issuer native_bytes=false invariants
   if [[ "$source" == native ]]; then
     keyring=$(keyring_json); jq -e .byteIdentical <<< "$keyring" >/dev/null || failures+=('The signing keys differ from the native keys')
+    # Recorded for a later retired check, while the native keyring can still prove them.
+    if [[ "$mode" == live ]] && jq -e .byteIdentical <<< "$keyring" >/dev/null; then
+      jq -c --arg at "$(date -u +%FT%TZ)" '{schema:1,recordedAt:$at,sha256}' <<< "$keyring" | atomic "$state/native-keyring.json"
+    fi
     issuer=$(issuer_json); jq -e .unchanged <<< "$issuer" >/dev/null || failures+=('The issuer differs from the native issuer')
     if [[ -f "$state/native-stopped.json" ]] && jq -e --slurpfile before "$state/native-stopped.json" '.==$before[0]' <<< "$(native_hashes)" >/dev/null; then native_bytes=true; else failures+=('Native stores changed since cutover stopped them: a native service wrote, so rollback would refuse'); fi
   else
@@ -1053,7 +1088,9 @@ verify_suite() {
     # are retired with the native files, and with them the way back: rollback needs them.
     if [[ -d "$(native_path /var/lib/hive-iam-keyring/current)" ]]; then
       keyring=$(keyring_json); jq -e .byteIdentical <<< "$keyring" >/dev/null || failures+=('The signing keys differ from the native keys')
-    else keyring='{"checked":false,"reason":"the native keyring is retired"}'; fi
+    elif recorded=$(recorded_keyring); then
+      keyring=$(jq -nc --argjson same "$(copy_matches_keyring "$recorded" && printf true || printf false)" '{checked:true,byteIdentical:$same,source:"recorded digests"}')
+    else keyring='{"checked":false,"byteIdentical":null,"reason":"the native keyring is retired and no digests of it were recorded"}'; fi
     issuer=$(jq -nc --arg native "$expected_issuer" --arg suite "$(jq -r '.JWT_ISSUER // empty' <<< "$iam")" '{native:$native,unchanged:($native!="" and $native==$suite),source:"receipt"}')
     native_bytes=null
   fi
@@ -1140,6 +1177,8 @@ tls_source_state() {
 retired_listeners() {
   local configured
   configured=$(jq -ce '.console.httpsPort as $console | select($console!=null) | ([{port:$console,component:"ingress",upstream:null}]+[.console.nativeListeners[]|{port,component}])|sort_by(.port)' <<< "$input") || die 'The configuration names no console.httpsPort'
+  jq -e 'all(.[]; (.port|type=="number" and floor==. and .>=1 and .<=65535) and (.component|type=="string"))' <<< "$configured" >/dev/null ||
+    die 'A listener port in console.httpsPort or console.nativeListeners is not a port number; nothing was changed'
   if [[ -f "$tls_record" ]]; then
     jq -e --argjson configured "$configured" '(.listeners|map(.port)|sort)==($configured|map(.port))' "$tls_record" >/dev/null ||
       die "The certificate record ${tls_record#"$directory/"} lists other ports than console.httpsPort and console.nativeListeners. If the configuration is right, check the record, remove it and run tls-refresh again: without it, the configuration decides"
@@ -1421,16 +1460,31 @@ plan_identity() {
 # this controller derives; a component no native listener serves is refused.
 retired_fragment_listeners() {
   local port component recorded upstream result='[]'
+  # Called in a command substitution, where errexit does not apply: every step fails explicitly.
+  jq -e 'type=="array" and length>0 and all(.[]; type=="object")' <<< "$1" >/dev/null || die 'The listeners to regenerate the ingress fragments from are unreadable; nothing was changed'
   while IFS=$'\t' read -r port component recorded; do
+    [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && ((port <= 65535)) || die "The listener port $port is not a port number; check ${tls_record#"$directory/"} and console.nativeListeners. Nothing was changed"
     if [[ "$component" == ingress ]]; then upstream=null
     else
       upstream=$(native_upstream "$component") || die "Port $port names $component, which is not a native listener this controller serves; check console.nativeListeners"
       [[ "$recorded" == null || "$recorded" == "$upstream" ]] ||
         die "The certificate record ${tls_record#"$directory/"} names $recorded behind port $port, where this controller serves $upstream. Check it; if it is stale, remove it and run tls-refresh again: without it, the configuration decides"
     fi
-    result=$(jq -c --argjson port "$port" --arg component "$component" --arg upstream "$upstream" '.+[{port:$port,component:$component,upstream:(if $upstream=="null" then null else $upstream end)}]' <<< "$result")
-  done < <(jq -r '.[]|[.port,.component,(.upstream // "null")]|@tsv' <<< "$1")
-  jq -c 'sort_by([({ingress:0,emberpath:1,oathweave:2,hivemem:3,hiveskills:4})[.component], .port])' <<< "$result"
+    result=$(jq -c --argjson port "$port" --arg component "$component" --arg upstream "$upstream" '.+[{port:$port,component:$component,upstream:(if $upstream=="null" then null else $upstream end)}]' <<< "$result") ||
+      die "The listener on port $port could not be read; nothing was changed"
+  done < <(jq -r '.[]|[(.port|tostring),.component,(.upstream // "null")]|@tsv' <<< "$1")
+  [[ $(jq length <<< "$result") == "$(jq length <<< "$1")" ]] || die 'Not every listener could be read; nothing was changed'
+  jq -c 'sort_by([({ingress:0,emberpath:1,oathweave:2,hivemem:3,hiveskills:4})[.component], .port])' <<< "$result" || die 'The listeners could not be ordered; nothing was changed'
+}
+# A generated listener file has exactly one block per listener with an upstream, each to its upstream.
+fragments_complete() { # FRAGMENTS LISTENERS-FILE ROUTES-FILE
+  local port upstream expected
+  expected=$(jq -r '[.[]|select(.upstream!=null)]|length' <<< "$1") || return 1
+  [[ $(grep -c '^:[0-9]* {$' "$2") == "$expected" ]] || return 1
+  while IFS=$'\t' read -r port upstream; do
+    grep -qxF ":$port {" "$2" && grep -qxF "	reverse_proxy https://$upstream {" "$2" || return 1
+  done < <(jq -r '.[]|select(.upstream!=null)|[.port,.upstream]|@tsv' <<< "$1")
+  grep -q '^@native_memory {$' "$3" && grep -q '^handle @native_admin {$' "$3"
 }
 # The route and listener files the ingress imports depend only on this controller and the
 # listeners, so a retired installation regenerates them as a native refresh writes them. A file
@@ -1441,6 +1495,8 @@ plan_fragments() {
   fragments=$(retired_fragment_listeners "$1")
   native_routes_caddy > "$tls_work/native-routes.caddy"
   native_listeners_caddy "$fragments" > "$tls_work/native-listeners.caddy"
+  fragments_complete "$fragments" "$tls_work/native-listeners.caddy" "$tls_work/native-routes.caddy" ||
+    die 'The regenerated ingress fragments are incomplete; nothing was changed'
   for name in native-routes.caddy native-listeners.caddy; do
     file="$directory/config/ingress/$name"
     [[ ! -L "$file" ]] || die "config/ingress/$name is a symbolic link; nothing was changed"
@@ -1457,6 +1513,7 @@ regenerated_fragments() {
 retired_tls_refresh() {
   local listeners=$1 changes console_port identity_port port component recorded='' pair_crt pair_key
   local group=() changed=() problems=() warnings=() backup='' restarted=false resumed=false recovered=false served failures warning
+  local before_failures='' fragments_baseline=false new_failures
   tls_start_work
   changes="$tls_work/changes.tsv"; : > "$changes"
   console_port=$(jq -r 'map(select(.component=="ingress"))[0].port' <<< "$listeners")
@@ -1486,12 +1543,13 @@ retired_tls_refresh() {
         warnings+=("The certificate on port $port expires $(not_after "$ingress_native/$port.crt"), and Hive cannot renew it: replace config/ingress/native/$port.crt and $port.key, then run tls-refresh again")
     done < <(jq -r '.[]|[.port,.component]|@tsv' <<< "$listeners")
     plan_fragments "$listeners"
-    if [[ -s "$changes" ]]; then tls_commit
-    else
-      # The identity leaf may have become due while this ran; the served check would refuse it.
-      plan_identity
-      if [[ -s "$changes" ]]; then tls_commit; else log 'No certificate is due: nothing changed'; fi
-    fi
+    # The identity leaf may have become due while this ran; the served check would refuse it.
+    [[ -s "$changes" ]] || plan_identity
+    if [[ -s "$changes" ]]; then
+      # Fragments affect every port: what already failed before they change is not theirs to undo.
+      if grep -qE '/config/ingress/native-(routes|listeners)\.caddy	' "$changes"; then before_failures=$(served_failures "$(served_certificates "$listeners" false)"); fragments_baseline=true; fi
+      tls_commit
+    else log 'No certificate is due: nothing changed'; fi
   fi
   served=$(served_certificates "$listeners" "$restarted")
   # Files that are current but not served (an ingress that missed a restart): restart once, recheck.
@@ -1503,9 +1561,13 @@ retired_tls_refresh() {
   fi
   failures=$(served_failures "$served")
   if [[ -n "$failures" ]]; then
-    # A renewed certificate that fails, or any failure after the ingress fragments changed (they
-    # affect every port), restores the previous files.
-    if [[ -n "$backup" ]] && { [[ $(regenerated_fragments) != '[]' ]] || jq -e --argjson changed "$(printf '%s\n' "${changed[@]}" | jq -R 'select(length>0)|tonumber' | jq -sc .)" 'any(.[];(.problems|length>0) and (.port as $port|$changed|index($port)!=null))' <<< "$served" >/dev/null; }; then
+    # A renewed certificate that fails restores the previous files, and so does a failure that the
+    # regenerated fragments may have caused: one that was not there before they changed (any
+    # failure, when an interrupted run is finished and nothing was checked before).
+    new_failures=$failures
+    [[ "$fragments_baseline" != true ]] || new_failures=$(grep -vxF -f <(printf '%s\n' "$before_failures") <<< "$failures" || true)
+    if [[ -n "$before_failures" && -z "$new_failures" ]]; then log "The served check failed before the ingress fragments changed, and in the same way after: they are kept"; fi
+    if [[ -n "$backup" ]] && { { [[ $(regenerated_fragments) != '[]' ]] && [[ -n "$new_failures" ]]; } || jq -e --argjson changed "$(printf '%s\n' "${changed[@]}" | jq -R 'select(length>0)|tonumber' | jq -sc .)" 'any(.[];(.problems|length>0) and (.port as $port|$changed|index($port)!=null))' <<< "$served" >/dev/null; }; then
       tls_roll_back "$backup" "A renewed certificate is not served as expected ($(paste -sd ';' <<< "$failures"))"
     fi
     [[ -z "$backup" ]] || tls_clear_pending
