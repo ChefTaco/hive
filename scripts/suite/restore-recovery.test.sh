@@ -79,7 +79,9 @@ native_backup_verify() { jq '{verified:true,manifestSHA256,targetSha256,session,
 native_backup_product() {
   local action=$1 request=$2 state source
   case "$action" in
-    inspect) cat "$FIXTURE_ROOT/inventory.json";;
+    inspect)
+      if [[ -f "$FIXTURE_ROOT/refuse-inspect" ]]; then cat "$FIXTURE_ROOT/refuse-inspect"; return 1; fi
+      cat "$FIXTURE_ROOT/inventory.json";;
     verify) source=$(jq -er .source <<< "$request"); jq --arg sha "$(sha256sum "$source/manifest.json" | cut -d ' ' -f1)" '{manifestSHA256:$sha,targetSha256,profiles:["lead"]}' "$source/manifest.json";;
     restore)
       state=$(jq -er .state <<< "$request"); [[ "$state" == "$FIXTURE_SCOPE/state" ]] || return 1
@@ -117,6 +119,14 @@ for field in transactionSHA256 coordinatorSHA256 journalSHA256 reconciliationSHA
   bad=$(jq --arg field "$field" '.[$field]=("0"*64)' <<< "$approval")
   if run restore-recovery-check "$bad"; then fail "Changed $field accepted"; fi
 done
+printf '%s\n' '{"success":false,"error":{"code":"NATIVE_SNAPSHOT_REFUSED","message":"A profile plugin is outside the declared native snapshot roots; token=fixture-not-a-real-token"}}' > "$temporary/refuse-inspect"
+if run restore-recovery-check; then fail 'A refused native inspect was accepted'; fi
+grep -qF 'NATIVE_SNAPSHOT_REFUSED: A profile plugin is outside the declared native snapshot roots; token=[redacted]' "$temporary/error" || { cat "$temporary/error" >&2; fail 'Restore recovery hid the agent refusal reason'; }
+if grep -qF 'fixture-not-a-real-token' "$temporary/error"; then fail 'Restore recovery printed a credential-like value from the agent message'; fi
+printf 'not json\n' > "$temporary/refuse-inspect"
+if run restore-recovery-check; then fail 'A failed native inspect was accepted'; fi
+if grep -qF 'refused to inspect' "$temporary/error"; then fail 'A failed inspect was reported as a refusal'; fi
+rm -f -- "$temporary/refuse-inspect"
 put "$directory/data/value" changed
 if run restore-recovery-check; then fail 'Current data changed after approval'; fi
 put "$directory/data/value" 'current suite data'

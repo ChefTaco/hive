@@ -14,7 +14,8 @@ All notable changes to this project are documented in this file. The format is b
   "Installed Magnus lacks a usable native-snapshot CLI". Hive now tells the two apart: a CLI that
   did not run or gave no answer it can read is still "lacks a usable native-snapshot CLI", and a
   refusal prints the agent's code and message, with what to do and that nothing was stopped. A
-  refused shutdown, resume or recovery adds the same reason to its message. The agent's text is
+  refused shutdown, resume or recovery adds the same reason to its message, and so do the checks of
+  stopped native profiles that a held backup and a restore continuation run. The agent's text is
   reduced first: printable ASCII only, values after credential-like names and long opaque strings
   masked, at most 240 characters. Nothing else in the agent's output or environment is printed.
 - **`hive.sh rollback --release X.Y.Z` checks withdrawn releases.** The launcher refused a withdrawn

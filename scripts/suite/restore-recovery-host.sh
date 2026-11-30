@@ -59,8 +59,14 @@ restore_recovery_source() {
   assert_stopped || return 1
 }
 restore_recovery_native_stopped() {
-  local meta=$1 inventory
-  inventory=$(native_backup_product inspect '{}' "$(jq -er .root <<< "$meta")") || return 1
+  local meta=$1 inventory reason
+  if ! inventory=$(native_backup_product inspect '{}' "$(jq -er .root <<< "$meta")"); then
+    # Say why when the agent ran and refused, rather than failing without a reason.
+    if reason=$(native_backup_refusal "$inventory"); then
+      native_backup_error "The installed Magnus agent refused to inspect its native profiles during restore recovery: $reason. The held restore state is kept; fix what it names on this host, then retry" || true
+    fi
+    return 1
+  fi
   jq -e '(.agent.active==false and .agent.clean==true and .agent.cgroupEmpty==true) and all(.profiles[].service;.active==false and .clean==true and .cgroupEmpty==true) and .safety.active==0 and .safety.unknown==0 and .safety.unsupported==0' <<< "$inventory" >/dev/null || return 1
   printf '%s\n' "$inventory"
 }
