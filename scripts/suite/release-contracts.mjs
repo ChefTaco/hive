@@ -219,6 +219,11 @@ export const MAGNUS_UPGRADE_CONTRACTS = Object.freeze([
     minUpgradeFrom: '3.7.0',
     removedEnvironment: Object.freeze(['IAM_CORE_URL', 'IAM_TOKEN_ISSUER', 'IAM_TOKEN_AUDIENCE', 'HIVE_ROUTER_ADMIN_URL', 'HIVE_ROUTER_CA_PATH']),
   }),
+  Object.freeze({
+    since: '4.1.0',
+    minUpgradeFrom: '4.0.0',
+    removedEnvironment: Object.freeze(['IAM_CORE_URL', 'IAM_TOKEN_ISSUER', 'IAM_TOKEN_AUDIENCE', 'HIVE_ROUTER_ADMIN_URL', 'HIVE_ROUTER_CA_PATH']),
+  }),
 ]);
 export function applyMagnusUpgradeContract(manifest, products) {
   const magnus = manifest.components.magnus;

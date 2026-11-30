@@ -13,16 +13,22 @@ reject() { if ( "$@" ) > "$temporary/result" 2>&1; then fail 'Unsafe input was a
 jq -e '.components.emberpath.environmentConfigured and (.components.emberpath|has("envFile")|not)' "$temporary/plan" >/dev/null
 # A withdrawn release (releases/ withdraws 3.17.0 with refuse and 3.14.0 with a warning) is refused
 # on every path to it: the installation file's release, and a custom manifest without --release.
+# Use a checkout without a matching signed controller digest to select the configuration's
+# release. A release checkout intentionally prefers its own version to a stale configuration.
+fallback="$temporary/config-release"
+mkdir -p "$fallback"
+cp -a "$ROOT"/{hive.sh,scripts,releases,trust,deployment,examples} "$fallback/"
+printf '\n# Unreleased controller fixture.\n' >> "$fallback/hive.sh"
 jq '.release="3.17.0"' "$temporary/installation.json" > "$temporary/withdrawn.json"
 for command in plan upgrade rollback install; do
-  reject "$ROOT/hive.sh" "$command" --config "$temporary/withdrawn.json" --non-interactive --yes
+  reject "$fallback/hive.sh" "$command" --config "$temporary/withdrawn.json" --non-interactive --yes
   grep -q 'Release 3.17.0 was withdrawn: .* Use 3.17.1 instead' "$temporary/result" || { cat "$temporary/result" >&2; fail "$command ran the withdrawn release of the installation file"; }
 done
-HIVE_ALLOW_WITHDRAWN_RELEASE=3.17.0 "$ROOT/hive.sh" plan --config "$temporary/withdrawn.json" > /dev/null 2> "$temporary/result" || { cat "$temporary/result" >&2; fail 'The override did not plan the withdrawn release'; }
+HIVE_ALLOW_WITHDRAWN_RELEASE=3.17.0 "$fallback/hive.sh" plan --config "$temporary/withdrawn.json" > /dev/null 2> "$temporary/result" || { cat "$temporary/result" >&2; fail 'The override did not plan the withdrawn release'; }
 grep -q 'warning: release 3.17.0 was withdrawn' "$temporary/result" || fail 'The override did not warn'
-HIVE_WITHDRAWN_CHECKED=3.17.0 reject "$ROOT/hive.sh" plan --config "$temporary/withdrawn.json"
+HIVE_WITHDRAWN_CHECKED=3.17.0 reject "$fallback/hive.sh" plan --config "$temporary/withdrawn.json"
 jq '.release="3.14.0"' "$temporary/installation.json" > "$temporary/warned.json"
-"$ROOT/hive.sh" plan --config "$temporary/warned.json" > /dev/null 2> "$temporary/result" || fail 'A warned release was refused'
+"$fallback/hive.sh" plan --config "$temporary/warned.json" > /dev/null 2> "$temporary/result" || fail 'A warned release was refused'
 [[ $(grep -c 'warning: release 3.14.0 was withdrawn' "$temporary/result") == 1 ]] || fail 'A warned release did not warn exactly once'
 "$ROOT/hive.sh" plan --config "$temporary/warned.json" --release 3.14.0 > /dev/null 2> "$temporary/result" || fail 'A warned --release was refused'
 [[ $(grep -c 'warning: release 3.14.0 was withdrawn' "$temporary/result") == 1 ]] || fail 'The launcher and the controller both warned'
