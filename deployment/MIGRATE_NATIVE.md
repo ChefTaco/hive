@@ -128,7 +128,7 @@ Every step leaves a receipt in `<directory>/migration/steps`, and repeating a co
 | `plan` | Checks the installation binding, lists units, ports, certificates, sizes, accounts and missing decisions. Writes nothing | Running |
 | `prepare` | Renders configuration, stages images, copies data online, applies product migrations to the copy, boots it with no ports, compares records, removes the copy | Running |
 | `cutover` | See below | Stopped |
-| `verify` | Checks the running suite while clients use it; see [Verification](#verification) | Stopped |
+| `verify` | Checks the running suite while clients use it, also once the native files are retired; see [Verification](#verification) | Stopped |
 | `status` | Lists the receipts | Any |
 | `rollback` | See below | Started |
 | `issue-admin-token` | Issues a new reset token for the configured administrator | Stopped |
@@ -195,7 +195,30 @@ The result is `<directory>/migration/verification.json`.
 `verify`, run later against the live suite, repeats the serving checks without the credential
 comparison, because by then the owner may have reset the administrator password or rotated a key.
 It never compares live rows or vectors with the capture: preservation already proved those, before
-any client could change them. Its result is `<directory>/migration/live-verification.json`.
+any client could change them. Its result is `<directory>/migration/live-verification.json`, with
+`source` `native` or `retired`.
+
+Once the owner has archived and removed the native files (see [Certificates](#certificates); `verify`
+tells the two states apart exactly as `tls-refresh` does, and refuses when only some are gone),
+`verify` checks what the retained records and the running suite still prove:
+
+- the preservation receipt, as above;
+- every listener, from `migration/native-tls.json` (or else the configuration), answers its probes and
+  presents its copy in `config/ingress/native`; every served certificate also passes the check
+  `tls-refresh` makes (the installed copy, seven days left, the right name and a trusted chain),
+  because nothing else renews the copies now;
+- the native machine client, with the identifier and secret the suite copied into
+  `config/emberpath.env`, obtains a token. The token must verify with the native signing key where
+  `/var/lib/hive-iam-keyring` was kept, and otherwise with the suite's copy in
+  `data/oathweave/keyring`, which preservation proved byte-identical. Its issuer, and the suite's
+  `JWT_ISSUER`, must be the native issuer that the preservation receipt recorded;
+- the memory credential the suite copied into `config/hivemem.env` works on the memory port and the
+  console port;
+- with systemd, the retirement marker `/etc/hive/native-retired-to-suite` is still in place.
+
+It cannot compare the native stores with the bytes recorded at the stop: they are retired with the
+native files, so `nativeStoresUnchangedSinceStop` is `null`, and `rollback`, which needs them, is no
+longer a way back. Where the native keyring is gone, `invariants.keyring` says it was not checked.
 
 ### Rollback
 
@@ -271,6 +294,19 @@ The ingress serves each native port from its own copy of that port's certificate
   The record is removed once the run succeeds or the restore completes. A port whose certificate
   and key do not match is refused with the backup to restore from.
 
+  The ingress route and listener files, `config/ingress/native-routes.caddy` and
+  `native-listeners.caddy`, are regenerated as a native refresh writes them. The routes depend on
+  this controller only. The listeners need each port and the suite service behind it: they come
+  from `migration/native-tls.json`, or else from `console.nativeListeners`, and each service is the
+  one this controller puts behind that component (`emberpath:4020`, `oathweave:4200`,
+  `hivemem:18790`, `hiveskills:4030`). A file that differs from the generated one, such as one an
+  earlier release wrote, is replaced in the same backed-up change as a renewed certificate; one that
+  is current changes nothing, so a refresh with nothing due still does not restart the ingress. A
+  record that names another service behind a port, or a listener for a component no native port
+  serves, is refused before anything changes. If the served check fails after a regeneration, every
+  replaced file is restored. The `Caddyfile` itself is not rewritten here: `hive.sh upgrade` installs
+  the release's Caddyfile.
+
 `tls-refresh` tells the two apart from `migration/native-tls.json` when an earlier refresh wrote it,
 and otherwise from the native environment files themselves (`/opt/hive-router/shared/.env`,
 `/opt/hive-iam/.env`, `/opt/hivemem/.env`): all present is the first way, all absent the second.
@@ -300,15 +336,15 @@ command.
 The command prints one JSON line:
 - `source` (`native` or `retired`);
 - what changed;
+- which ingress fragments were regenerated (`regenerated`, retired only);
 - whether the ingress restarted;
 - whether an interrupted run was recovered;
 - the backup;
 - the warnings;
 - each port's served certificate.
 
-Not yet covered on a retired installation: `tls-refresh` does not regenerate the ingress route and
-listener files (`native-routes.caddy`, `native-listeners.caddy`), which only a native refresh
-writes, and `migrate-native verify` still reads the native files, so it refuses there.
+On a retired installation, `tls-refresh` regenerates the ingress route and listener files and
+`migrate-native verify` checks what remains verifiable; see above and [Verification](#verification).
 
 ### Emberpath sign-in
 

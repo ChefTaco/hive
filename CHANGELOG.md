@@ -6,6 +6,40 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- **A Magnus agent that refuses a native snapshot is no longer reported as missing.** When the
+  agent's `native-snapshot inspect` ran and refused (for example `NATIVE_SNAPSHOT_REFUSED: A profile
+  plugin is outside the declared native snapshot roots`), a backup or an upgrade stopped with
+  "Installed Magnus lacks a usable native-snapshot CLI". Hive now tells the two apart: a CLI that
+  did not run or gave no answer it can read is still "lacks a usable native-snapshot CLI", and a
+  refusal prints the agent's code and message, with what to do and that nothing was stopped. A
+  refused shutdown, resume or recovery adds the same reason to its message. The agent's text is
+  reduced first: printable ASCII only, values after credential-like names and long opaque strings
+  masked, at most 240 characters. Nothing else in the agent's output or environment is printed.
+- **`hive.sh rollback --release X.Y.Z` checks withdrawn releases.** The launcher refused a withdrawn
+  release (3.17.0 is withdrawn with `refuse` from 3.18.0) for `plan`, `install`, `init` and
+  `upgrade` only. It now also refuses a code-only rollback into one, naming the replacement, and
+  then runs the exact release's verified controller, as an upgrade does; `latest` is refused for a
+  rollback. Custom `--manifest`, `--signature` or `--trust-key` files no longer skip the check.
+  `HIVE_ALLOW_WITHDRAWN_RELEASE=X.Y.Z` still runs exactly that release for a recovery. A checkout
+  of the withdrawn release itself cannot know it was withdrawn: roll back from a current checkout.
+- **`hive.sh migrate-native verify` on a migrated installation whose native files were archived
+  and removed.** It read the native environment files and refused. It now tells the two states
+  apart as `tls-refresh` does. Retired, it checks the preservation receipt, the probes and served
+  copies of every listener (including `tls-refresh`'s certificate check), a token for the native
+  machine client from the suite's copied credentials (verified with the native keyring where it was
+  kept, otherwise the suite's byte-identical copy) against the recorded native issuer, the copied
+  memory credential and the retirement marker. The native stores are retired, so they are not
+  compared and `rollback` is no longer available; the result says so (`source: "retired"`).
+- **`hive.sh migrate-native tls-refresh` regenerates the ingress route and listener files on a
+  retired installation.** `native-routes.caddy` and `native-listeners.caddy` were written only by a
+  native refresh, so a retired installation kept what an earlier controller wrote. They are now
+  generated from this controller and the retained listeners (`migration/native-tls.json`, else
+  `console.nativeListeners`) and replaced, in the same backed-up change as a certificate renewal,
+  only when they differ; the result lists them in `regenerated`. A record that names another
+  service behind a port is refused before any change.
+
 ## [3.18.2] - 2026-11-29
 
 A controller release: every product pin is that of 3.18.1. `hive.sh skills-executor
