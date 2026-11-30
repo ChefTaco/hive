@@ -135,9 +135,11 @@ hive_checkout_release() {
   fi
 }
 # The release a command uses when --release is not given. The installation file records the
-# release it was set up with, and an upgrade does not rewrite that file. When it names a release
-# this controller cannot use, a checkout's own signed release is the default, so backup,
-# upgrade and rollback work from the checkout of the release now installed. A given --manifest
+# release it was set up with, and an upgrade does not rewrite that file. A checkout's own signed
+# release is the default when the file names a release this controller cannot use, or, except for
+# rollback, an older one: consecutive releases can share a controller, and post-upgrade,
+# magnus-agent, doctor and backup must then follow the release now installed, not the one the file
+# was written for. A rollback keeps the file's release as its default target. A given --manifest
 # names its own version. The choice is reported; the file is never changed.
 hive_default_release() {
   local configured own manifest
@@ -152,7 +154,8 @@ hive_default_release() {
   fi
   # Outside a complete checkout there is no own release, and the file's release stands.
   own=$( (hive_checkout_release) 2>/dev/null ) || own=''
-  if [[ -n "$own" && "$own" != "$configured" ]] && ! jq -e --arg digest "$( (hive_controller_digest) 2>/dev/null || true)" '.controllerSHA256==$digest' "${HIVE_ROOT:-}/releases/$configured.json" >/dev/null 2>&1; then
+  if [[ -n "$own" && "$own" != "$configured" ]] && { [[ "${HIVE_OPERATION:-}" != rollback && $(printf '%s\n%s\n' "$configured" "$own" | sort -V | tail -n 1) == "$own" ]] ||
+    ! jq -e --arg digest "$( (hive_controller_digest) 2>/dev/null || true)" '.controllerSHA256==$digest' "${HIVE_ROOT:-}/releases/$configured.json" >/dev/null 2>&1; }; then
     printf 'Hive: using release %s, which this checkout'"'"'s controller installs; the installation file names %s. Pass --release to choose another\n' "$own" "$configured" >&2
     printf '%s\n' "$own"; return
   fi

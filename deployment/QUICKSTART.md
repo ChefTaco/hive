@@ -369,10 +369,12 @@ chooses another release, and `--manifest` uses that manifest's version. Earlier 
 different controller source`. Starting with 2.4.2, a successful upgrade refreshes an
 existing local Hive certificate-renewal service to its verified controller checkout.
 
-When two releases share the same controller source, the checkout retains the compatible release
-named in the installation file. Pass the new exact version to later commands to keep using its
-product pins, for example `./hive.sh doctor --config FILE --release 3.20.0`. Certificate renewal
-uses a unique matching release tag in this case, so its receipt follows that checkout.
+When two releases share the same controller source, a checkout of the newer release tag uses its
+own release for every command except `rollback`, and says so, so `post-upgrade`, `magnus-agent`,
+`doctor` and `backup` follow the release now installed. Before 3.20.1 such a checkout retained the
+older release named in the file, and later commands needed `--release`. A `rollback` keeps the
+file's release as its default target. Certificate renewal uses a unique matching release tag in
+this case, so its receipt follows that checkout.
 
 Then finish maintenance from the retained release checkout with the individual commands:
 
