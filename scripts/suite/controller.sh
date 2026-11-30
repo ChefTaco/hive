@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 
 hive_die() { printf 'Hive: %s\n' "$*" >&2; exit 1; }
+# Set by the withdrawal check (release-launcher.sh) for the release it checked in this process;
+# never taken from the environment.
+unset HIVE_WITHDRAWN_CHECKED
 hive_need() { command -v "$1" >/dev/null || hive_die "Required tool missing: $1"; }
 # One yes-or-no question. Only y or yes, in any case, is consent; anything else, or no terminal
 # input, declines.
@@ -178,7 +181,7 @@ Usage: hive.sh [init|plan|install|status|doctor|logs|support-bundle|upgrade|post
                          $XDG_CONFIG_HOME/hive), or when HIVE_INSTALLATION names it
   --release VERSION      Exact release version, or latest for guided setup (no command, install
                          or init), plan, upgrade and admin-access. A withdrawn release is
-                         refused; rollback to an exact VERSION runs that release's controller
+                         refused for install, init, plan, upgrade and rollback
   --manifest FILE        Signed release manifest (default releases/VERSION.json)
   --signature FILE       Detached manifest signature (default MANIFEST.sig)
   --trust-key FILE       Publisher public key (default trust/publisher.pub)
@@ -1307,6 +1310,12 @@ hive_main() {
   trap hive_cleanup EXIT
   hive_registry_configuration "$command"
   hive_validate
+  # Every path to a release (--release, --manifest without it, the installation file or this
+  # checkout's own release) ends in HIVE_VERSION, and hive_manifest requires the signed manifest
+  # to name exactly it. A withdrawn release is refused here before anything is planned or changed.
+  case "$command" in
+    install|init|plan|upgrade|rollback) if declare -F hive_release_check_withdrawn >/dev/null; then hive_need openssl; hive_release_check_withdrawn "$HIVE_VERSION"; fi;;
+  esac
   if [[ "$HIVE_RELAX_AUTH_LIMITS" == true ]]; then
     jq -e '.components|has("oathweave") or has("cindertrace") or has("chattermost")' "$HIVE_CONFIG" >/dev/null || hive_die '--relax-auth-limits needs Oathweave, Cindertrace or ChatterMost in this installation'
     printf 'WARNING: this plan relaxes sign-in and password attempt limits. For testing only.\n' >&2

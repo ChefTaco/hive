@@ -235,17 +235,22 @@ grep -q 'warning: release 2.0.4 was withdrawn: Synthetic warning.' "$temporary/e
 bash "$TEST_ROOT/hive.sh" plan --release 2.0.6 2> "$temporary/error" || fail 'An unsigned withdrawal was trusted'
 bash "$TEST_ROOT/hive.sh" admin-access setup alice --release 2.0.5 --yes 2>/dev/null || fail 'Withdrawal stopped guided access to an installed release'
 # A code-only rollback into a refused release stops before any controller runs, naming the
-# replacement; a rollback to another release runs that release's verified controller.
+# replacement. Otherwise the rollback runs in this checkout's controller, as before: the launcher
+# never fetches or executes the target release's controller for it.
 reject bash "$TEST_ROOT/hive.sh" rollback --config 'relative config.json' --release 2.0.5 --yes
 grep -q 'Release 2.0.5 was withdrawn: Synthetic defect. Use 2.0.6 instead.' "$temporary/error" || fail 'A rollback into a withdrawn release was not refused with its reason'
 reject bash "$TEST_ROOT/hive.sh" rollback --release latest
 grep -q 'names the exact release' "$temporary/error" || fail 'A rollback to latest was not refused'
-bash "$TEST_ROOT/hive.sh" rollback --config 'relative config.json' --release 2.0.4 --yes 2> "$temporary/error" || fail 'A rollback to a warned release was refused'
-[[ $(cat "$TEST_RESULT") == local ]] || fail 'A rollback to the release of this checkout did not run locally'
+clones=$(grep -c clone "$TEST_LOG")
+for version in 2.0.4 2.0.6 2.0.9; do
+  bash "$TEST_ROOT/hive.sh" rollback --config 'relative config.json' --release "$version" --yes 2> "$temporary/error" || fail "A rollback to $version was refused"
+  [[ $(cat "$TEST_RESULT") == local ]] || fail "A rollback to $version did not run this checkout's controller"
+done
+bash "$TEST_ROOT/hive.sh" rollback --release 2.0.4 2> "$temporary/error"
 grep -q 'warning: release 2.0.4 was withdrawn' "$temporary/error" || fail 'A rollback to a warned release did not warn'
-HIVE_ALLOW_WITHDRAWN_RELEASE=2.0.5 bash "$TEST_ROOT/hive.sh" rollback --config 'relative config.json' --release 2.0.5 --yes 2> "$temporary/error" || fail 'The explicit override did not allow a recovery rollback'
-jq -e '.args==["rollback","--config","relative config.json","--release","2.0.5","--yes"]' "$TEST_RESULT" >/dev/null || fail 'The rollback did not run the verified release controller'
-grep -Fq "running release 2.0.5 from $XDG_DATA_HOME/hive/releases/2.0.5" "$temporary/error" || fail 'The rollback did not report the release controller'
+HIVE_ALLOW_WITHDRAWN_RELEASE=2.0.5 bash "$TEST_ROOT/hive.sh" rollback --config 'relative config.json' --release 2.0.5 --yes 2>/dev/null || fail 'The explicit override did not allow a recovery rollback'
+[[ $(cat "$TEST_RESULT") == local ]] || fail 'The override rollback did not run this checkout'"'"'s controller'
+[[ $(grep -c clone "$TEST_LOG") == "$clones" ]] || fail 'A rollback downloaded a release controller'
 # Custom signed files do not bypass a withdrawal; other commands are not affected by it.
 reject bash "$TEST_ROOT/hive.sh" install --release 2.0.5 --manifest synthetic.json
 grep -q 'Release 2.0.5 was withdrawn' "$temporary/error" || fail 'A custom manifest bypassed the withdrawal'

@@ -209,9 +209,14 @@ tells the two states apart exactly as `tls-refresh` does, and refuses when only 
   because nothing else renews the copies now;
 - the native machine client, with the identifier and secret the suite copied into
   `config/emberpath.env`, obtains a token. The token must verify with the native signing key where
-  `/var/lib/hive-iam-keyring` was kept, and otherwise with the suite's copy in
-  `data/oathweave/keyring`, which preservation proved byte-identical. Its issuer, and the suite's
-  `JWT_ISSUER`, must be the native issuer that the preservation receipt recorded;
+  `/var/lib/hive-iam-keyring` was kept. Otherwise it is verified with the suite's copy in
+  `data/oathweave/keyring`, and that copy must match the SHA-256 of the native keyring files that
+  preservation recorded, or that a `verify` recorded while the native keyring was still present
+  (`migration/native-keyring.json`). An installation preserved before those records existed has
+  none: the signature is then reported as checked with the suite's own key only
+  (`signatureVerifiedWithNativeKey: null`, `keyComparedWithNative: false`), because a key that
+  signed the token proves nothing about the native key. Its issuer, and the suite's `JWT_ISSUER`,
+  must be the native issuer that the preservation receipt recorded;
 - the memory credential the suite copied into `config/hivemem.env` works on the memory port and the
   console port;
 - with systemd, the retirement marker `/etc/hive/native-retired-to-suite` is still in place.
@@ -303,8 +308,10 @@ The ingress serves each native port from its own copy of that port's certificate
   earlier release wrote, is replaced in the same backed-up change as a renewed certificate; one that
   is current changes nothing, so a refresh with nothing due still does not restart the ingress. A
   record that names another service behind a port, or a listener for a component no native port
-  serves, is refused before anything changes. If the served check fails after a regeneration, every
-  replaced file is restored. The `Caddyfile` itself is not rewritten here: `hive.sh upgrade` installs
+  serves, is refused before anything changes, and so is a port that is not a port number. If the
+  served check finds a failure after a regeneration that it did not find just before, every
+  replaced file is restored; a failure that was already there (a certificate Hive cannot renew,
+  for example) leaves the regenerated files in place and fails the run as before. The `Caddyfile` itself is not rewritten here: `hive.sh upgrade` installs
   the release's Caddyfile.
 
 `tls-refresh` tells the two apart from `migration/native-tls.json` when an earlier refresh wrote it,

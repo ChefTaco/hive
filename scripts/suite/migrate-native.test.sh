@@ -610,8 +610,10 @@ cp "$vdir/config/ingress/native/4200.crt" "$stub/served/4200.crt"
 mkdir -p "$temporary/archived"
 for path in opt/hive-router opt/hive-iam opt/hivemem opt/hive-skills var/lib/hive-iam-keyring; do mkdir -p "$temporary/archived/$(dirname "$path")"; mv "$source_root/$path" "$temporary/archived/$path"; done
 v_action native-verify-live > "$temporary/verify.out" 2>&1 || { cat "$temporary/verify.out" >&2; fail 'The standalone check on a retired installation'; }
-jq -e '.passed and .mode=="live" and .source=="retired" and .receipt.valid and .nativeToken.signatureVerifiedWithNativeKey and .nativeToken.key=="migrated" and .nativeToken.issuer=="hive-iam"
-  and .invariants.keyring.checked==false and .invariants.issuer.unchanged and .invariants.issuer.native=="hive-iam" and .invariants.nativeStoresUnchangedSinceStop==null
+[[ -f "$vdir/migration/native-keyring.json" ]] || fail 'A native check did not record the native keyring digests'
+jq -e '.keyring.sha256|keys==["active-private.pem","active-public.pem"]' "$vdir/migration/preserved.json" >/dev/null || fail 'Preservation did not record the native keyring digests'
+jq -e '.passed and .mode=="live" and .source=="retired" and .receipt.valid and .nativeToken.signatureVerified and .nativeToken.signatureVerifiedWithNativeKey and .nativeToken.keyComparedWithNative and .nativeToken.key=="migrated" and .nativeToken.issuer=="hive-iam"
+  and .invariants.keyring.checked and .invariants.keyring.byteIdentical and .invariants.issuer.unchanged and .invariants.issuer.native=="hive-iam" and .invariants.nativeStoresUnchangedSinceStop==null
   and (.served|map(.port)|sort)==[443,4020,4030,4200,18443] and all(.tls[];.nativeCertificate) and all(.probes[];.ok)' "$vdir/migration/live-verification.json" >/dev/null || { jq . "$vdir/migration/live-verification.json" >&2; fail 'Retired verification receipt'; }
 jq -e '.source=="retired" and .passed' <<< "$(tail -n 1 "$temporary/verify.out")" >/dev/null || fail 'The retired check names its source'
 sed -i "s/^JWT_ISSUER=.*/JWT_ISSUER='other-issuer'/" "$vdir/config/oathweave.env"
@@ -626,7 +628,25 @@ openssl x509 -req -in "$temporary/leaf30.csr" -CA "$source_root/var/lib/hive-iam
 cp "$vdir/config/ingress/native/4200.crt" "$stub/served/4200.crt"
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null | openssl pkey -pubout -out "$vdir/data/oathweave/keyring/active-public.pem"
 refused 'A new token does not verify with the migrated signing key' v_action native-verify-live
+grep -q 'The signing keys differ from the native keys recorded at preservation' "$temporary/result" || fail 'A replaced key copy was not compared with the recorded digests'
 cp "$temporary/archived/var/lib/hive-iam-keyring/current/active-public.pem" "$vdir/data/oathweave/keyring/"
+# A suite that re-signs with a key of its own is not proof of the native key: with digests it fails.
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$temporary/own.key" >/dev/null 2>&1
+cp "$vdir/data/oathweave/keyring/active-private.pem" "$temporary/copy-private.pem"; cp "$vdir/data/oathweave/keyring/active-public.pem" "$temporary/copy-public.pem"
+cp "$temporary/own.key" "$vdir/data/oathweave/keyring/active-private.pem"; openssl pkey -in "$temporary/own.key" -pubout -out "$vdir/data/oathweave/keyring/active-public.pem"
+cp "$stub/token" "$temporary/token.keep"
+printf '%s.%s' "$signed" "$(printf '%s' "$signed" | /usr/bin/openssl dgst -sha256 -sign "$temporary/own.key" | b64url)" > "$stub/token"
+refused 'The signing keys differ from the native keys recorded at preservation' v_action native-verify-live
+# Without recorded digests (preserved by an earlier controller) the key is reported as not compared.
+cp "$vdir/migration/preserved.json" "$temporary/preserved.keep"; cp "$vdir/migration/steps/preserved.json" "$temporary/preserved-step.keep"
+jq 'del(.keyring.sha256)' "$temporary/preserved.keep" > "$vdir/migration/preserved.json"
+jq --arg sha "$(sha256sum "$vdir/migration/preserved.json" | cut -d ' ' -f1)" '.detail.receiptSHA256=$sha' "$temporary/preserved-step.keep" > "$vdir/migration/steps/preserved.json"
+mv "$vdir/migration/native-keyring.json" "$temporary/native-keyring.keep"
+v_action native-verify-live >/dev/null 2>&1 || fail 'The retired check without recorded digests'
+jq -e '.passed and .nativeToken.signatureVerified and .nativeToken.signatureVerifiedWithNativeKey==null and .nativeToken.keyComparedWithNative==false and .invariants.keyring.checked==false and .invariants.keyring.byteIdentical==null' "$vdir/migration/live-verification.json" >/dev/null ||
+  { jq . "$vdir/migration/live-verification.json" >&2; fail 'An uncompared key was reported as the native key'; }
+cp "$temporary/preserved.keep" "$vdir/migration/preserved.json"; cp "$temporary/preserved-step.keep" "$vdir/migration/steps/preserved.json"; mv "$temporary/native-keyring.keep" "$vdir/migration/native-keyring.json"
+cp "$temporary/copy-private.pem" "$vdir/data/oathweave/keyring/active-private.pem"; cp "$temporary/copy-public.pem" "$vdir/data/oathweave/keyring/active-public.pem"; cp "$temporary/token.keep" "$stub/token"
 # Without the certificate record, the configuration names the listeners.
 mv "$vdir/migration/native-tls.json" "$temporary/native-tls.keep"
 v_action native-verify-live >/dev/null 2>&1 || fail 'The retired check without the certificate record'

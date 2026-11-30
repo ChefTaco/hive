@@ -11,6 +11,21 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 reject() { if ( "$@" ) > "$temporary/result" 2>&1; then fail 'Unsafe input was accepted'; fi; }
 "$ROOT/hive.sh" plan --config "$temporary/installation.json" > "$temporary/plan"
 jq -e '.components.emberpath.environmentConfigured and (.components.emberpath|has("envFile")|not)' "$temporary/plan" >/dev/null
+# A withdrawn release (releases/ withdraws 3.17.0 with refuse and 3.14.0 with a warning) is refused
+# on every path to it: the installation file's release, and a custom manifest without --release.
+jq '.release="3.17.0"' "$temporary/installation.json" > "$temporary/withdrawn.json"
+for command in plan upgrade rollback install; do
+  reject "$ROOT/hive.sh" "$command" --config "$temporary/withdrawn.json" --non-interactive --yes
+  grep -q 'Release 3.17.0 was withdrawn: .* Use 3.17.1 instead' "$temporary/result" || { cat "$temporary/result" >&2; fail "$command ran the withdrawn release of the installation file"; }
+done
+HIVE_ALLOW_WITHDRAWN_RELEASE=3.17.0 "$ROOT/hive.sh" plan --config "$temporary/withdrawn.json" > /dev/null 2> "$temporary/result" || { cat "$temporary/result" >&2; fail 'The override did not plan the withdrawn release'; }
+grep -q 'warning: release 3.17.0 was withdrawn' "$temporary/result" || fail 'The override did not warn'
+HIVE_WITHDRAWN_CHECKED=3.17.0 reject "$ROOT/hive.sh" plan --config "$temporary/withdrawn.json"
+jq '.release="3.14.0"' "$temporary/installation.json" > "$temporary/warned.json"
+"$ROOT/hive.sh" plan --config "$temporary/warned.json" > /dev/null 2> "$temporary/result" || fail 'A warned release was refused'
+[[ $(grep -c 'warning: release 3.14.0 was withdrawn' "$temporary/result") == 1 ]] || fail 'A warned release did not warn exactly once'
+"$ROOT/hive.sh" plan --config "$temporary/warned.json" --release 3.14.0 > /dev/null 2> "$temporary/result" || fail 'A warned --release was refused'
+[[ $(grep -c 'warning: release 3.14.0 was withdrawn' "$temporary/result") == 1 ]] || fail 'The launcher and the controller both warned'
 reject "$ROOT/hive.sh" install --config "$temporary/installation.json" --non-interactive
 reject "$ROOT/hive.sh" install --config "$temporary/installation.json" --non-interactive --yes
 reject "$ROOT/hive.sh" plan --non-interactive
@@ -24,6 +39,14 @@ openssl pkey -in "$temporary/private" -pubout -out "$temporary/public" >/dev/nul
 jq -n --slurpfile c "$temporary/installation.json" '{schema:1,version:"0.1.0",profiles:{core:($c[0].components|keys),full:($c[0].components|keys)},components:($c[0].components|map_values({image:("example.com/synthetic@sha256:"+("0"*64)),service:{user:"1000:1000",healthcheck:{test:["CMD","true"]}}}))} | .components.hivexui.kind="static-ui" | .components.ingress.kind="ingress"' > "$temporary/release.json"
 hive_test_catalog "$temporary/release.json"
 openssl pkeyutl -sign -inkey "$temporary/private" -rawin -in "$temporary/release.json" -out "$temporary/release.sig"
+# A custom signed manifest without --release names its release itself; a withdrawn one is refused.
+jq '.version="3.17.0"' "$temporary/release.json" > "$temporary/withdrawn-release.json"
+openssl pkeyutl -sign -inkey "$temporary/private" -rawin -in "$temporary/withdrawn-release.json" -out "$temporary/withdrawn-release.sig"
+for command in plan upgrade rollback; do
+  reject "$ROOT/hive.sh" "$command" --config "$temporary/installation.json" --manifest "$temporary/withdrawn-release.json" --signature "$temporary/withdrawn-release.sig" --trust-key "$temporary/public" --non-interactive --yes
+  grep -q 'Release 3.17.0 was withdrawn' "$temporary/result" || { cat "$temporary/result" >&2; fail "$command ran a withdrawn custom manifest without --release"; }
+done
+"$ROOT/hive.sh" plan --config "$temporary/installation.json" --manifest "$temporary/release.json" --signature "$temporary/release.sig" --trust-key "$temporary/public" > /dev/null 2> "$temporary/result" || { cat "$temporary/result" >&2; fail 'A custom manifest of a release that is not withdrawn was refused'; }
 HIVE_CONFIG=$temporary/installation.json HIVE_VERSION=0.1.0
 HIVE_MANIFEST=$temporary/release.json HIVE_SIGNATURE=$temporary/release.sig HIVE_TRUST_KEY=$temporary/public
 hive_validate

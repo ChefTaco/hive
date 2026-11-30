@@ -141,16 +141,18 @@ defect that later releases fix, is withdrawn by the next release. Its inputs lis
 each version is an earlier signed release in `releases/`, the action is `refuse` or `warn`, the
 reason is one line of at most 300 characters and a replacement is later. The list is cumulative:
 the build fails when it drops an entry of the newest earlier manifest. The launcher reads the
-newest manifest in its own checkout whose signature verifies, and before `plan`, `install`,
-`init`, `upgrade` or `rollback` with `--release` (exact, or `latest` except for `rollback`) refuses a
-`refuse` release and warns about a `warn` one, also when `--manifest`, `--signature` or
-`--trust-key` name custom signed files. A `rollback` to an exact release then runs that release's
-verified controller, as an upgrade does. `HIVE_ALLOW_WITHDRAWN_RELEASE=X.Y.Z` runs exactly that
-refused release, for a recovery that needs it. Other commands (`backup`, `status` and the rest) are
-not affected, so an installation that runs a withdrawn release can still be backed up and upgraded
-away. A withdrawal reaches a launcher with the release that carries it: a checkout of an older
-release, including the withdrawn release itself, does not know it, so run `rollback --release` from
-a current checkout rather than from the retained checkout of the release you return to.
+newest manifest in its own checkout whose signature verifies. Before `plan`, `install`, `init`,
+`upgrade` or `rollback` it refuses a `refuse` release and warns about a `warn` one, whichever way the
+release was chosen: `--release` (exact, or `latest` except for `rollback`, checked before the
+launcher fetches that release's controller), a custom `--manifest` with or without `--release` (the
+signed manifest must name that release), or neither (the installation file's release or the
+checkout's own). The controller makes the check after it has selected the release, so no path
+skips it. `HIVE_ALLOW_WITHDRAWN_RELEASE=X.Y.Z` runs exactly that refused release, for a recovery that
+needs it. Other commands (`backup`, `status` and the rest) are not affected, so an installation that
+runs a withdrawn release can still be backed up and upgraded away. A withdrawal reaches a controller
+with the release that carries it: a checkout of an older release, including the withdrawn release
+itself, does not know it. A `rollback` still runs in the controller of the checkout it is started
+from, as before; the launcher never fetches another release's controller for it.
 
 ## The publisher key
 

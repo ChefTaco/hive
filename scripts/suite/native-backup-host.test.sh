@@ -130,6 +130,17 @@ grep -q 'refused to inspect its native profiles: UNKNOWN: Cannot read /opt/x' "$
 [[ $(grep -o 'UNKNOWN: .*\. Nothing was stopped' "$temporary/refused" | wc -c) -le 280 ]] || fail 'The agent message is not bounded'
 ! grep -qE 'quiesce|coordinator:reserve' "$temporary/calls" || fail 'A refused inspection stopped or fenced anything'
 rm "$temporary/refused-cli"; : > "$temporary/calls"
+# Quoted names and values, multi-word quoted values and Bearer credentials are masked too, and
+# several answers on one line still give exactly one line.
+reason=$(native_backup_refusal "$(jq -nc --arg message "cfg {\"token\":\"fake-token-0002\"} password: \"fake two words\" Authorization: Bearer fake-bearer-0003 api_key='fake q w' Basic ZmFrZQ== tail" '{success:false,error:{code:"NATIVE_SNAPSHOT_REFUSED",message:$message}}')") || fail 'A refusal with credentials was not read'
+! grep -qe 'fake-token-0002' -e 'fake two words' -e 'two words' -e 'fake-bearer-0003' -e 'fake q w' -e 'ZmFrZQ' <<< "$reason" || fail "A credential reached the message: $reason"
+grep -q 'tail$' <<< "$reason" || fail "The rest of the message was lost: $reason"
+reason=$(native_backup_refusal "$(jq -nc '{success:false,error:{code:"FIRST",message:"one"}}') $(jq -nc '{success:false,error:{code:"SECOND",message:"two"}}')") || fail 'Two answers on one line were not read'
+[[ "$reason" == 'FIRST: one' ]] || fail "Two answers on one line did not give exactly the first: $reason"
+reason=$(native_backup_refusal "$(jq -nc '{success:true}') $(jq -nc '{success:false,error:{code:"LATER",message:"three"}}')") || fail 'A refusal after another answer was not read'
+[[ "$reason" == 'LATER: three' ]] || fail "The refusal after another answer was not the one shown: $reason"
+if native_backup_refusal '{"success":false,"error":{"code":"A","message":"x"}} trailing text' >/dev/null; then fail 'A line that is not JSON was read as a refusal'; fi
+if native_backup_refusal '' >/dev/null || native_backup_refusal 'Error: not JSON' >/dev/null || native_backup_refusal '{"success":true}' >/dev/null; then fail 'Output without a refusal was read as one'; fi
 touch "$temporary/no-space"
 if native_backup_begin > "$temporary/refused" 2>&1; then fail 'Insufficient space accepted'; fi
 ! grep -q quiesce "$temporary/calls" || fail 'Disk refusal occurred after stopping'
