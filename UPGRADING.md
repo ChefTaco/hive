@@ -32,6 +32,22 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Suite 3.19.0: Lucent in New Agent
+
+Upgrade from the 3.18 line. Install the Magnus 4.1.1 host agent first. A suite-managed
+Magnus must already be on 4.0.0 or later. For an external Magnus, update that installation
+and the nodes that will host Lucent separately. No database migration is required from 3.18.
+
+Before a backup or upgrade on a suite-managed Ardent node, run the installed Magnus agent's
+`native-snapshot inspect --json` with its service environment. Its `safety` counts include
+unfinished studies, pending memory projections and uncertain tasks. A nonzero count can keep
+the native services stopped after capture. Review the affected profiles before taking them offline.
+
+On the selected node, stop its running managed Ardent profiles before using **Install package**
+to install the staged Ardent 3.7.0. Magnus checks the published Lucent archive and installed
+files. Restart any profiles you stopped. Select Lucent when creating a profile with **New Agent**.
+Enable its study mode on that profile before starting a study or challenge in Studio’s Cognitive Lab.
+
 ## HiveSkills's Magnus executor through Oathweave (from 3.18.2)
 
 For installations with HiveSkills, Oathweave and a Magnus (suite-managed or external) whose

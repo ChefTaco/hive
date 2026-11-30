@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [3.19.0] - 2026-11-30
+
+HiveXUI 0.18.0 offers Lucent in **New Agent**. Magnus 4.1.1 stages Ardent 3.7.0
+and verifies the Lucent 0.1.0 extension. Ardent Project Studio 0.10.0 runs studies
+and challenges on the selected agent. Emberfold 0.6.0 reports which sources reached
+the model. Lucent starts in off mode and records study evidence within the profile.
+
 ## [3.18.2] - 2026-11-29
 
 A controller release: every product pin is that of 3.18.1. `hive.sh skills-executor
