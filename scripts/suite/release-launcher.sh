@@ -163,6 +163,9 @@ hive_release_check_withdrawn() {
   local version=$1 entry action reason replacement
   entry=$(hive_release_withdrawn "$version") || hive_die 'Could not read the withdrawn releases'
   [[ -n "$entry" ]] || return 0
+  # One check per process: the controller repeats it for the release it actually runs.
+  [[ "${HIVE_WITHDRAWN_CHECKED:-}" != "$version" ]] || return 0
+  HIVE_WITHDRAWN_CHECKED=$version
   IFS=$'\t' read -r action reason replacement <<< "$entry"
   if [[ "$action" == refuse && "${HIVE_ALLOW_WITHDRAWN_RELEASE:-}" != "$version" ]]; then
     hive_die "Release $version was withdrawn: $reason.${replacement:+ Use $replacement instead.} To run it anyway, for a recovery that needs exactly this release, set HIVE_ALLOW_WITHDRAWN_RELEASE=$version."
@@ -194,11 +197,15 @@ hive_release_launch() {
         return 0;; # Let the controller validate other commands and unknown options.
     esac
   done
+  # Without --release the controller selects the release (from --manifest, the installation file
+  # or this checkout) and checks its withdrawal itself, after the signature is verified.
   [[ -n "$requested" ]] || return 0
-  # A rollback names the exact release it returns to, and runs that release's verified controller
-  # like an install or upgrade does, after the same withdrawal check.
+  # A rollback runs in this checkout's controller, as before: only the withdrawal is checked here.
   case "$command" in install|init|plan|upgrade|admin-access) ;;
-    rollback) [[ $requested != latest ]] || hive_die 'A rollback names the exact release it returns to, such as the one the upgrade replaced';;
+    rollback)
+      [[ $requested != latest ]] || hive_die 'A rollback names the exact release it returns to, such as the one the upgrade replaced'
+      hive_need jq; hive_need openssl; hive_release_check_withdrawn "$requested"
+      return 0;;
     *) [[ $requested != latest ]] || hive_die 'latest applies only to install, init, plan, upgrade and admin-access'; return 0;;
   esac
   if [[ $explicit_manifest == true ]]; then
