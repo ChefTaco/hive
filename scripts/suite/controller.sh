@@ -177,7 +177,8 @@ Usage: hive.sh [init|plan|install|status|doctor|logs|support-bundle|upgrade|post
                          it themselves when there is exactly one under ~/.config/hive (or
                          $XDG_CONFIG_HOME/hive), or when HIVE_INSTALLATION names it
   --release VERSION      Exact release version, or latest for guided setup (no command, install
-                         or init), plan, upgrade and admin-access
+                         or init), plan, upgrade and admin-access. A withdrawn release is
+                         refused; rollback to an exact VERSION runs that release's controller
   --manifest FILE        Signed release manifest (default releases/VERSION.json)
   --signature FILE       Detached manifest signature (default MANIFEST.sig)
   --trust-key FILE       Publisher public key (default trust/publisher.pub)

@@ -162,6 +162,10 @@ exec 8> "$directory/controller.lock"; flock 8
 refused 'Another controller holds this host'
 exec 8>&-
 
+# What a native refresh generates, for the retired regeneration below.
+cp "$ingress/native-routes.caddy" "$temporary/routes.native"; cp "$ingress/native-listeners.caddy" "$temporary/listeners.native"
+grep -q '^:4200 {' "$temporary/listeners.native" && ! grep -q '^:443 {' "$temporary/listeners.native" || fail 'The native listener file'
+
 # ---- The owner archives and removes the native files; the CA directory stays. ----
 mkdir "$temporary/archived"
 for path in opt/hive-router opt/hive-iam opt/hivemem opt/hive-skills var/lib/hive-iam-keyring; do mkdir -p "$temporary/archived/$(dirname "$path")"; mv "$source_root/$path" "$temporary/archived/$path"; done
@@ -169,7 +173,7 @@ for path in opt/hive-router opt/hive-iam opt/hivemem opt/hive-skills var/lib/hiv
 # Nothing due: no change, no restart, no backup.
 before=$(snapshot)
 refresh || { cat "$temporary/refresh.log" >&2; fail 'tls-refresh with the native files retired'; }
-jq -e '.source=="retired" and .changedPorts==[] and .ingressRestarted==false and .backup==null and (.served|length)==5' "$temporary/result.json" >/dev/null || fail 'Retired refresh with nothing due'
+jq -e '.source=="retired" and .changedPorts==[] and .regenerated==[] and .ingressRestarted==false and .backup==null and (.served|length)==5' "$temporary/result.json" >/dev/null || fail 'Retired refresh with nothing due'
 ! restarted || fail 'Nothing changed, so the ingress must not restart'
 [[ "$(snapshot)" == "$before" ]] || fail 'Nothing was due, yet a file changed'
 [[ ! -d "$directory/migration/tls-backups" ]] || fail 'Nothing changed, yet a backup was taken'
@@ -194,6 +198,32 @@ cmp -s "$backup/config_ingress_native_4200.crt" "$old_identity" || fail 'The rep
 before=$(snapshot)
 refresh || { cat "$temporary/refresh.log" >&2; fail 'Repeated retired refresh'; }
 jq -e '.changedPorts==[] and .ingressRestarted==false' "$temporary/result.json" >/dev/null && ! restarted && [[ "$(snapshot)" == "$before" ]] || fail 'A repeated refresh is not a no-op'
+
+# Route and listener files that differ from what this controller generates (an earlier release
+# wrote them, or one was removed) are regenerated from the record, backed up, and served.
+printf '# written by an earlier controller\n' >> "$ingress/native-routes.caddy"; cp "$ingress/native-routes.caddy" "$temporary/routes.old"
+rm -f "$ingress/native-listeners.caddy"
+refresh || { cat "$temporary/refresh.log" >&2; fail 'Retired refresh regenerating the ingress fragments'; }
+jq -e '.changedPorts==[] and .regenerated==["native-listeners.caddy","native-routes.caddy"] and .ingressRestarted==true and (.backup|startswith("migration/tls-backups/"))' "$temporary/result.json" >/dev/null || { cat "$temporary/result.json" >&2; fail 'Fragment regeneration result'; }
+cmp -s "$ingress/native-routes.caddy" "$temporary/routes.native" && cmp -s "$ingress/native-listeners.caddy" "$temporary/listeners.native" || fail 'The regenerated fragments are what a native refresh writes'
+backup="$directory/$(jq -r .backup "$temporary/result.json")"
+cmp -s "$backup/config_ingress_native-routes.caddy" "$temporary/routes.old" && grep -q 'native-listeners.caddy	-$' "$backup/manifest.tsv" || fail 'The replaced fragment is in the backup, and the missing one is recorded as new'
+[[ $(stat -c %u "$ingress/native-listeners.caddy") == "$(stat -c %u "$ingress")" && $(stat -c %a "$ingress/native-listeners.caddy") == 600 ]] || fail 'A new fragment belongs to the ingress directory owner, owner-only'
+refresh && jq -e '.regenerated==[] and .ingressRestarted==false' "$temporary/result.json" >/dev/null && ! restarted || fail 'Regenerated fragments are not regenerated again'
+# A failed restart after a regeneration restores the previous fragments.
+cp "$temporary/routes.old" "$ingress/native-routes.caddy"; before=$(snapshot)
+touch "$temporary/fail-restart"
+refused 'the previous files were restored from migration/tls-backups/'
+rm -f "$temporary/fail-restart"
+[[ "$(snapshot)" == "$before" ]] || fail 'A failed regeneration must leave the previous fragments in place'
+refresh && jq -e '.regenerated==["native-routes.caddy"]' "$temporary/result.json" >/dev/null || fail 'The regeneration then succeeds'
+# A record naming another service behind a port is refused before anything changes.
+cp "$directory/migration/native-tls.json" "$temporary/record.json"
+jq '.listeners|=map(if .port==4020 then .upstream="hivemem:18790" else . end)' "$temporary/record.json" > "$directory/migration/native-tls.json"
+before=$(snapshot)
+refused 'names hivemem:18790 behind port 4020, where this controller serves emberpath:4020'
+[[ "$(snapshot)" == "$before" ]] && ! restarted || fail 'A refused regeneration changed something'
+cp "$temporary/record.json" "$directory/migration/native-tls.json"
 
 # The console pair is due, and this host cannot renew it: a warning, nothing changes.
 public_pair 10 "$temporary/due"
@@ -325,6 +355,7 @@ cp "$temporary/record.json" "$directory/migration/native-tls.json"
 # Without the record (an installation retired before this release), the files themselves decide.
 rm -f "$directory/migration/native-tls.json"
 refresh || { cat "$temporary/refresh.log" >&2; fail 'Retired refresh without the certificate record'; }
-jq -e '.source=="retired" and .changedPorts==[4200] and (.served|map(.port)|sort)==[443,4020,4030,4200,18443]' "$temporary/result.json" >/dev/null || fail 'Retired refresh from the configuration'
+jq -e '.source=="retired" and .changedPorts==[4200] and .regenerated==[] and (.served|map(.port)|sort)==[443,4020,4030,4200,18443]' "$temporary/result.json" >/dev/null || fail 'Retired refresh from the configuration'
+cmp -s "$ingress/native-listeners.caddy" "$temporary/listeners.native" || fail 'The configuration derives the same listeners as the record'
 refresh && jq -e '.changedPorts==[]' "$temporary/result.json" >/dev/null && ! restarted || fail 'Repeated refresh without the record'
 printf 'migrate-native tls-refresh tests passed\n'

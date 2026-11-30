@@ -601,6 +601,48 @@ cp "$source_root/opt/hive-skills/shared/data/registry.sqlite" "$temporary/regist
 sqlite3 "$source_root/opt/hive-skills/shared/data/registry.sqlite" "INSERT INTO releases VALUES ('native-write')"
 refused 'Native stores changed since cutover stopped them' v_action native-verify-live
 cp "$temporary/registry.keep" "$source_root/opt/hive-skills/shared/data/registry.sqlite"
+# ---- The owner archives and removes the native files; the native CA directory stays. ----
+# verify then checks what the retained record and the running suite prove, instead of refusing.
+cp "$vdir/config/ingress/native/4200.crt" "$temporary/identity-1day.crt"
+openssl req -new -key "$vdir/config/ingress/native/4200.key" -subj /CN=hive -out "$temporary/leaf30.csr" >/dev/null 2>&1
+openssl x509 -req -in "$temporary/leaf30.csr" -CA "$source_root/var/lib/hive-iam-pki/ca.crt" -CAkey "$source_root/var/lib/hive-iam-pki/ca.key" -set_serial 0x4242 -days 30 -extfile "$temporary/leaf.ext" -out "$vdir/config/ingress/native/4200.crt" >/dev/null 2>&1
+cp "$vdir/config/ingress/native/4200.crt" "$stub/served/4200.crt"
+mkdir -p "$temporary/archived"
+for path in opt/hive-router opt/hive-iam opt/hivemem opt/hive-skills var/lib/hive-iam-keyring; do mkdir -p "$temporary/archived/$(dirname "$path")"; mv "$source_root/$path" "$temporary/archived/$path"; done
+v_action native-verify-live > "$temporary/verify.out" 2>&1 || { cat "$temporary/verify.out" >&2; fail 'The standalone check on a retired installation'; }
+jq -e '.passed and .mode=="live" and .source=="retired" and .receipt.valid and .nativeToken.signatureVerifiedWithNativeKey and .nativeToken.key=="migrated" and .nativeToken.issuer=="hive-iam"
+  and .invariants.keyring.checked==false and .invariants.issuer.unchanged and .invariants.issuer.native=="hive-iam" and .invariants.nativeStoresUnchangedSinceStop==null
+  and (.served|map(.port)|sort)==[443,4020,4030,4200,18443] and all(.tls[];.nativeCertificate) and all(.probes[];.ok)' "$vdir/migration/live-verification.json" >/dev/null || { jq . "$vdir/migration/live-verification.json" >&2; fail 'Retired verification receipt'; }
+jq -e '.source=="retired" and .passed' <<< "$(tail -n 1 "$temporary/verify.out")" >/dev/null || fail 'The retired check names its source'
+sed -i "s/^JWT_ISSUER=.*/JWT_ISSUER='other-issuer'/" "$vdir/config/oathweave.env"
+refused 'The issuer differs from the native issuer' v_action native-verify-live
+sed -i "s/^JWT_ISSUER=.*/JWT_ISSUER='hive-iam'/" "$vdir/config/oathweave.env"
+printf 'tampered' > "$stub/served/18443.crt"
+refused 'port 18443 does not present its native certificate' v_action native-verify-live
+cp "$vdir/config/ingress/native/18443.crt" "$stub/served/"
+cp "$temporary/identity-1day.crt" "$vdir/config/ingress/native/4200.crt"; cp "$temporary/identity-1day.crt" "$stub/served/4200.crt"
+refused 'port 4200 presents a certificate that expires within 7 days' v_action native-verify-live
+openssl x509 -req -in "$temporary/leaf30.csr" -CA "$source_root/var/lib/hive-iam-pki/ca.crt" -CAkey "$source_root/var/lib/hive-iam-pki/ca.key" -set_serial 0x4243 -days 30 -extfile "$temporary/leaf.ext" -out "$vdir/config/ingress/native/4200.crt" >/dev/null 2>&1
+cp "$vdir/config/ingress/native/4200.crt" "$stub/served/4200.crt"
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null | openssl pkey -pubout -out "$vdir/data/oathweave/keyring/active-public.pem"
+refused 'A new token does not verify with the migrated signing key' v_action native-verify-live
+cp "$temporary/archived/var/lib/hive-iam-keyring/current/active-public.pem" "$vdir/data/oathweave/keyring/"
+# Without the certificate record, the configuration names the listeners.
+mv "$vdir/migration/native-tls.json" "$temporary/native-tls.keep"
+v_action native-verify-live >/dev/null 2>&1 || fail 'The retired check without the certificate record'
+mv "$temporary/native-tls.keep" "$vdir/migration/native-tls.json"
+mv "$vdir/config/ingress/native/18443.crt" "$temporary/memory-copy.crt"
+refused 'config/ingress/native/18443.crt is missing' v_action native-verify-live
+mv "$temporary/memory-copy.crt" "$vdir/config/ingress/native/18443.crt"
+# Partly removed native files are refused, as tls-refresh refuses them.
+mkdir -p "$source_root/opt/hive-router/shared"; cp "$temporary/archived/opt/hive-router/shared/.env" "$source_root/opt/hive-router/shared/.env"
+refused 'Some native files are gone while others remain' v_action native-verify-live
+rm -rf "$source_root/opt/hive-router"
+# The native files come back for the checks below.
+for path in opt/hive-router opt/hive-iam opt/hivemem opt/hive-skills var/lib/hive-iam-keyring; do mv "$temporary/archived/$path" "$source_root/$path"; done
+cp "$temporary/identity-1day.crt" "$vdir/config/ingress/native/4200.crt"; cp "$temporary/identity-1day.crt" "$stub/served/4200.crt"
+v_action native-verify-live >/dev/null 2>&1 || fail 'The standalone check with the native files back'
+jq -e '.source=="native"' "$vdir/migration/live-verification.json" >/dev/null || fail 'The native files decide again'
 mv "$vdir/migration/steps/preserved.json" "$temporary/preserved.step"
 refused 'No valid preservation receipt' v_action native-verify-live
 mv "$temporary/preserved.step" "$vdir/migration/steps/preserved.json"

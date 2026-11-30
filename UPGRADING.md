@@ -32,6 +32,41 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Withdrawn releases and rollbacks (from 3.18.3)
+
+3.17.0 stays withdrawn: its controller refuses a double-quoted, escaped environment value (such as
+an Embermend grant administrator access wrote) after it has stopped services. Use 3.17.1 or later.
+From this release the launcher also refuses a code-only rollback into a withdrawn release, and a
+withdrawn release named with custom `--manifest`, `--signature` or `--trust-key` files:
+
+```bash
+./hive.sh rollback --config ~/.config/hive/ID/installation.json --release 3.17.1
+```
+
+Run it from a current checkout. With an exact release it checks the withdrawal and then runs that
+release's verified controller, so you no longer need to switch to the release's retained checkout
+first. A checkout of 3.17.0 itself (or of any release before the one that withdrew it) does not
+know about the withdrawal. `HIVE_ALLOW_WITHDRAWN_RELEASE=X.Y.Z` still runs exactly that release
+for a recovery that needs it. Other commands are unchanged, so an installation still on 3.17.0 can
+be backed up and upgraded as usual.
+
+## Native snapshot refusals and retired native installations (from 3.18.3)
+
+- **Backups and upgrades with native agent profiles.** When the Magnus host agent refuses to
+  inspect its profiles, Hive now prints the agent's reason, such as `NATIVE_SNAPSHOT_REFUSED: A
+  profile plugin is outside the declared native snapshot roots`, instead of saying the
+  native-snapshot CLI is missing. Fix what it names on that host (for that example, move the
+  plugin into the profile or install directory, or remove it) and retry; nothing was stopped.
+- **`migrate-native verify` after the native files are retired.** It no longer refuses: it checks
+  what the retained records and the running suite prove (see
+  [Verification](deployment/MIGRATE_NATIVE.md#verification)). The native stores are gone, so
+  `migrate-native rollback` is no longer a way back; the pre-change backups are.
+- **`migrate-native tls-refresh` after the native files are retired** now also regenerates
+  `config/ingress/native-routes.caddy` and `native-listeners.caddy` when they differ from what this
+  controller generates. The first run after the upgrade may therefore replace them and restart the
+  ingress once, with the previous files in `migration/tls-backups/`; later runs change nothing
+  unless a certificate is due.
+
 ## HiveSkills's Magnus executor through Oathweave (from 3.18.2)
 
 For installations with HiveSkills, Oathweave and a Magnus (suite-managed or external) whose

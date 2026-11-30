@@ -195,11 +195,16 @@ hive_release_launch() {
     esac
   done
   [[ -n "$requested" ]] || return 0
+  # A rollback names the exact release it returns to, and runs that release's verified controller
+  # like an install or upgrade does, after the same withdrawal check.
   case "$command" in install|init|plan|upgrade|admin-access) ;;
+    rollback) [[ $requested != latest ]] || hive_die 'A rollback names the exact release it returns to, such as the one the upgrade replaced';;
     *) [[ $requested != latest ]] || hive_die 'latest applies only to install, init, plan, upgrade and admin-access'; return 0;;
   esac
   if [[ $explicit_manifest == true ]]; then
     [[ $requested != latest ]] || hive_die 'Use an exact --release with --manifest, --signature or --trust-key'
+    # Custom signed files still name a release; a withdrawn one is refused here too.
+    if [[ "$command" != admin-access ]]; then hive_need jq; hive_need openssl; hive_release_check_withdrawn "$requested"; fi
     return 0
   fi
   version=$requested
