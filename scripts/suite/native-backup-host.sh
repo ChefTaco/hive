@@ -238,14 +238,19 @@ native_backup_load() {
   cat -- "$NATIVE_BACKUP_META"
 }
 native_backup_stopped_inventory() {
-  local meta=$1 journal="$NATIVE_BACKUP_SESSION/state/journal.json" reservation current
+  local meta=$1 journal="$NATIVE_BACKUP_SESSION/state/journal.json" reservation current reason
   reservation="$(jq -er .root <<< "$meta")/.native-snapshot-reservation.json"
   for file in "$journal" "$reservation"; do
     [[ -f "$file" && ! -L "$file" && $(stat -c %u "$file") == "$(id -u)" && $(stat -c %a "$file") == 600 ]] || return 1
   done
   jq -e --argjson meta "$meta" '.session==$meta.session and .targetSha256==$meta.targetSha256 and (.phase=="stopped" or .phase=="captured" or .phase=="restored") and .stoppedInventorySha256==$meta.stoppedInventorySHA256' "$journal" >/dev/null || return 1
   jq -e --argjson meta "$meta" --arg state "$NATIVE_BACKUP_SESSION/state" '.session==$meta.session and .state==$state and .targetSha256==$meta.targetSha256' "$reservation" >/dev/null || return 1
-  current=$(native_backup_product inspect '{}' "$(jq -er .root <<< "$meta")") || return 1
+  if ! current=$(native_backup_product inspect '{}' "$(jq -er .root <<< "$meta")"); then
+    if reason=$(native_backup_refusal "$current"); then
+      native_backup_error "The installed Magnus agent refused to inspect its stopped native profiles: $reason. The held state is kept; fix what it names on this host, then retry" || true
+    fi
+    return 1
+  fi
   [[ $(jq -er .inventorySha256 <<< "$current") == "$(jq -er .stoppedInventorySHA256 <<< "$meta")" ]] || return 1
   printf '%s\n' "$current"
 }
