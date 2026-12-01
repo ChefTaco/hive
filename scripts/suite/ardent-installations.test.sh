@@ -30,7 +30,7 @@ globalThis.fetch = async (url, init = {}) => {
   }
   const headers = init.headers ?? {};
   const authorized = headers['x-api-secret'] === 'obviously-fake-api-secret' || headers.authorization === 'Bearer obviously-fake-service-token';
-  appendFileSync(process.env.FIXTURE_LOG, `${new URL(url).origin}${path} ${authorized}\n`);
+  appendFileSync(process.env.FIXTURE_LOG, `${new URL(url).origin}${path}${new URL(url).search} ${authorized}\n`);
   if (!authorized) return json({ error: { code: 'UNAUTHORIZED' } }, 401);
   if (process.env.FIXTURE_ANSWER === 'missing') return json({ error: { code: 'NOT_FOUND' } }, 404);
   if (process.env.FIXTURE_ANSWER === 'down') return json({ error: { code: 'INTERNAL' } }, 500);
@@ -99,10 +99,10 @@ printf 'Passed: the Ardent installations are read only, in the Magnus or Studio 
 dependencies='{"supported":true,"dependencies":[{"name":"hivemem","status":"usable","source":"registry","endpoint":"https://hivemem:18790","capabilities":["memory.v1"],"reason":null},{"name":"emberpath","status":"unsupported","source":"override","endpoint":"https://models.example.com:9443","capabilities":["retry-signal.v1"],"reason":"Emberpath 2.5.4 lacks emberpath.execution-trace.v1"},{"name":"hiveskills","status":"awaiting_configuration","source":"none","endpoint":null,"capabilities":[],"reason":"No HiveSkills credential yet"},{"name":"unknown","status":"unknown","source":"unknown","endpoint":null,"capabilities":[],"reason":null}]}'
 result=$(host_action magnus magnus-agent-ardent-dependencies 2> "$temporary/err") || { cat "$temporary/err" >&2; fail 'The Magnus dependency read failed'; }
 [[ $(jq -c . <<< "$result") == "$dependencies" ]] || fail "The Magnus dependency read was misreported: $result"
-grep -qx 'https://localhost:4000/api/v1/ardent/dependencies true' "$temporary/fetch.log" || fail 'The Magnus container did not read its dependencies with its secret'
+grep -qx 'https://localhost:4000/api/v1/ardent/dependencies?refresh=true true' "$temporary/fetch.log" || fail 'The Magnus container did not read its dependencies with its secret'
 result=$(host_action ardentstudio magnus-agent-ardent-dependencies 2> "$temporary/err") || { cat "$temporary/err" >&2; fail 'The Studio dependency read failed'; }
 [[ $(jq -c . <<< "$result") == "$dependencies" ]] || fail "The Studio dependency read was misreported: $result"
-[[ $(cat "$temporary/fetch.log") == $'token true\nhttps://magnus.example.com:4000/api/v1/ardent/dependencies true' ]] || fail 'Studio did not read the external Magnus dependencies with its own token'
+[[ $(cat "$temporary/fetch.log") == $'token true\nhttps://magnus.example.com:4000/api/v1/ardent/dependencies?refresh=true true' ]] || fail 'Studio did not read the external Magnus dependencies with its own token'
 ! grep -q 'obviously-fake' <<< "$result" || fail 'A credential or unknown field left the container'
 for answer in old method; do
   [[ $(FIXTURE_DEPENDENCIES=$answer host_action magnus magnus-agent-ardent-dependencies) == '{"supported":false}' ]] || fail "A Magnus without the dependency report ($answer) was not reported unsupported"

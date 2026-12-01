@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- `doctor` and `ardent setup` ask Magnus for a fresh agent-dependency report. Magnus keeps its last
+  report for five minutes, so a `doctor` run right after an upgrade restarted the ingress listed
+  HiveMem, HiveSkills and Emberpath as `missing` (`ECONNREFUSED`) although they answered again.
+
 ## [3.21.0] - 2026-12-01
 
 Magnus 4.3.0 stages Ardent 3.8.4 and reviews Lucent 0.3.0: study concurrency is bounded, study

@@ -907,9 +907,11 @@ console.log(JSON.stringify({ supported: true, installations: body.data.filter(it
 # per dependency its name, status, source (an explicit override, the Hive Registry or none), the
 # endpoint it uses, the service capabilities it found and why it is not usable. A Magnus without
 # the route (404 or 405) is reported as {"supported":false}. Unknown statuses and sources are kept
-# as "unknown"; text fields are bounded and stripped of control characters.
+# as "unknown"; text fields are bounded and stripped of control characters. It asks for a fresh
+# report (refresh=true): Magnus keeps its last one for five minutes, so right after an upgrade
+# restarts the ingress it would still name the endpoints that did not answer during the restart.
 ARDENT_DEPENDENCIES_SCRIPT=$MAGNUS_ARDENT_CLIENT'let response;
-try { response = await fetch(base + "/api/v1/ardent/dependencies", { headers: { ...headers, accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(60000) }); }
+try { response = await fetch(base + "/api/v1/ardent/dependencies?refresh=true", { headers: { ...headers, accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(60000) }); }
 catch { console.error("Magnus did not answer the agent dependencies request"); process.exit(1); }
 if (response.status === 404 || response.status === 405) { console.log(JSON.stringify({ supported: false })); process.exit(0); }
 const body = await response.json().catch(() => ({}));
