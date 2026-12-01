@@ -32,6 +32,17 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Suite 3.21.0: Lucent 0.3.0 and guided-setup fixes
+
+Upgrade from 3.20.2 (or earlier, as for 3.20.2). No database migration is required. The Oathweave,
+Emberpath, Embermend, Cindertrace and ingress images are security rebuilds with no data change. Run
+`./hive.sh post-upgrade` from the 3.21.0 checkout to install the Magnus 4.3.0 host agent, which
+stages Ardent 3.8.4. On a node with Lucent profiles, stop them and install the staged Ardent 3.8.4
+(Magnus > Ardent installations, or the `package-install` profile action): it replaces Lucent 0.2.2
+with 0.3.0 in place. A profile left on Ardent 3.8.3 with Lucent 0.2.2 keeps working and stays
+recognized. Installations installed with 3.20.2 can use the `hive` command again after the
+upgrade (see the [Fixed](CHANGELOG.md#3210---2026-12-01) list).
+
 ## Suite 3.20.2: native backups of Lucent 0.2 profiles
 
 Upgrade from 3.20.1 (or earlier, as for 3.20.1). No database migration is required. Run
