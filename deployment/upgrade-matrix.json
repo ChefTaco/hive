@@ -241,13 +241,6 @@
       "flag": "no",
       "note": "Magnus 4.2.2 (stages Ardent 3.8.2 with the llama.cpp thinking setting; reviewed Lucent 0.2.2) and the controller's default to a newer shared-controller checkout, no migration.",
       "upgrading": "suite-3201-ardent-thinking-setting-and-the-release-default"
-    },
-    {
-      "to": "3.20.2",
-      "from": "3.18.0, 3.18.1, 3.18.2, 3.19.1, 3.20.0 or 3.20.1",
-      "flag": "no",
-      "note": "Magnus 4.2.3 (stages Ardent 3.8.3, which lets Lucent 0.2 profiles be backed up natively; reviewed Lucent 0.2.2), no migration.",
-      "upgrading": "suite-3202-native-backups-of-lucent-02-profiles"
     }
   ]
 }
