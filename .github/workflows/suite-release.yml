@@ -250,10 +250,26 @@ jobs:
             [[ "$pinned" == "${tag%:*}@$published" ]] || { echo "::error::$component pins $pinned, but $tag is $published"; exit 1; }
             echo "$component: $tag = $published"
           done < <(jq -r '.products|to_entries[]|"\(.key) \(.value.image)"' "releases/$version.inputs.json")
+      # The Trivy database of the day (scan-suite-images.sh downloads it at most once a day and
+      # refuses one downloaded over 24 hours or built over 48 hours ago), shared with image-rescan.yml.
+      - name: Trivy database day
+        id: trivy-day
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: trivy-restore
+        with:
+          path: ${{ runner.temp }}/trivy-cache/db
+          key: trivy-db-${{ steps.trivy-day.outputs.day }}
       - name: Require the full release security policy
         env:
           HIVE_IMAGE_SECURITY_MODE: all
-        run: bash scripts/release/scan-suite-images.sh "releases/${GITHUB_REF_NAME#v}.json" image-security-reports
+        run: TRIVY_CACHE_DIR="$RUNNER_TEMP/trivy-cache" bash scripts/release/scan-suite-images.sh "releases/${GITHUB_REF_NAME#v}.json" image-security-reports
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && steps.trivy-restore.outputs.cache-hit != 'true'
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/trivy-cache/db
+          key: trivy-db-${{ steps.trivy-day.outputs.day }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
