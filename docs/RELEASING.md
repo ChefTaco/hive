@@ -11,6 +11,7 @@ suite release publishes nothing to npm.
 | `releases/X.Y.Z.inputs.json` | The product image tags and versions of this release, and the service owner |
 | `releases/X.Y.Z.json` | The manifest: every component, network, datastore, storage format, initialization contract and catalog entry, images pinned by digest, and `controllerSHA256` |
 | `releases/X.Y.Z.json.sig` | Detached Ed25519 signature of the manifest bytes |
+| `releases/X.Y.Z.reviewed-extensions.json`, `.json.sig` | Optional: the [signed reviewed-extension list](#the-signed-reviewed-extension-list) the Magnus node agents install, and its detached signature. The manifest pins its SHA-256 |
 | `trust/publisher.pub` | The publisher's public key |
 
 The service contracts come from `scripts/suite/release-contracts.mjs` and the catalog from
@@ -86,10 +87,14 @@ release's bytes only from the controller source of that release's tag.
 
    It resolves every tag to its index digest, checks the platforms and writes `releases/X.Y.Z.json`.
    Images that are not public yet need `docker login ghcr.io` first.
-4. **Sign it** offline, on the machine that holds the publisher key:
+   With `reviewedExtensions` in the inputs it also writes `releases/X.Y.Z.reviewed-extensions.json`
+   and pins it in the manifest (see [below](#the-signed-reviewed-extension-list)).
+4. **Sign it** offline, on the machine that holds the publisher key. Sign the manifest, and the
+   reviewed-extension list when the release has one, each with its own detached signature:
 
    ```bash
    openssl pkeyutl -sign -inkey PUBLISHER_KEY -rawin -in releases/X.Y.Z.json -out releases/X.Y.Z.json.sig
+   openssl pkeyutl -sign -inkey PUBLISHER_KEY -rawin -in releases/X.Y.Z.reviewed-extensions.json -out releases/X.Y.Z.reviewed-extensions.json.sig
    ```
 
 5. **Check it** exactly as an installer will:
@@ -100,7 +105,9 @@ release's bytes only from the controller source of that release's tag.
 
    This verifies the signature, rebuilds the manifest from its pinned digests and compares the bytes,
    runs `hive.sh plan` (the controller's own `hive_manifest` checks) for the core and full
-   profiles, and with `--registry` resolves every pinned digest.
+   profiles, and with `--registry` resolves every pinned digest. For a release with a
+   reviewed-extension list it also checks the list's signature, SHA-256 and version against the
+   manifest, and with `--registry` that every entry's `integrity` is the one npm publishes.
    Then run the image gate, `HIVE_IMAGE_SECURITY_MODE=all scripts/release/scan-suite-images.sh releases/X.Y.Z.json`. It requires
    that no pinned image, on either architecture, has a CRITICAL or HIGH finding, including
    unfixed findings, when `HIVE_IMAGE_SECURITY_MODE=all` is set. New tagged releases enforce
@@ -125,6 +132,80 @@ release's bytes only from the controller source of that release's tag.
    A failure there does not withdraw the release; review it before announcing the release.
 7. **Make new packages public.** A first push to GitHub Container Registry creates a private
    package. Set every new package to public before announcing the release.
+
+## The signed reviewed-extension list
+
+A Magnus node agent installs an Ardent extension in place only when the extension is on its
+reviewed list. Each agent ships a built-in list. A suite release can deliver a newer list
+without a Magnus release, so a reviewed extension patch needs only a suite release. The list is a
+file of its own, signed with the suite publisher key:
+
+```json
+{"schema":1,"version":4,"issued":"2026-12-01T00:00:00Z","entries":[
+  {"name":"@hivemagnus/lucent","version":"X.Y.Z","core":"ARDENT_X.Y.Z","integrity":"sha512-...","packageTreeSha256":"<64 hex>"}]}
+```
+
+- `version` is a positive integer that never decreases from one suite release to the next. The
+  builder refuses a lower one, and refuses the same version with different bytes.
+- `issued` is ISO-8601 UTC.
+- Each entry names an exact extension version, the exact Ardent `core` it was reviewed with,
+  its npm `integrity` and its installed-tree digest.
+
+**Inputs.** `releases/X.Y.Z.inputs.json` names the list as `"reviewedExtensions"`, in one of
+two forms:
+
+- a path, relative to the inputs file, to a complete list document, whose bytes are used
+  unchanged
+- inline `{"version": N, "issued": "...", "entries": [...]}`. When `issued` is left out, the
+  build time is used, so give it for a reproducible rebuild.
+
+The list needs a pinned `magnusAgent`.
+
+**Build.** `build-suite-manifest.mjs` writes `releases/X.Y.Z.reviewed-extensions.json` and pins
+`components.magnus.reviewedExtensions: {"version": N, "sha256": "<list SHA-256>"}` in the signed
+manifest. `--check` reads the committed list and never rewrites it. Sign both files (step 4).
+
+**Release assets.** The *Suite release* workflow attaches the list and its signature to the
+GitHub release.
+
+**Install.** `hive.sh magnus-agent install` and the `post-upgrade` agent step handle the list
+like this:
+
+1. They verify the list's SHA-256 against the manifest, and its signature against the
+   release's publisher key. A missing or changed list, or a bad or missing signature, stops the
+   command before any host changes.
+2. They copy the list and its signature to the node.
+3. On the node, they run the agent's own command as its service account:
+
+   ```bash
+   magnus-agent reviewed-extensions install --file FILE --signature FILE.sig
+   ```
+
+   The agent verifies the signature again with the publisher key built into it.
+4. `post-upgrade` gives an agent that already runs the pinned version only the list. For fleet
+   hosts, use `hive.sh magnus-agent reviewed-extensions --host TARGET`.
+5. An agent that has no `reviewed-extensions install` command (one from before that Magnus
+   release) is skipped, with a note: it keeps its built-in list.
+
+Hive never writes a list the agent has not verified itself.
+
+**Standalone Magnus.** Without Hive, download `X.Y.Z.reviewed-extensions.json` and
+`X.Y.Z.reviewed-extensions.json.sig` from the suite release. On each node, as the account the
+agent runs as, run:
+
+```bash
+magnus-agent reviewed-extensions install --file X.Y.Z.reviewed-extensions.json --signature X.Y.Z.reviewed-extensions.json.sig
+```
+
+**Rollback.** Rolling back to an older suite leaves the installed list in place.
+
+- A controller from before the list (3.20.x and earlier) does not know the field and changes
+  nothing.
+- A newer one hands the older release's list to the agent, which keeps the higher version it
+  has and refuses the lower one. The controller reports that as a warning.
+- To really go back to a lower list, an operator runs the agent's command with
+  `--allow-rollback`.
+- A suite release without the field (3.20.x and earlier) behaves exactly as before.
 
 ## Withdrawing a release
 

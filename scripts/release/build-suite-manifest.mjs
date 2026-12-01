@@ -13,11 +13,17 @@
 //   --inputs FILE, --output FILE and --pinned FILE (a {component: image@digest} map used
 //   instead of resolving tags) exist for tests.
 //
-// Signing is a separate, offline step (see docs/RELEASING.md).
+// When the inputs carry "reviewedExtensions" (a path to a signed-list document, or inline
+// {version, entries} and optionally issued), it also writes the reviewed-extension list beside the
+// manifest (releases/X.Y.Z.reviewed-extensions.json) and pins its SHA-256 and version in the
+// manifest at components.magnus.reviewedExtensions. --check reads that list instead of writing it.
+//
+// Signing is a separate, offline step for both files (see docs/RELEASING.md).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { addFullComponents, coreRelease, CORE_PRODUCTS, DATASTORE_IMAGES, DATASTORE_VERSIONS, FULL_PRODUCTS, OPTIONAL_PRODUCTS, datastoreProfileReferences, datastoreProfileComponent, assertDatastoreProfileCurrent, applyDatastoreProfile, applyStorageRecovery, applyProductFormats, applyProductInitializations, applyMagnusUpgradeContract } from '../suite/release-contracts.mjs';
 import { applySuiteCatalog } from '../suite/suite-catalog.mjs';
@@ -148,6 +154,43 @@ if (magnusAgent) {
   }
   manifest.components.magnus.agentPackage = { ...magnusAgent };
 }
+// The signed reviewed-extension list the Magnus node agents install (docs/RELEASING.md). It is a
+// file of its own, signed separately, so an agent verifies it with the publisher key without the
+// manifest; the manifest pins its exact bytes.
+const listFile = manifestFile.replace(/\.json$/, '') + '.reviewed-extensions.json';
+let listBytes;
+if (inputs.reviewedExtensions !== undefined) {
+  assert(magnusAgent, 'reviewedExtensions needs a pinned magnusAgent: the agent installs the list');
+  const source = inputs.reviewedExtensions;
+  if (args.check) {
+    assert(existsSync(listFile), 'Nothing to check: ' + listFile);
+    listBytes = readFileSync(listFile);
+  } else if (typeof source === 'string') {
+    listBytes = readFileSync(resolve(dirname(inputsFile), source));
+  } else {
+    assert(source && typeof source === 'object' && !Array.isArray(source), 'reviewedExtensions is a path or {version, entries}');
+    assert.deepEqual(Object.keys(source).filter((key) => !['version', 'issued', 'entries'].includes(key)), [], 'inline reviewedExtensions has version, entries and optionally issued');
+    const issued = source.issued ?? new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+    listBytes = Buffer.from(JSON.stringify({ schema: 1, version: source.version, issued, entries: source.entries }, null, 2) + '\n');
+  }
+  const list = reviewedExtensionList(listBytes);
+  // The list in the release is the one the inputs describe.
+  if (typeof source === 'string') {
+    const described = resolve(dirname(inputsFile), source);
+    if (resolve(described) !== resolve(listFile)) assert(existsSync(described) && readFileSync(described).equals(listBytes), 'The reviewed-extension list differs from ' + source);
+  } else {
+    assert.equal(list.version, source.version, 'The reviewed-extension list version differs from the inputs');
+    assert.deepEqual(list.entries, source.entries, 'The reviewed-extension list entries differ from the inputs');
+    if (source.issued !== undefined) assert.equal(list.issued, source.issued, 'The reviewed-extension list issue time differs from the inputs');
+  }
+  // Versions only grow: an agent refuses a lower one, so a later release never ships one.
+  const previous = earlier ? JSON.parse(readFileSync(join(root, 'releases', earlier + '.json'), 'utf8')).components?.magnus?.reviewedExtensions : undefined;
+  if (previous) {
+    assert(list.version >= previous.version, `The reviewed-extension list version ${list.version} is lower than ${previous.version} in ${earlier}`);
+    if (list.version === previous.version) assert.equal(sha256(listBytes), previous.sha256, `${earlier} pins different bytes for reviewed-extension list version ${list.version}; give the list a new version`);
+  }
+  manifest.components.magnus.reviewedExtensions = { version: list.version, sha256: sha256(listBytes) };
+}
 applySuiteCatalog(manifest);
 const document = JSON.stringify(manifest, null, 2) + '\n';
 
@@ -157,5 +200,37 @@ if (args.check) {
 } else {
   writeFileSync(manifestFile, document);
   console.log(`Wrote ${manifestFile} (controller ${controllerSHA256})`);
+  if (listBytes) {
+    if (!existsSync(listFile) || !readFileSync(listFile).equals(listBytes)) writeFileSync(listFile, listBytes);
+    console.log(`Wrote ${listFile} (reviewed-extension list ${manifest.components.magnus.reviewedExtensions.version}, sha256 ${manifest.components.magnus.reviewedExtensions.sha256}); sign it as well as the manifest`);
+  }
   for (const [name, image] of Object.entries(pinned)) console.log(`  ${name.padEnd(15)} ${image}`);
+}
+
+function sha256(bytes) { return createHash('sha256').update(bytes).digest('hex'); }
+
+// The signed reviewed-extension list contract shared with the Magnus node agent:
+// {"schema":1,"version":N,"issued":"ISO-8601 UTC","entries":[{name,version,core,integrity,packageTreeSha256}]}
+function reviewedExtensionList(bytes) {
+  let list;
+  try { list = JSON.parse(bytes.toString('utf8')); } catch { assert.fail('The reviewed-extension list is not JSON'); }
+  assert(list && typeof list === 'object' && !Array.isArray(list), 'The reviewed-extension list is an object');
+  assert.deepEqual(Object.keys(list).sort(), ['entries', 'issued', 'schema', 'version'], 'The reviewed-extension list has schema, version, issued and entries only');
+  assert.equal(list.schema, 1, 'Unsupported reviewed-extension list schema');
+  assert(Number.isSafeInteger(list.version) && list.version > 0, 'The reviewed-extension list version is a positive integer');
+  assert(typeof list.issued === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/.test(list.issued) && !Number.isNaN(Date.parse(list.issued)), 'The reviewed-extension list issue time is ISO-8601 UTC');
+  assert(Array.isArray(list.entries) && list.entries.length > 0, 'The reviewed-extension list has entries');
+  const semver = /^\d+\.\d+\.\d+$/;
+  for (const entry of list.entries) {
+    assert(entry && typeof entry === 'object' && !Array.isArray(entry), 'A reviewed extension is an object');
+    assert.deepEqual(Object.keys(entry).sort(), ['core', 'integrity', 'name', 'packageTreeSha256', 'version'], 'A reviewed extension has name, version, core, integrity and packageTreeSha256 only');
+    assert.match(entry.name, /^@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*$/, 'A reviewed extension is a scoped npm package');
+    assert.match(entry.version, semver, `${entry.name}: version is an exact X.Y.Z`);
+    assert.match(entry.core, semver, `${entry.name}: core is the exact Ardent X.Y.Z`);
+    assert.match(entry.integrity, /^sha512-[A-Za-z0-9+/]{86}==$/, `${entry.name}: integrity is an npm sha512 integrity`);
+    assert.match(entry.packageTreeSha256, /^[a-f0-9]{64}$/, `${entry.name}: packageTreeSha256 is 64 lowercase hex`);
+  }
+  const keys = list.entries.map((entry) => `${entry.name}@${entry.version}@${entry.core}`);
+  assert.equal(new Set(keys).size, keys.length, 'A reviewed extension is listed once per version and core');
+  return list;
 }

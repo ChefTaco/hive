@@ -83,6 +83,14 @@ agent_version=2.4.3
 run '.components={magnus:{host:"control"}} | .hosts={control:{target:"local",directory:"/opt/hive"}}'
 ! grep -q 'enroll\|magnus-agent install' "$calls" || fail 'A current agent was changed'
 grep -q 'Magnus agent: 2.4.3, as this release pins' "$temporary/output" || fail 'A current agent was not reported'
+! grep -q 'reviewed-extensions' "$calls" "$temporary/output" || fail 'A release without a list asked for one'
+# A release that pins a signed reviewed-extension list gives a current agent only the list.
+jq '.components.magnus.reviewedExtensions={version:4,sha256:("a"*64)}' "$HIVE_MANIFEST" > "$temporary/list-release.json"; cp "$HIVE_MANIFEST" "$temporary/plain-release.json"; cp "$temporary/list-release.json" "$HIVE_MANIFEST"
+run '.components={magnus:{host:"control"}} | .hosts={control:{target:"local",directory:"/opt/hive"}}'
+grep -qx 'magnus-agent reviewed-extensions' "$calls" && ! grep -q 'magnus-agent install' "$calls" || fail 'A current agent did not get only the pinned list'
+grep -q 'pins signed reviewed-extension list 4' "$temporary/output" || fail 'The pinned list was not named'
+grep -q 'magnus-agent reviewed-extensions --config .* --host HOST' "$temporary/output" || fail 'Fleet agents were not told how to get the list'
+cp "$temporary/plain-release.json" "$HIVE_MANIFEST"
 agent_version=2.4.0
 run '.components={magnus:{host:"control"}} | .hosts={control:{target:"local",directory:"/opt/hive"},data:{target:"deploy@data.example.com",directory:"/opt/hive"}}'
 grep -qx 'magnus-agent install' "$calls" || fail 'An older agent outside installer enrollment was not reinstalled'

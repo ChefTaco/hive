@@ -14,6 +14,39 @@
 # upgrade, so every agent without a key is enrolled with a token, and the token is required. An
 # existing agent's environment keeps the secret lines it has; they are never removed here.
 
+# The release's signed reviewed-extension list (components.magnus.reviewedExtensions pins its
+# version and SHA-256), from beside the manifest: releases/X.Y.Z.reviewed-extensions.json and its
+# detached signature. It is verified here with the release's publisher key before it leaves this
+# controller, and again by the agent with the key it pins. Prints the request fragment
+# {version,sha256,list,signature} (the files base64-encoded), or nothing when the release pins none.
+hive_magnus_reviewed_extensions() {
+  local pin list
+  pin=$(jq -c '.components.magnus.reviewedExtensions // empty' "$HIVE_MANIFEST") || hive_die 'The release manifest could not be read'
+  [[ -n "$pin" ]] || return 0
+  jq -e '(.version|type=="number" and .>0 and floor==.) and (.sha256|type=="string" and test("^[a-f0-9]{64}$"))' <<< "$pin" >/dev/null || hive_die 'The release pins an invalid reviewed-extension list'
+  list="${HIVE_MANIFEST%.json}.reviewed-extensions.json"
+  [[ -f "$list" && ! -L "$list" && -f "$list.sig" && ! -L "$list.sig" ]] ||
+    hive_die "Release $HIVE_VERSION pins signed reviewed-extension list $(jq -r .version <<< "$pin"), but $list or its signature $list.sig is missing; nothing was changed"
+  [[ $(sha256sum "$list" | cut -d' ' -f1) == $(jq -r .sha256 <<< "$pin") ]] || hive_die "$list differs from the list release $HIVE_VERSION pins; nothing was changed"
+  openssl pkeyutl -verify -pubin -inkey "${HIVE_TRUST_KEY:-$HIVE_ROOT/trust/publisher.pub}" -rawin -in "$list" -sigfile "$list.sig" >/dev/null 2>&1 ||
+    hive_die "The signature of $list does not verify with the publisher key; nothing was changed"
+  jq -e --argjson pin "$pin" '.schema==1 and .version==$pin.version' "$list" >/dev/null 2>&1 || hive_die "$list is not reviewed-extension list $(jq -r .version <<< "$pin"); nothing was changed"
+  jq -nc --argjson pin "$pin" --arg list "$(base64 -w0 "$list")" --arg signature "$(base64 -w0 "$list.sig")" '{version:$pin.version,sha256:$pin.sha256,list:$list,signature:$signature}'
+}
+
+# What the agent host reported for the list (RESULT: {state,version,agentVersion,message} or null).
+# Fails only when the agent refused the list.
+hive_magnus_reviewed_extensions_report() { # RESULT
+  local result=$1
+  case $(jq -r '.state // empty' <<< "$result" 2>/dev/null) in
+    installed) printf 'Signed reviewed-extension list %s on %s: installed; the agent verified its signature.\n' "$(jq -r .version <<< "$result")" "$HIVE_AGENT_HOST";;
+    skipped) printf 'Note: the Magnus agent %s on %s has no reviewed-extensions install command, so the signed reviewed-extension list %s of this release was not installed. The agent keeps the reviewed list built into it; a Magnus agent that has the command installs the list when it is installed or updated.\n' \
+      "$(jq -r '.agentVersion // "of this host"' <<< "$result")" "$HIVE_AGENT_HOST" "$(jq -r .version <<< "$result")";;
+    refused) printf 'Warning: the Magnus agent on %s refused the signed reviewed-extension list %s and keeps the list it has (it refuses a lower version than its own unless an operator passes --allow-rollback): %s\n' \
+      "$HIVE_AGENT_HOST" "$(jq -r .version <<< "$result")" "$(jq -r '.message // ""' <<< "$result")" >&2; return 1;;
+  esac
+}
+
 hive_magnus_agent_release() {
   jq -ce '.components.magnus.agentPackage|select(.name=="@hivemagnus/magnus-agent" and (.version|test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (.integrity|test("^sha512-[A-Za-z0-9+/]{86}==$")))' "$HIVE_MANIFEST" 2>/dev/null ||
     hive_die "Release $HIVE_VERSION pins no Magnus agent package. Use the checkout of a release that does (2.0.4 or later)"
@@ -214,7 +247,7 @@ hive_magnus_agent_remove_owned() { # DELETE_PROFILES
 hive_magnus_agent() {
   local subcommand=${1:-} port origin console_name preflight package fqdn request certificate magnus_directory started record fingerprint result
   jq -e '.components.magnus!=null' "$HIVE_CONFIG" >/dev/null || hive_die 'This installation has no Magnus'
-  case "$subcommand" in install|status|remove|prepare-ardent|enroll) ;; *) hive_die 'Use: magnus-agent install|status|remove|prepare-ardent|enroll --config FILE [--host TARGET] [--install-node] [--trust] [--delete-agent-profiles] [--yes]';; esac
+  case "$subcommand" in install|status|remove|prepare-ardent|enroll|reviewed-extensions) ;; *) hive_die 'Use: magnus-agent install|status|remove|prepare-ardent|enroll|reviewed-extensions --config FILE [--host TARGET] [--install-node] [--trust] [--delete-agent-profiles] [--yes]';; esac
   [[ "${HIVE_AGENT_DELETE_PROFILES:-false}" != true || "$subcommand" == remove ]] || hive_die '--delete-agent-profiles applies only to magnus-agent remove'
   port=$(jq -r '[.console.nativeListeners // [] | .[] | select(.component=="magnus") | .port][0] // empty' "$HIVE_CONFIG")
   [[ -n "$port" || "$subcommand" != install ]] || hive_die 'This installation publishes no Magnus agent port, so an agent could not reach Magnus. A fresh installation gets one from the setup question "Port for Magnus host agents" (console.nativeListeners in the installation file); a Magnus added later gets one with hive.sh add magnus --agent-port PORT. Giving a Magnus that already runs a port is not supported: removing and adding it again keeps none of its data, since add refuses a kept store. See deployment/FULL.md#magnus-host-agents'
@@ -245,6 +278,17 @@ hive_magnus_agent() {
       jq -n --arg host "$HIVE_AGENT_HOST" --arg fqdn "$fqdn" --argjson preflight "$preflight" --argjson node "${record:-null}" --argjson approval "$approval" \
         '{host:$host,hostFqdn:$fqdn,installedVersion:(($preflight.installedVersion|if .=="" then null else . end) // $node.agentVersion?),service:$preflight.service,node:$node,webTerminalApproval:$approval}'
       return;;
+    reviewed-extensions)
+      # Only the release's signed list, on an installed agent; the agent itself is left as it is.
+      local reviewed
+      reviewed=$(hive_magnus_reviewed_extensions) || exit 1
+      if [[ -z "$reviewed" ]]; then printf 'Release %s pins no signed reviewed-extension list; the agents keep the lists they have.\n' "$HIVE_VERSION"; return 0; fi
+      [[ -n $(jq -r '.installedVersion // empty' <<< "$preflight") ]] || hive_die "No Magnus agent is installed on $HIVE_AGENT_HOST; install it with ./hive.sh magnus-agent install, which also installs the list"
+      result=$(hive_magnus_agent_action "$HIVE_AGENT_HOST" magnus-agent-reviewed-extensions \
+        "$(jq -nc --argjson reviewed "$reviewed" --arg root "${HIVE_MAGNUS_AGENT_ROOT:-}" '{reviewedExtensions:$reviewed}+(if $root!="" then {root:$root} else {} end)')" true) ||
+        hive_die "The signed reviewed-extension list was not installed on $HIVE_AGENT_HOST; see above"
+      hive_magnus_reviewed_extensions_report "$(jq -c '.reviewedExtensions // null' <<< "$result")" || hive_die 'The agent kept its reviewed-extension list'
+      return;;
     remove)
       local delete_profiles=${HIVE_AGENT_DELETE_PROFILES:-false} answer='' removal=0
       if [[ "$delete_profiles" == true ]]; then
@@ -267,6 +311,10 @@ hive_magnus_agent() {
   esac
 
   package=$(hive_magnus_agent_release)
+  # Verified before anything changes: a release whose pinned list is missing or does not verify
+  # installs nothing. The agent installs it after its package, before its service restarts.
+  local reviewed
+  reviewed=$(hive_magnus_reviewed_extensions) || exit 1
   [[ $(jq -r .systemd <<< "$preflight") == true ]] || hive_die "Host $HIVE_AGENT_HOST has no systemd; the agent runs as a systemd service"
   [[ $(jq -r .port.state <<< "$preflight") != occupied ]] || hive_die "Port 4100 on $HIVE_AGENT_HOST is in use by something other than the Magnus agent"
   [[ -n "$fqdn" ]] || hive_die "Host $HIVE_AGENT_HOST is not the console host and has no Tailscale certificate name; the agent needs a certificate for its listener"
@@ -294,6 +342,7 @@ hive_magnus_agent() {
     request=$(jq -c --arg user "$(jq -er .bootstrap.magnusGateway.sshUsername "$HIVE_CONFIG")" '.terminalUser=$user' <<< "$request")
   fi
   if [[ ${HIVE_FULL_NODE_ENROLLMENT:-false} == true ]]; then request=$(jq -c '.enableSupervisor=true' <<< "$request"); fi
+  if [[ -n "$reviewed" ]]; then request=$(jq -c --argjson reviewed "$reviewed" '.reviewedExtensions=$reviewed' <<< "$request"); fi
   HIVE_AGENT_KEYS_ONLY=false
   if hive_magnus_node_keys_only; then HIVE_AGENT_KEYS_ONLY=true; request=$(jq -c '.nodeKeysOnly=true' <<< "$request"); fi
   # The node credentials: read on the Magnus host itself when the agent runs there; for another
@@ -343,6 +392,7 @@ hive_magnus_agent() {
   [[ -z "$secrets" ]] || rm -f -- "$secrets"
   printf 'Magnus agent %s on %s: service %s%s.\n' "$(jq -r .version <<< "$result")" "$HIVE_AGENT_HOST" "$(jq -r .service <<< "$result")" \
     "$(jq -r 'if .changed==false then ", already up to date and left running" else "" end' <<< "$result")"
+  hive_magnus_reviewed_extensions_report "$(jq -c '.reviewedExtensions // null' <<< "$result")" || true
   if [[ "$HIVE_AGENT_CREDENTIALS" == token && $(jq -r '.nodeCredential.state // "unsupported"' <<< "$result") == unsupported ]]; then
     printf 'This agent version cannot enroll with a token: it uses the shared node secret, and the unused token expires within 15 minutes.\n'
   fi

@@ -273,13 +273,20 @@ jobs:
             printf '\n## Install\n\n```bash\ngit clone --branch %s https://github.com/%s.git hive && cd hive\n./hive.sh --release %s\n```\n\n' "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" "$version"
             printf 'The manifest, its signature and the publisher key are attached and also in the tagged tree.\n\n'
             printf -- '- Publisher key fingerprint (SHA-256 of the DER public key): `%s`\n' "$(openssl pkey -pubin -in trust/publisher.pub -outform DER | sha256sum | cut -d ' ' -f1)"
-            printf -- '- Controller source SHA-256: `%s`\n\n' "$(jq -r .controllerSHA256 "releases/$version.json")"
+            printf -- '- Controller source SHA-256: `%s`\n' "$(jq -r .controllerSHA256 "releases/$version.json")"
+            jq -r '.components.magnus.reviewedExtensions // empty|"- Signed reviewed-extension list: version \(.version), SHA-256 `\(.sha256)` (attached with its signature)"' "releases/$version.json"
+            printf '\n'
             printf '| Component | Version | Image |\n|---|---|---|\n'
             jq -r '.components|to_entries[]|"| \(.key) | \(.value.version) | `\(.value.image)` |"' "releases/$version.json"
             jq -r '.components.chattermost.initialization.image // empty|"| chattermost-migrator | | `\(.)` |"' "releases/$version.json"
           } > notes.md
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Hive $version" --notes-file notes.md \
-            "releases/$version.json" "releases/$version.json.sig" trust/publisher.pub
+          # The signed reviewed-extension list, when the release pins one: standalone Magnus nodes
+          # install these two assets with magnus-agent reviewed-extensions install (docs/RELEASING.md).
+          assets=("releases/$version.json" "releases/$version.json.sig" trust/publisher.pub)
+          if jq -e '.components.magnus.reviewedExtensions!=null' "releases/$version.json" >/dev/null; then
+            assets+=("releases/$version.reviewed-extensions.json" "releases/$version.reviewed-extensions.json.sig")
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Hive $version" --notes-file notes.md "${assets[@]}"
 
   # The published release installed from the one before it, each by its own controller, then
   # upgraded, checked and rolled back. Called here because a release published with GITHUB_TOKEN

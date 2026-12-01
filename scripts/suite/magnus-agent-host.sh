@@ -7,6 +7,8 @@
 #   magnus-agent-node       install Node.js 24 from NodeSource's signed apt repository
 #   magnus-agent-install    install, repair or upgrade the agent and its service
 #   magnus-agent-host-key   this host's SSH host key fingerprint, for the web terminal
+#   magnus-agent-reviewed-extensions  hand the release's signed reviewed-extension list to the
+#                           installed agent's own `reviewed-extensions install` (also part of install)
 #   magnus-agent-local      installed version and service state
 #   magnus-agent-remove     stop and remove what this installation's installer set up here: the
 #                           agent, its staged packages and the native account, each only where the
@@ -472,11 +474,50 @@ install_agent() {
     # The agent's own service setup: versioned layout, upgrade launcher and unit.
     AGENT_INSTALL_DIR=$root node "$(entry)" install-service --dir "$root" --unit "$unit" >/dev/null
   fi
+  # After the service setup, so the list belongs to the account the agent runs as.
+  install_reviewed_extensions
   systemctl daemon-reload
   systemctl enable magnus-agent >/dev/null 2>&1
   if [[ "$changed" == true || $(service_state) != active ]]; then systemctl restart magnus-agent; fi
-  jq -nc --arg version "$(installed_version)" --arg state "$(service_state)" --argjson changed "$changed" --argjson credential "$(identity_state)" \
-    '{version:$version,service:$state,changed:$changed,nodeCredential:$credential}'
+  jq -nc --arg version "$(installed_version)" --arg state "$(service_state)" --argjson changed "$changed" --argjson credential "$(identity_state)" --argjson reviewed "$reviewed_extensions_result" \
+    '{version:$version,service:$state,changed:$changed,nodeCredential:$credential}+(if $reviewed!=null then {reviewedExtensions:$reviewed} else {} end)'
+}
+
+# The release's signed reviewed-extension list (reviewedExtensions in the request: version, sha256
+# and the list and its detached signature, base64) goes to the installed agent's own
+# `magnus-agent reviewed-extensions install --file F --signature S`, run as its service account.
+# The agent verifies the signature with the publisher key it pins and refuses a lower list version
+# than its own, so nothing here decides what the agent trusts; this only checks the bytes arrived
+# intact. An agent without that command (an older Magnus) is skipped: it keeps its built-in list.
+# Sets reviewed_extensions_result to {state:installed|skipped|refused,version,agentVersion,message}.
+reviewed_extensions_result=null
+install_reviewed_extensions() {
+  local version usage work state message
+  jq -e '.reviewedExtensions|type=="object"' <<< "$request" >/dev/null || return 0
+  version=$(jq -er '.reviewedExtensions|select((.version|type=="number") and (.sha256|test("^[a-f0-9]{64}$")) and (.list|type=="string") and (.signature|type=="string"))|.version' <<< "$request") ||
+    die 'Invalid reviewed-extension list request'
+  [[ -f "$(entry)" ]] || die 'No Magnus agent is installed here'
+  usage=$(node "$(entry)" --help 2>/dev/null) || usage=''
+  if [[ "$usage" != *'reviewed-extensions install'* ]]; then
+    reviewed_extensions_result=$(jq -nc --argjson version "$version" --arg agent "$(installed_version)" '{state:"skipped",version:$version,agentVersion:$agent}')
+    return 0
+  fi
+  work=$(mktemp -d)
+  jq -r .reviewedExtensions.list <<< "$request" | base64 -d > "$work/reviewed-extensions.json" 2>/dev/null &&
+    jq -r .reviewedExtensions.signature <<< "$request" | base64 -d > "$work/reviewed-extensions.json.sig" 2>/dev/null &&
+    [[ $(sha256sum "$work/reviewed-extensions.json" | cut -d' ' -f1) == $(jq -r .reviewedExtensions.sha256 <<< "$request") ]] ||
+    { rm -rf -- "$work"; die 'The reviewed-extension list changed in transit; nothing was installed'; }
+  # Readable by the agent's service account; neither file is secret.
+  chmod 0755 "$work"; chmod 0644 "$work/reviewed-extensions.json" "$work/reviewed-extensions.json.sig"
+  if as_service node "$(entry)" reviewed-extensions install --file "$work/reviewed-extensions.json" --signature "$work/reviewed-extensions.json.sig" > "$work/log" 2>&1; then
+    state=installed
+  else
+    state=refused
+  fi
+  message=$(tail -n 3 -- "$work/log" | tr '\n' ' ' | cut -c1-300)
+  rm -rf -- "$work"
+  reviewed_extensions_result=$(jq -nc --arg state "$state" --argjson version "$version" --arg agent "$(installed_version)" --arg message "$message" \
+    '{state:$state,version:$version,agentVersion:$agent}+(if $message!="" then {message:$message} else {} end)')
 }
 
 # The agent's own enroll command, run as its service account, with the token on standard input
@@ -1147,6 +1188,7 @@ case "$action" in
   magnus-agent-node) install_node;;
   magnus-agent-install) install_agent;;
   magnus-agent-host-key) host_key;;
+  magnus-agent-reviewed-extensions) need_root; install_reviewed_extensions; jq -nc --argjson reviewed "$reviewed_extensions_result" '{reviewedExtensions:$reviewed}';;
   magnus-agent-local) jq -nc --arg version "$(installed_version)" --arg state "$(service_state)" '{version:$version,service:$state}';;
   magnus-agent-remove) remove_agent;;
   magnus-agent-secrets) magnus_secrets;;
