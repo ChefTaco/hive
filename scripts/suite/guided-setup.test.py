@@ -25,6 +25,9 @@ bash() {
   case "$*" in
     *install-prerequisites.sh*--check*) [[ -f "$TEST_READY" ]];;
     *console-certificate.sh*check*) return 1;;
+    *install-prerequisites.sh*--dry-run*)
+      if [[ ${TEST_NOTHING_TO_CHANGE:-} == yes ]]; then printf 'Nothing to change on Example OS (amd64).\\n'
+      else printf 'reviewed helper: %s\\n' "$*"; fi;;
     *)
       printf 'reviewed helper: %s\\n' "$*"
       if [[ "$*" == *hive.sh* ]]; then printf '%s\\n' "$*" >> "$TEST_LOG"; fi
@@ -81,6 +84,10 @@ case "$1" in
     HIVE_CONFIG=$2
     HIVE_VERSION=0.1.0 HIVE_MANIFEST=/opt/reviewed/release.json HIVE_SIGNATURE=/opt/reviewed/release.json.sig HIVE_TRUST_KEY=/opt/reviewed/publisher.pub
     hive_setup_finish;;
+  plan-summary)
+    HIVE_CONFIG=$2 HIVE_VERSION=0.1.0
+    hive_plan() { cat "$TEST_PLAN"; }
+    hive_plan_summary;;
   directory)
     HIVE_GUIDED_SETUP=true HIVE_SETUP_LOCAL=yes
     hive_setup_directory /opt/example-suite;;
@@ -123,8 +130,35 @@ esac
     assert '--controller' in calls
     transcript, calls = run('declined', ['install'], [('Install Hive on this machine', 'yes'), ('Apply these prerequisite changes', 'no')], expected=1)
     assert not calls and 'Prerequisites were not changed' in transcript
+    # A guided install shows its plan in a few lines and keeps the exact plan beside its configuration.
+    plan = {'installation': 'example-suite', 'release': '0.1.0', 'profile': 'full', 'origin': 'https://console.example.com',
+            'hosts': {'control': {'target': 'local', 'directory': '/opt/example-suite'}},
+            'console': {'host': 'control', 'bindAddress': '192.0.2.10', 'httpsPort': 443, 'magnusAgentPort': 4000},
+            'components': {'oathweave': {'productVersion': '2.9.0', 'image': 'example.com/oathweave@sha256:' + '1' * 64}, 'hive-registry': {}},
+            'magnusTerminal': {'gatewaySelected': True, 'grantedToInitialOperator': True},
+            'inference': [{'engine': 'llamacpp', 'model': {'id': 'local-model'}, 'endpoint': 'https://models.example.com/v1'}]}
+    (base / 'plan-config').mkdir()
+    (base / 'plan.json').write_text(json.dumps(plan))
+    transcript, _ = run('plan-summary', ['plan-summary', str(base / 'plan-config' / 'installation.json')], environment={'TEST_PLAN': str(base / 'plan.json')})
+    for line in ['Installation plan: example-suite, release 0.1.0, full profile',
+                 '  Console:   https://console.example.com (listens on 192.0.2.10:443)',
+                 '  Host:      control: local, /opt/example-suite',
+                 '  Products:  oathweave 2.9.0, hive-registry',
+                 '  Magnus host agents: port 4000',
+                 '  Web terminal: on, granted to the initial operator',
+                 '  Inference: llamacpp local-model at https://models.example.com/v1',
+                 f'  Exact plan (image digests, migrations): {base}/plan-config/plan-0.1.0.json']:
+        assert line in transcript, line
+    assert json.loads((base / 'plan-config' / 'plan-0.1.0.json').read_text()) == plan
+    assert (base / 'plan-config' / 'plan-0.1.0.json').stat().st_mode & 0o077 == 0
+    assert 'sha256' not in transcript, 'The summary printed image digests'
+    # Nothing to change (the check failed only on a docker group this shell has not picked up yet):
+    # no sudo question for an empty plan.
+    transcript, calls = run('nothing-to-change', ['install'], [('Install Hive on this machine', 'yes')], environment={'TEST_NOTHING_TO_CHANGE': 'yes'})
+    assert 'guided=true' in transcript and not calls and 'Apply these prerequisite changes' not in transcript, transcript
     transcript, calls = run('certificate', ['certificate', 'https://console.example.com'], [('Obtain the console certificate', 'yes')])
     assert 'certificate=/etc/hive/tls/console.crt key=/etc/hive/tls/console.key' in transcript and 'tailscale' in calls
+    assert 'This usually takes one to two minutes' in transcript
     transcript, calls = run('other-origin', ['certificate', 'https://other.example.com'])
     assert not calls and 'certificate= key=' in transcript
     transcript, calls = run('certificate-port', ['certificate', 'https://console.example.com:8443'],
@@ -174,7 +208,7 @@ esac
     assert 'managed-certificate=false' in transcript and not calls
     config = base / 'finish-config.json'
     config.write_text(json.dumps({'components': {'magnus': {'host': 'control'}}, 'console': {'nativeListeners': [{'component': 'magnus'}]}}))
-    transcript, calls = run('finish', ['finish', str(config)], [('Install the Magnus host agent', 'yes'), ('Review this host for full Magnus capabilities', 'yes')])
+    transcript, calls = run('finish', ['finish', str(config)], [('Install the Magnus host agent', 'yes'), ('Enroll this host as a full Magnus node', 'yes')])
     assert 'magnus-agent enroll' in transcript and 'prepare-ardent' not in transcript
     assert 'recorded magnus-agent-enrolled done' in calls
     assert calls.index('recorded magnus-agent-enrolled done') < calls.index('magnus-agent enroll')
@@ -183,7 +217,7 @@ esac
             assert '--release 0.1.0 --manifest /opt/reviewed/release.json --signature /opt/reviewed/release.json.sig --trust-key /opt/reviewed/publisher.pub' in line
     assert 'still pending: first-admin' in transcript and 'still pending: magnus-agent-enrolled' not in transcript
     finish_questions = [('Keep the HTTPS certificate current', 'yes'), ('Install the Magnus host agent', 'yes'),
-                        ('Review this host for full Magnus capabilities', 'no')]
+                        ('Enroll this host as a full Magnus node', 'no')]
     transcript, calls = run('finish-all', ['finish', str(config)], finish_questions,
                             environment={'TEST_TAILSCALE': 'true'})
     assert 'recorded certificate-renewal done' in calls and 'recorded magnus-agent-enrolled done' in calls
@@ -196,7 +230,7 @@ esac
     for helper, questions, expected in [
         ('certificate', finish_questions[:1], 1),
         ('agent', finish_questions[:2], 42),
-        ('enroll', [*finish_questions[:2], ('Review this host for full Magnus capabilities', 'yes')], 42),
+        ('enroll', [*finish_questions[:2], ('Enroll this host as a full Magnus node', 'yes')], 42),
     ]:
         transcript, calls = run('finish-failed-' + helper, ['finish', str(config)], questions, expected=expected,
                                 environment={'TEST_TAILSCALE': 'true', 'TEST_FAIL_HELPER': helper})
@@ -220,7 +254,7 @@ esac
         'console': {'nativeListeners': [{'component': 'magnus'}]},
     }))
     enroll_questions = [('Install the Magnus host agent', 'yes'),
-                        ('Review this host for full Magnus capabilities', 'yes')]
+                        ('Enroll this host as a full Magnus node', 'yes')]
     ardent_question = 'Set up Ardent and create its default assistant profile?'
     transcript, calls = run('finish-ardent-accepted', ['finish', str(ardent_config)],
                             [*enroll_questions, (ardent_question, 'yes')])
@@ -236,7 +270,7 @@ esac
     for name, questions in [
         ('no-agent', [('Install the Magnus host agent', 'no')]),
         ('no-enrollment', [('Install the Magnus host agent', 'yes'),
-                           ('Review this host for full Magnus capabilities', 'no')]),
+                           ('Enroll this host as a full Magnus node', 'no')]),
     ]:
         transcript, calls = run('finish-ardent-' + name, ['finish', str(ardent_config)], questions)
         assert ardent_question not in transcript and 'ardent setup' not in calls

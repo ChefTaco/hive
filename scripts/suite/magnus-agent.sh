@@ -192,7 +192,9 @@ hive_magnus_agent_enroll() (
   terminal_user=$(jq -r '.bootstrap.magnusGateway.sshUsername // ""' "$HIVE_CONFIG")
   if jq -e --arg version "$wanted" --arg terminal "$terminal_user" '.agentRuntime.version==$version and .agentRuntime.supervisor==true and .agentRuntime.terminalUser==$terminal' <<< "$status" >/dev/null; then runtime_ready=true; fi
   if [[ $(jq -r .state <<< "$status") != enrolled || "$runtime_ready" != true ]]; then
-    hive_magnus_agent_confirm "${HIVE_CONFIRMED:-false}" 'Prepare full-node enrollment? This updates the pinned host agent and supervisor, enables cron, temporarily pauses owned Ardent profiles, and reviews commands, schedules and web terminals.' || hive_die 'Full-node review was not started'
+    # Guided setup asked this already, in one question with the same explanation.
+    [[ ${HIVE_SETUP_ENROLL_CONFIRMED:-false} == true ]] ||
+      hive_magnus_agent_confirm "${HIVE_CONFIRMED:-false}" 'Prepare full-node enrollment? This updates the pinned host agent and supervisor, enables cron, temporarily pauses owned Ardent profiles, and reviews commands, schedules and web terminals.' || hive_die 'Full-node review was not started'
     [[ "$runtime_ready" == true ]] || hive_magnus_agent_enrollment_runtime
   fi
   if [[ $(jq -r .state <<< "$status") == enrolled ]]; then
@@ -204,19 +206,35 @@ hive_magnus_agent_enroll() (
     printf '%s\n' "$status"; return; fi
   hive_magnus_agent_terminal_routes "$request"
   trap 'hive_magnus_agent_action "$HIVE_AGENT_HOST" magnus-agent-ardent-review "$(jq -c '\''.mode="release"'\'' <<< "$request")" true || printf "Admission remains held for independent review.\n" >&2; hive_magnus_agent_action "$HIVE_AGENT_HOST" magnus-agent-node-maintenance "$(jq -c '\''.mode="resume"'\'' <<< "$request")" true || printf "Owned profiles need resume: rerun magnus-agent enroll to recover its maintenance receipt.\n" >&2' EXIT
-  hive_magnus_agent_action "$HIVE_AGENT_HOST" magnus-agent-node-maintenance "$(jq -c '.mode="pause"' <<< "$request")" true
+  hive_magnus_agent_action "$HIVE_AGENT_HOST" magnus-agent-node-maintenance "$(jq -c '.mode="pause"' <<< "$request")" true >/dev/null
   # Source discovery may socket-activate an otherwise idle user D-Bus helper. Prepare
   # discovery before capturing what the operator approves; never relax the apply digest.
   hive_magnus_agent_action "$HIVE_AGENT_HOST" magnus-agent-ardent-review "$request" true >/dev/null || hive_die 'Full-node discovery is incomplete; enrollment remains held'
   review=$(hive_magnus_agent_action "$HIVE_AGENT_HOST" magnus-agent-ardent-review "$request" true) || hive_die 'Full-node evidence is incomplete; enrollment remains held'
-  jq . <<< "$review"
+  hive_magnus_agent_review_summary "$review"
   hive_magnus_agent_confirm "${HIVE_CONFIRMED:-false}" 'Approve this exact full-node review? Magnus commands, managed cron and restricted web terminals will be enabled; observed OS and verified Hive maintenance schedules remain outside Magnus.' || hive_die 'Full-node review was not approved'
   request=$(jq -c --arg sha "$(jq -er .reviewSHA256 <<< "$review")" '.mode="apply" | .reviewSHA256=$sha' <<< "$request")
-  hive_magnus_agent_action "$HIVE_AGENT_HOST" magnus-agent-ardent-review "$request" true || hive_die 'Enrollment held; retain evidence and retry after resolving the reported blocker'
-  hive_magnus_agent_action "$HIVE_AGENT_HOST" magnus-agent-ardent-review "$(jq -c '.mode="release"' <<< "$request")" true || hive_die 'Enrollment completed but admission remains held; rerun enrollment to recover'
-  hive_magnus_agent_action "$HIVE_AGENT_HOST" magnus-agent-node-maintenance "$(jq -c '.mode="resume"' <<< "$request")" true || hive_die 'Enrollment completed but owned profiles need resume; rerun enrollment to recover'
+  hive_magnus_agent_action "$HIVE_AGENT_HOST" magnus-agent-ardent-review "$request" true >/dev/null || hive_die 'Enrollment held; retain evidence and retry after resolving the reported blocker'
+  hive_magnus_agent_action "$HIVE_AGENT_HOST" magnus-agent-ardent-review "$(jq -c '.mode="release"' <<< "$request")" true >/dev/null || hive_die 'Enrollment completed but admission remains held; rerun enrollment to recover'
+  hive_magnus_agent_action "$HIVE_AGENT_HOST" magnus-agent-node-maintenance "$(jq -c '.mode="resume"' <<< "$request")" true >/dev/null || hive_die 'Enrollment completed but owned profiles need resume; rerun enrollment to recover'
   trap - EXIT
+  printf 'Full-node enrollment is complete: %s is a full Magnus node, and owned Ardent profiles were resumed.\n' "$(jq -r '.evidence.nodeFqdn // .evidence.nodeId // "this node"' <<< "$review")"
 )
+
+# What the operator approves, in a few lines; the exact evidence it is bound to goes to a protected file.
+hive_magnus_agent_review_summary() { # REVIEW_JSON
+  local file
+  file="$(dirname -- "$HIVE_CONFIG")/full-node-review-$(jq -r '(.reviewSHA256 // "unknown")[0:12]' <<< "$1").json"
+  (umask 077; jq . <<< "$1" > "$file")
+  jq -r --arg file "$file" '(.evidence // {}) as $e | ($e.agentRuntime // {}) as $a | ($e.owner // {}) as $o | ($e.scheduler // {}) as $s |
+    "Full-node review of \($e.nodeFqdn // "this node")" + (if $e.nodeId then " (node \($e.nodeId))" else "" end) + ":",
+    (if $a.version then "  Agent:        \($a.version)" + (if $a.supervisor then ", with its supervisor" else "" end) + (if ($a.terminalUser // "") != "" then ", web terminal account \($a.terminalUser)" else "" end) else empty end),
+    (if $o.username then "  Ardent owner: \($o.username), \($o.profileCount // 0) profile(s)" else empty end),
+    "  Schedules:    \($s.activeCount // 0) active and \($s.unknownCount // 0) unknown managed jobs; \(($s.issues // [])|length) issue(s)" + (if (($s.issues // [])|length)>0 then ": " + ($s.issues|map(tostring)|join("; ")) else "" end),
+    (if (.capabilities // [])|length>0 then "  Enables:      \(.capabilities|join(", "))" else empty end),
+    (if .boundary then "  \(.boundary)" else empty end),
+    "  Exact evidence (review \((.reviewSHA256 // "")[0:12])): \($file)"' <<< "$1"
+}
 
 # Removes on the agent host what this installation's installer set up there, as the ownership
 # record on that host proves it (magnus-agent-host.sh remove_agent): the agent, its staged

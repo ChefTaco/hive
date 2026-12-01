@@ -33,7 +33,11 @@ hive_entry_point_command() { # install [BIN_DIRECTORY] | status
       mkdir -p -- "$directory" || hive_die "Could not create $directory"
       install -m 0755 -- "$HIVE_ROOT/scripts/suite/hive-entry.sh" "$directory/hive.tmp" && mv -f -- "$directory/hive.tmp" "$directory/hive" || hive_die "Could not install $directory/hive"
       printf 'Installed %s/hive. It runs the controller that last installed, upgraded, rolled back or adopted an installation.\n' "$directory"
-      [[ ":$PATH:" == *":$directory:"* ]] || printf 'Add %s to PATH to run it as hive.\n' "$directory"
+      if [[ ":$PATH:" != *":$directory:"* ]]; then
+        printf 'Add %s to PATH to run it as hive. For this shell: export PATH="%s:$PATH"\n' "$directory" "$directory"
+        # Ubuntu's and Debian's ~/.profile add ~/.local/bin when it exists at login.
+        if [[ "$directory" == "${HOME:-}/.local/bin" ]]; then printf 'Most Linux logins add it by themselves from your next login. Until then, run it as %s/hive.\n' "$directory"; fi
+      fi
       ;;
     status)
       (($# <= 1)) || hive_die 'Usage: hive.sh entry-point install [DIRECTORY] | status'

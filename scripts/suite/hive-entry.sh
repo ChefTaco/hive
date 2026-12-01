@@ -13,13 +13,14 @@ for argument in "$@"; do
   if [[ "$previous" == --config ]]; then config=$argument; fi
   previous=$argument
 done
+# HIVE_INSTALLATION may name the installation or its configuration file, as the controller accepts.
+if [[ -z "$config" && -n "$installation" && -f "$installation" ]]; then config=$installation; fi
 if [[ -n "$config" ]]; then
   installation=$(jq -er '.installation|strings' "$config" 2>/dev/null) || die "Cannot read the installation name from $config"
 elif [[ -z "$installation" ]]; then
   mapfile -t states < <(find "$base" -mindepth 2 -maxdepth 2 -name controller.json -type f 2>/dev/null)
   ((${#states[@]} == 1)) || die 'Name the installation with --config FILE or HIVE_INSTALLATION=ID: there is not exactly one recorded installation'
   installation=$(jq -er '.installation|strings' "${states[0]}") || die "Cannot read ${states[0]}"
-  export HIVE_INSTALLATION=$installation
 fi
 [[ "$installation" =~ ^[a-z][a-z0-9-]{0,47}$ ]] || die 'Invalid installation name'
 state=$base/$installation/controller.json
@@ -45,4 +46,11 @@ for file in "${files[@]}"; do
 done
 actual=$( (cd -- "$root" || exit 1; for file in "${files[@]}"; do sha256sum --zero -- "$file" || exit 1; done) | sha256sum | cut -d ' ' -f1) || die "Cannot check the controller in $root"
 [[ "$actual" == "$digest" ]] || die "The controller in $root changed since it ran $installation (release $release). Restore that checkout, or run hive.sh from the release you want"
+# Every controller release reads HIVE_INSTALLATION as a configuration file, so hand it the file
+# this installation was recorded with (unless --config names one); an installation name there
+# made 3.20.2 and earlier refuse every command.
+if [[ -z "$config" ]]; then
+  recorded=$(jq -er '.config|strings' "$state" 2>/dev/null) || recorded=''
+  if [[ -n "$recorded" && -f "$recorded" && ! -L "$recorded" ]]; then export HIVE_INSTALLATION=$recorded; else unset HIVE_INSTALLATION; fi
+fi
 exec bash "$controller" "$@"

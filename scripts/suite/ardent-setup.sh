@@ -61,14 +61,18 @@ hive_ardent_phase() { # PHASE [OPERATION_ID]
 }
 
 hive_ardent_wait() { # OPERATION_ID
-  local operation=$1 result status previous='' attempts
+  local operation=$1 result status reported='[]' attempts
+  printf 'Creating profile %s (operation %s):\n' "$HIVE_ARDENT_PROFILE" "$operation"
   for ((attempts=0; attempts<120; attempts++)); do
     result=$(hive_ardent_api operation "$operation") || hive_die "Could not read retained operation $operation. Run ./hive.sh ardent status; do not create it again"
     status=$(jq -er .status <<< "$result")
-    if [[ "$result" != "$previous" ]]; then printf '%s\n' "$result" | jq .; previous=$result; fi
+    # One line per step as it settles, instead of the whole operation on every change.
+    jq -r --argjson reported "$reported" '.steps[]?|select((.status|IN("succeeded","skipped","failed")) and (.name as $n|$reported|index($n)|not))|"  \(.name): \(.status)"' <<< "$result"
+    reported=$(jq -c '[.steps[]?|select(.status|IN("succeeded","skipped","failed"))|.name]' <<< "$result")
     case "$status" in
       succeeded) hive_ardent_phase profile-ready; return;;
       failed)
+        printf '%s\n' "$result" | jq . >&2
         hive_ardent_phase failed
         hive_die "Ardent setup stopped at $(jq -r '.failedStep // "an unfinished step"' <<< "$result"). Its receipts are retained. Review it in Magnus, then use ./hive.sh ardent resume $operation --profile $HIVE_ARDENT_PROFILE";;
       running) sleep 2;;
@@ -114,8 +118,9 @@ hive_ardent_check() {
     hive_ardent_phase checking
   fi
   result=$(hive_ardent_api check) || hive_die 'The profile was retained, but its model check did not complete. Inspect Magnus before running ardent check again'
-  printf '%s\n' "$result" | jq .
+  jq -r '"Check of \(.profile): Ardent \(.runtime.version // "unknown") (\(.runtime.backend // "no backend")), HiveMem \(if .hivemem.ready then "ready" else "not ready" end), model \(if .provider.answered then "answered" elif .provider.supported==false then "not checked (backend not supported)" else "did not answer" end)."' <<< "$result"
   if ! jq -e '.ready==true' <<< "$result" >/dev/null; then
+    printf '%s\n' "$result" | jq . >&2
     [[ -z "${HIVE_ARDENT_STATE:-}" ]] || hive_ardent_phase profile-ready
     hive_die 'The profile needs attention: check its model connection and HiveMem in Magnus, then run ./hive.sh ardent check'
   fi
@@ -246,7 +251,7 @@ hive_ardent() (
     HIVE_ARDENT_MODEL_JSON=$(jq -nc --arg url "$HIVE_ARDENT_MODEL_URL" --arg model "$HIVE_ARDENT_MODEL" '{base_url:$url,model:$model}')
     plan=$(hive_ardent_api plan) || hive_die 'The model settings are invalid; no setup request was sent'
     printf 'Ardent setup on %s: profile %s, HiveMem enabled, default identity and skills.\n' "$HIVE_MAGNUS_HOST" "$HIVE_ARDENT_PROFILE"
-    printf '%s\n' "$plan" | jq .
+    jq -r '"  Model: \(.model.model) at \(.model.base_url)"' <<< "$plan"
     hive_ardent_confirm 'Install the staged Ardent package if needed, create this profile and test its model connection?' || hive_die 'Cancelled; no setup request was sent'
     hive_ardent_write_state "$(jq -nc --arg installation "$installation" --arg node "$HIVE_ARDENT_NODE" --arg profile "$HIVE_ARDENT_PROFILE" --argjson model "$HIVE_ARDENT_MODEL_JSON" \
       --arg digest "$(jq -er .requestSHA256 <<< "$plan")" '{schema:1,installation:$installation,nodeId:$node,profile:$profile,model:$model,requestSHA256:$digest,phase:"planned"}')"

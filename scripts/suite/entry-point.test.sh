@@ -33,6 +33,13 @@ grep -q 'Add .* to PATH' "$temporary/out" || fail 'A directory outside PATH was 
 grep -q 'entry-point' "$temporary/help" || fail 'The output is not the recorded controller usage'
 "$temporary/bin/hive" --config "$temporary/installation.json" --help >/dev/null 2>&1 || fail '--config did not select the recorded installation'
 HIVE_INSTALLATION=example-suite "$temporary/bin/hive" --help >/dev/null 2>&1 || fail 'HIVE_INSTALLATION did not select the recorded installation'
+# The controller gets the recorded configuration file, which every controller release reads from
+# HIVE_INSTALLATION; an installation name there made 3.20.2 and earlier refuse every command.
+for selection in '' example-suite "$temporary/installation.json"; do
+  env ${selection:+HIVE_INSTALLATION=$selection} "$temporary/bin/hive" setup > "$temporary/setup" 2>&1 || true
+  grep -Fq "Hive: using $temporary/installation.json from HIVE_INSTALLATION" "$temporary/setup" || { cat "$temporary/setup" >&2; fail "The recorded configuration was not handed over (HIVE_INSTALLATION=${selection:-unset})"; }
+  ! grep -q 'not a regular file' "$temporary/setup" || fail 'An installation name reached the controller as a file'
+done
 refuse() { # MESSAGE COMMAND...
   local message=$1; shift
   if "$@" > "$temporary/out" 2>&1; then fail "Accepted: $message"; fi

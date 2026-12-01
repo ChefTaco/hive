@@ -259,6 +259,30 @@ bash "$TEST_ROOT/hive.sh" rollback --release 2.0.4 --manifest synthetic.json 2>/
 bash "$TEST_ROOT/hive.sh" backup --release 2.0.5 2>/dev/null
 [[ $(cat "$TEST_RESULT") == local ]] || fail 'A withdrawal stopped a command on the installed release'
 rm -f -- "$TEST_ROOT/releases/2.0.99.json" "$TEST_ROOT/releases/2.0.99.json.sig" "$TEST_ROOT/releases/2.0.100.json" "$TEST_ROOT/releases/2.0.100.json.sig"
+# Without --release, a command for an installation that another controller installed runs in
+# that recorded controller (through the hive command's checks) when this checkout cannot serve
+# its release; fresh setup and a checkout that is that controller stay here.
+cp "$ROOT/scripts/suite/hive-entry.sh" "$TEST_ROOT/scripts/suite/"
+export XDG_STATE_HOME=$temporary/state
+recorded=$temporary/recorded
+cp -R "$TEST_REMOTE" "$recorded"
+mkdir -p "$XDG_STATE_HOME/hive/hive"
+jq -n --arg controller "$recorded/hive.sh" --arg digest "$digest" '{installation:"hive",release:"2.1.0",controller:$controller,controllerSHA256:$digest}' > "$XDG_STATE_HOME/hive/hive/controller.json"
+chmod 600 "$XDG_STATE_HOME/hive/hive/controller.json"
+bash "$TEST_ROOT/hive.sh" admin-access setup 2> "$temporary/error" || { cat "$temporary/error" >&2; fail "The recorded controller was not run"; }
+
+jq -e '.args==["admin-access","setup"]' "$TEST_RESULT" >/dev/null || fail 'The recorded controller did not receive the command unchanged'
+grep -Fq "installation hive runs release 2.1.0; using the controller that installed it ($recorded/hive.sh)" "$temporary/error" || fail 'The hand-off was not explained'
+for command in install plan; do
+  bash "$TEST_ROOT/hive.sh" "$command" 2>/dev/null
+  [[ $(cat "$TEST_RESULT") == local ]] || fail "$command was handed to the recorded controller"
+done
+jq '.controllerSHA256=("0"*63+"1")' "$XDG_STATE_HOME/hive/hive/controller.json" > "$temporary/state.json" && mv "$temporary/state.json" "$XDG_STATE_HOME/hive/hive/controller.json"
+chmod 600 "$XDG_STATE_HOME/hive/hive/controller.json"
+bash "$TEST_ROOT/hive.sh" admin-access setup 2>/dev/null
+[[ $(cat "$TEST_RESULT") == local ]] || fail 'The recorded controller ran although this checkout is that controller'
+rm -rf -- "$XDG_STATE_HOME"
+unset XDG_STATE_HOME
 # The repository's own rotation history is a valid chain ending at trust/publisher.pub.
 bash "$ROOT/scripts/release/publisher-key-rotation.sh" check >/dev/null || fail 'The repository publisher key rotation history is invalid'
-printf 'Passed: latest and explicit versions, exact forwarding, offline reuse, stdin, exit status, signed checkouts, publisher key rotation, withdrawn releases and fail-closed resolution.\n'
+printf 'Passed: latest and explicit versions, exact forwarding, offline reuse, stdin, exit status, signed checkouts, publisher key rotation, withdrawn releases, the hand-off to the controller that installed an installation, and fail-closed resolution.\n'

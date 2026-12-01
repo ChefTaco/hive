@@ -409,6 +409,8 @@ hive_valid_choice() { local value=${*: -1} choice; for choice in "${@:1:$#-1}"; 
 hive_valid_directory() { [[ $1 =~ ^/[A-Za-z0-9_./-]+$ && ${#1} -gt 4 && /$1/ != *'/../'* ]]; }
 hive_valid_target() { [[ $1 == local || $1 =~ ^[a-zA-Z_][a-zA-Z0-9_-]*@[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]; }
 hive_valid_origin() { [[ $1 =~ ^https://[A-Za-z0-9.-]+(:[1-9][0-9]{0,4})?$ ]]; }
+# Blank, or the shape hive_adapter_validate accepts for an inference endpoint.
+hive_valid_inference_endpoint() { [[ -z $1 || ( $1 =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._:/@-]+)?$ && /$1/ != *'/../'* ) ]]; }
 hive_valid_port() { [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && (($1 <= 65535)); }
 hive_valid_username() { [[ $1 =~ ^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$ ]]; }
 hive_valid_email() { [[ ${#1} -le 254 && $1 =~ ^[A-Za-z0-9._+%-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; }
@@ -477,6 +479,8 @@ hive_configure() {
   fi
   if [[ "$target" == local ]]; then hive_setup_origin; else HIVE_SETUP_ORIGIN=''; fi
   hive_prompt_valid origin 'Console HTTPS origin' "${HIVE_SETUP_ORIGIN:-}" 'The console origin is https://HOST or https://HOST:PORT, with no path, such as https://hive.example.com.' hive_valid_origin
+  jq -r 'select((.profiles.core|type)=="array" and (.profiles.full|type)=="array") | .profiles.core as $core |
+    "Products: core installs \($core|join(", ")). full adds \((.profiles.full-$core)|join(", ")). custom lets you list them. Every choice includes sign-in (Oathweave), the console (HiveXUI), the HTTPS ingress and the Hive Registry."' "$HIVE_MANIFEST"
   hive_prompt_valid profile 'Product profile (core/full/custom)' core 'The product profile is core, full or custom.' hive_valid_choice core full custom
   if [[ "$profile" == custom ]]; then
     printf 'Available components: %s\n' "$(jq -r '.components|keys|join(",")' "$HIVE_MANIFEST")"
@@ -504,6 +508,7 @@ hive_configure() {
   if [[ "$bind" == tailscale && -n "$tailnet_bind" ]]; then bind=$tailnet_bind; fi
   if [[ "$origin" =~ ^https://[A-Za-z0-9.-]+:([1-9][0-9]{0,4})$ ]]; then default_port=${BASH_REMATCH[1]}; fi
   hive_prompt_valid port 'HTTPS listener port' "$default_port" 'The HTTPS listener port is a number from 1 to 65535.' hive_valid_port
+  printf 'Configuration: fresh creates every product'"'"'s configuration, accounts and secrets on this installation (the usual choice). distributed does the same but places some products on other hosts, each with its own HTTPS endpoint. prepared uses product configuration you already made with each product'"'"'s own setup tools.\n'
   hive_prompt_valid mode 'Configuration mode (fresh/distributed/prepared)' fresh 'The configuration mode is fresh, distributed or prepared.' hive_valid_choice fresh distributed prepared
   if [[ "$mode" == fresh || "$mode" == distributed ]]; then
     hive_prompt_valid username 'Initial operator username' admin 'The username starts with a letter or underscore and has at most 64 letters, digits and ._- characters.' hive_valid_username
@@ -574,15 +579,23 @@ hive_configure() {
     fi
   fi
   printf 'Inference services remain external. Hive verifies their APIs and registers providers only with an explicit Emberpath credential reference. A model server without HTTPS, such as llama.cpp on a private network, can still serve Ardent agents: give its URL when Ardent setup or New Agent asks, or add it later in Emberpath > Providers.\n'
-  hive_prompt endpoint 'Existing external inference HTTPS endpoint (blank to skip)'
+  # Checked here, with the reason, so an http:// URL costs one question instead of the whole setup.
+  hive_prompt_valid endpoint 'Existing external inference HTTPS endpoint (blank to skip)' '' \
+    'Hive verifies only https:// endpoints, such as https://models.example.com/v1. Leave this blank for a model server without HTTPS and give its URL to Ardent setup or New Agent instead.' \
+    hive_valid_inference_endpoint
   if [[ -n "$endpoint" ]]; then
-    hive_prompt engine 'External provider engine (openai/ollama/llamacpp)' openai
-    hive_prompt protocol 'External API protocol (openai/ollama)' openai
-    hive_prompt model 'Existing model identifier'
+    hive_prompt_valid engine 'External provider engine (openai/ollama/llamacpp)' openai 'The engine is openai, ollama or llamacpp.' hive_valid_choice openai ollama llamacpp
+    # llama.cpp and OpenAI-compatible servers speak only the OpenAI protocol; Ollama has both.
+    protocol=openai
+    if [[ "$engine" == ollama ]]; then
+      hive_prompt_valid protocol 'Ollama API protocol (openai for its /v1 API, ollama for its native API)' openai 'The protocol is openai or ollama.' hive_valid_choice openai ollama
+    fi
+    hive_prompt model 'Existing model identifier' "$(hive_ardent_advertised_model "$endpoint" 2>/dev/null || true)"
     hive_prompt credential 'Protected Authorization header file on the selected host (blank for no authentication)'
     inference=$(jq -nc --arg endpoint "$endpoint" --arg engine "$engine" --arg protocol "$protocol" --arg model "$model" --arg credential "$credential" '[{id:"external-provider",host:"control",engine:$engine,protocol:$protocol,endpoint:$endpoint,model:{id:$model}} + (if $credential!="" then {authHeaderFile:$credential} else {} end)]')
     hive_prompt external_ca 'Protected external endpoint CA file (blank for system trust)'
     if [[ -n "$external_ca" ]]; then inference=$(jq --arg ca "$external_ca" '.[0].caFile=$ca' <<< "$inference"); fi
+    printf 'Hive checks this endpoint during install. It can also register it as a provider in an Emberpath that is already running, with a provider-enrollment credential. For the Emberpath this setup installs, leave this blank and add the provider afterwards in Emberpath > Providers.\n'
     hive_prompt enrollment_endpoint 'Emberpath enrollment HTTPS origin (blank for verification only)'
     if [[ -n "$enrollment_endpoint" ]]; then
       hive_prompt enrollment_prefix 'Emberpath API prefix (/api or suite ingress prefix)' /api/emberpath
@@ -877,6 +890,23 @@ hive_plan() {
     (if .external then {external:(.external|map_values({url}))} else {} end)' "$HIVE_CONFIG"
 }
 
+# The guided install's plan in a few lines. The exact JSON plan is written beside the configuration.
+hive_plan_summary() {
+  local plan file
+  plan=$(hive_plan)
+  file="$(dirname -- "$HIVE_CONFIG")/plan-$HIVE_VERSION.json"
+  (umask 077; printf '%s\n' "$plan" > "$file")
+  jq -r --arg file "$file" '
+    "Installation plan: \(.installation), release \(.release), \(.profile) profile",
+    "  Console:   \(.origin)" + (if .console then " (listens on \(.console.bindAddress):\(.console.httpsPort))" else "" end),
+    (.hosts|to_entries[]|"  Host:      \(.key): \(.value.target), \(.value.directory)"),
+    "  Products:  \(.components|to_entries|map(.key + (if .value.productVersion then " " + .value.productVersion else "" end))|join(", "))",
+    (if .console.magnusAgentPort then "  Magnus host agents: port \(.console.magnusAgentPort)" else empty end),
+    (if .magnusTerminal.gatewaySelected then "  Web terminal: on" + (if .magnusTerminal.grantedToInitialOperator then ", granted to the initial operator" else "" end) else empty end),
+    (if (.inference|length)>0 then "  Inference: " + (.inference|map("\(.engine) \(.model.id) at \(.endpoint)")|join("; ")) else empty end),
+    "  Exact plan (image digests, migrations): \($file)"' <<< "$plan"
+}
+
 # Arguments are transported as JSON over stdin. No configuration is sourced as shell.
 hive_host() {
   local host=$1 script=$2 target payload bootstrap_users sudo_file
@@ -966,6 +996,7 @@ source <(printf "%s\n" "$hive_program")'
       hive_host_frame | sudo -n bash -c "$launcher"
     fi
   elif [[ "$target" == local ]]; then
+    hive_local_docker_group
     hive_host_frame | bash -c "$launcher"
   else
     # The remote command is fixed; the program and JSON travel only on stdin.
@@ -978,6 +1009,18 @@ source <(printf "%s\n" "$hive_program")'
       hive_host_frame | ssh "${ssh_options[@]}" -- "$target" "bash -c '$launcher'"
     fi
   fi
+}
+
+# Docker reports only "permission denied" when this account joined the docker group after the
+# shell started (guided setup adds it). Say what to do instead, before any step runs.
+hive_local_docker_group() {
+  local user members
+  [[ $(id -u) != 0 ]] || return 0
+  id -nG 2>/dev/null | tr ' ' '\n' | grep -qx docker && return 0
+  user=$(id -un) || return 0
+  members=$(getent group docker 2>/dev/null | cut -d: -f4) || return 0
+  [[ ",$members," == *",$user,"* ]] || return 0
+  hive_die "$user is in the docker group, but this shell started before it joined, so Docker refuses it. Log out and back in (or run: newgrp docker), then run the command again"
 }
 
 # A protected file on the controller, never a command-line value. Hosts without it use
@@ -1114,6 +1157,10 @@ hive_discover_config() {
   local interactive=$1 base choice index=1 candidate
   local -a found=()
   if [[ -n "${HIVE_INSTALLATION:-}" ]]; then
+    # An installation name (as the hive command takes) stands for its configuration file.
+    if [[ ! -e "$HIVE_INSTALLATION" && "$HIVE_INSTALLATION" =~ ^[a-z][a-z0-9-]{0,47}$ ]]; then
+      HIVE_INSTALLATION="${XDG_CONFIG_HOME:-${HOME:-$PWD}/.config}/hive/$HIVE_INSTALLATION/installation.json"
+    fi
     [[ -f "$HIVE_INSTALLATION" && ! -L "$HIVE_INSTALLATION" ]] || hive_die "HIVE_INSTALLATION names $HIVE_INSTALLATION, which is not a regular file"
     HIVE_CONFIG=$HIVE_INSTALLATION
     printf 'Hive: using %s from HIVE_INSTALLATION\n' "$HIVE_CONFIG" >&2
@@ -1389,7 +1436,12 @@ hive_main() {
   # would refuse to start on stops the upgrade here, and a Magnus or an environment that the pinned
   # Magnus 4 cannot start from (its upgrade contract) stops an upgrade or a rollback into it.
   if [[ "$command" == upgrade ]] || { [[ "$command" == rollback ]] && jq -e '.components.magnus.upgrade!=null' "$HIVE_MANIFEST" >/dev/null 2>&1; }; then hive_magnus_upgrade_check; fi
-  hive_plan
+  # A guided first install shows a short summary; the exact plan is kept beside its configuration.
+  if [[ "$command" == install && ${HIVE_GUIDED_SETUP:-false} == true && "$confirmed" != true ]]; then
+    hive_plan_summary
+  else
+    hive_plan
+  fi
   if [[ "$confirmed" != true ]]; then
     [[ "$interactive" == true && -t 0 ]] || hive_die 'Applying changes requires --yes or interactive confirmation'
     hive_confirm 'Apply this exact installation plan?' || hive_die 'Cancelled'

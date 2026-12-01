@@ -38,6 +38,45 @@ All notable changes to this project are documented in this file. The format is b
   through Ardent setup or New Agent.
 - The deployment guides describe how to add Lucent to an agent (New Agent, the Cognitive Lab,
   `thinking: false` for reasoning models): [Lucent](deployment/FULL.md#lucent-optional).
+- A command run from a checkout that cannot run the installation's release (such as the `main`
+  clone guided setup started from) runs in the controller that installed the installation, as
+  the `hive` command does, and says so. Before, `./hive.sh admin-access setup` from that clone
+  refused with `Signed release requires different controller source`. `install`, `init`, `plan`,
+  `upgrade` and `rollback` still run in the checkout.
+- Guided setup checks an external inference endpoint when it is entered: an `http://` URL is
+  refused there with the reason, instead of failing the whole setup after every later question.
+  The engine is checked too; the API protocol is asked only for Ollama, and the model question
+  offers the model the endpoint lists when it lists exactly one.
+- Guided setup explains the product profiles (what `core` and `full` install), the configuration
+  modes, what Emberpath registration of an endpoint does, and that the certificate request can
+  take a minute or two.
+- Guided setup no longer asks to apply prerequisite changes with sudo when there are none: when
+  only the `docker` group of the current shell is missing, it continues in a shell with the group.
+- Guided install shows a short plan summary and saves the exact plan as `plan-X.Y.Z.json` beside
+  the configuration, instead of printing about 300 lines of JSON before the confirmation.
+- Full-node enrollment in guided setup is one question instead of two, and its review is a short
+  summary (agent, Ardent owner, schedules, what it enables) with the exact evidence saved as
+  `full-node-review-ID.json` beside the configuration. The raw JSON lines after approval are
+  replaced by one completion line.
+- `ardent setup` reports one line per finished deployment step and a one-line check result
+  instead of repeating the operation JSON; the JSON is still printed when a step fails.
+- The setup checklist lists `first-admin` (create your administrator in Oathweave > Users) before
+  `administrator-product-access`, which sets up that administrator.
+- `admin-access setup` says why it needs sudo before asking, and reports when it could not update
+  the setup checklist, with the two `setup done` commands that settle it, instead of leaving both
+  items pending without a word.
+- A local command run from a shell that has not picked up its new `docker` group membership stops
+  with that reason and the fix (log out and back in, or `newgrp docker`), instead of Docker's
+  bare `permission denied` or a checklist that "did not answer".
+- `hive.sh entry-point install` says how to put `~/.local/bin` on PATH.
+
+### Fixed
+
+- The `hive` command handed its installation to the controller as an installation name in
+  `HIVE_INSTALLATION`, which every controller reads as a configuration file, so with one recorded
+  installation every command that needs it stopped with `HIVE_INSTALLATION names hive, which is
+  not a regular file`. It now hands over the recorded configuration file, and the controller also
+  accepts an installation name there.
 
 ## [3.20.2] - 2026-11-30
 

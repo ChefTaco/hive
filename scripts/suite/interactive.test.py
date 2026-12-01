@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory(prefix='hive-interactive-') as temporary:
         ('Existing console certificate file', str(base / 'console.crt')),
         ('Protected console private key file', str(base / 'console.key')),
         ('Existing external inference HTTPS endpoint', 'https://inference.example.com/v1'),
-        ('External provider engine', 'openai'), ('External API protocol', 'openai'),
+        ('External provider engine', 'openai'),
         ('Existing model identifier', 'synthetic-existing-model'),
         ('Protected Authorization header file', '/opt/credentials/external.header'),
         ('Protected external endpoint CA file', ''),
@@ -399,7 +399,8 @@ with tempfile.TemporaryDirectory(prefix='hive-interactive-') as temporary:
     # earlier answers are kept. End of input stops with a message instead of exiting silently.
     typos = {'Installation name': 'Bad Name', 'Console HTTPS origin': 'http://localhost:65427/path',
              'HTTPS bind address': '300.1.1.1', 'HTTPS listener port': '70000', 'Configuration mode': 'fast',
-             'Initial operator username': '1admin', 'Initial operator email': 'alice-at-example'}
+             'Initial operator username': '1admin', 'Initial operator email': 'alice-at-example',
+             'Existing external inference HTTPS endpoint': 'http://models.example.com:8080/v1'}
     typo_output = base / 'inventory' / 'typos.json'
     typo_questions = []
     for label, answer in custom_questions:
@@ -413,9 +414,12 @@ with tempfile.TemporaryDirectory(prefix='hive-interactive-') as temporary:
     for message in ['An installation name starts with a lowercase letter', 'The console origin is https://HOST',
                     'The bind address is an IPv4 address', 'The HTTPS listener port is a number from 1 to 65535',
                     'The configuration mode is fresh, distributed or prepared', 'The username starts with a letter',
-                    'Enter an email address such as alice@example.com']:
+                    'Enter an email address such as alice@example.com',
+                    'Hive verifies only https:// endpoints, such as https://models.example.com/v1. Leave this blank for a model server without HTTPS',
+                    'Products: core installs', 'Configuration: fresh creates every product']:
         assert message in transcript, message
     typo_config = json.loads(typo_output.read_text())
+    assert typo_config['inference'] == []
     assert typo_config['bootstrap']['adminEmail'] == 'alice@example.com' and typo_config['console']['httpsPort'] == 65427
     eof_questions = [(label, answer) for label, answer in custom_questions[:custom_questions.index(('Initial operator email', 'alice@example.com'))]]
     eof_questions.append(('Initial operator email', '\x04'))

@@ -36,6 +36,10 @@ hive_admin_access() (
   jq -e '.external.magnus==null' "$HIVE_CONFIG" >/dev/null || hive_die 'Guided access cannot change an external Magnus without its owning host; use a suite-managed Magnus for this flow'
   identity_host=$(jq -er .components.oathweave.host "$HIVE_CONFIG")
   if [[ "$command" == list || -z "$username" ]]; then
+    # Reading the administrators already runs as root on the identity host: say why before sudo asks.
+    if [[ "$command" == setup ]]; then
+      printf 'Hive reads the administrators from Oathweave on %s, then sets up product access there. Both need sudo; the initial operator does not need this.\n' "$identity_host" >&2
+    fi
     administrators=$(hive_admin_access_action "$identity_host" list)
     if [[ "$command" == list ]]; then jq -r '.administrators[]|[.username,.email,.subject]|@tsv' <<< "$administrators"; return; fi
     [[ "$command" == setup && "${HIVE_ADMIN_ACCESS_INTERACTIVE:-true}" == true && -t 0 ]] || hive_die 'Choose an exact account with admin-access setup USERNAME, or list administrators with admin-access list'
@@ -125,9 +129,11 @@ hive_admin_access() (
   hive_admin_access_action "$identity_host" grant "$request" >/dev/null
   hive_admin_access_action "$identity_host" complete "$request" >/dev/null
   local checklist
-  if checklist=$(hive_checklist_recorded 2>/dev/null); then
-    hive_checklist_settle "$checklist" first-admin done
-    hive_checklist_settle "$checklist" administrator-product-access done
+  if hive_checklist_supported; then
+    if ! checklist=$(hive_checklist_recorded 2>/dev/null) || ! hive_checklist_settle "$checklist" first-admin done ||
+        ! hive_checklist_settle "$checklist" administrator-product-access done; then
+      printf 'Hive: the setup checklist could not be updated. Once ./hive.sh setup works, settle it with ./hive.sh setup done first-admin and ./hive.sh setup done administrator-product-access\n' >&2
+    fi
   fi
   printf 'Administrator %s is ready. Sign out of HiveXUI and sign in with that account.\n' "$username"
 )
