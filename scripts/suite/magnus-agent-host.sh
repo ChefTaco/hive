@@ -485,8 +485,10 @@ install_agent() {
 
 # The release's signed reviewed-extension list (reviewedExtensions in the request: version, sha256
 # and the list and its detached signature, base64) goes to the installed agent's own
-# `magnus-agent reviewed-extensions install --file F --signature S`, run as its service account.
-# The agent verifies the signature with the publisher key it pins and refuses a lower list version
+# `magnus-agent reviewed-extensions install --file F --signature S`. That command needs root (it
+# writes the agent's root-owned reviewed-extension state), so it runs as root from this already-root
+# helper, whatever account the agent's service uses; the service's account and environment are not
+# changed. The agent verifies the signature with the publisher key it pins and refuses a lower list version
 # than its own, so nothing here decides what the agent trusts; this only checks the bytes arrived
 # intact. An agent without that command (an older Magnus) is skipped: it keeps its built-in list.
 # Sets reviewed_extensions_result to {state:installed|skipped|refused,version,agentVersion,message}.
@@ -507,9 +509,8 @@ install_reviewed_extensions() {
     jq -r .reviewedExtensions.signature <<< "$request" | base64 -d > "$work/reviewed-extensions.json.sig" 2>/dev/null &&
     [[ $(sha256sum "$work/reviewed-extensions.json" | cut -d' ' -f1) == $(jq -r .reviewedExtensions.sha256 <<< "$request") ]] ||
     { rm -rf -- "$work"; die 'The reviewed-extension list changed in transit; nothing was installed'; }
-  # Readable by the agent's service account; neither file is secret.
-  chmod 0755 "$work"; chmod 0644 "$work/reviewed-extensions.json" "$work/reviewed-extensions.json.sig"
-  if as_service node "$(entry)" reviewed-extensions install --file "$work/reviewed-extensions.json" --signature "$work/reviewed-extensions.json.sig" > "$work/log" 2>&1; then
+  chmod 0644 "$work/reviewed-extensions.json" "$work/reviewed-extensions.json.sig"
+  if (cd "$root" && env AGENT_INSTALL_DIR="$root" node "$(entry)" reviewed-extensions install --file "$work/reviewed-extensions.json" --signature "$work/reviewed-extensions.json.sig") > "$work/log" 2>&1; then
     state=installed
   else
     state=refused

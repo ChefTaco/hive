@@ -35,14 +35,14 @@ hive_magnus_reviewed_extensions() {
 }
 
 # What the agent host reported for the list (RESULT: {state,version,agentVersion,message} or null).
-# Fails only when the agent refused the list.
+# Fails when the agent refused the list: it then keeps the pins it had (fail closed).
 hive_magnus_reviewed_extensions_report() { # RESULT
   local result=$1
   case $(jq -r '.state // empty' <<< "$result" 2>/dev/null) in
     installed) printf 'Signed reviewed-extension list %s on %s: installed; the agent verified its signature.\n' "$(jq -r .version <<< "$result")" "$HIVE_AGENT_HOST";;
     skipped) printf 'Note: the Magnus agent %s on %s has no reviewed-extensions install command, so the signed reviewed-extension list %s of this release was not installed. The agent keeps the reviewed list built into it; a Magnus agent that has the command installs the list when it is installed or updated.\n' \
       "$(jq -r '.agentVersion // "of this host"' <<< "$result")" "$HIVE_AGENT_HOST" "$(jq -r .version <<< "$result")";;
-    refused) printf 'Warning: the Magnus agent on %s refused the signed reviewed-extension list %s and keeps the list it has (it refuses a lower version than its own unless an operator passes --allow-rollback): %s\n' \
+    refused) printf 'Error: the Magnus agent on %s refused the signed reviewed-extension list %s and keeps the reviewed pins it had (it refuses a signature that does not verify with its pinned key, and a lower version than its own unless an operator passes --allow-rollback): %s\n' \
       "$HIVE_AGENT_HOST" "$(jq -r .version <<< "$result")" "$(jq -r '.message // ""' <<< "$result")" >&2; return 1;;
   esac
 }
@@ -391,7 +391,9 @@ hive_magnus_agent() {
   [[ -z "$secrets" ]] || rm -f -- "$secrets"
   printf 'Magnus agent %s on %s: service %s%s.\n' "$(jq -r .version <<< "$result")" "$HIVE_AGENT_HOST" "$(jq -r .service <<< "$result")" \
     "$(jq -r 'if .changed==false then ", already up to date and left running" else "" end' <<< "$result")"
-  hive_magnus_reviewed_extensions_report "$(jq -c '.reviewedExtensions // null' <<< "$result")" || true
+  # A refused list fails the command once the agent itself is settled (heartbeat, approval) below.
+  local list_refused=false
+  hive_magnus_reviewed_extensions_report "$(jq -c '.reviewedExtensions // null' <<< "$result")" || list_refused=true
   if [[ "$HIVE_AGENT_CREDENTIALS" == token && $(jq -r '.nodeCredential.state // "unsupported"' <<< "$result") == unsupported ]]; then
     printf 'This agent version cannot enroll with a token: it uses the shared node secret, and the unused token expires within 15 minutes.\n'
   fi
@@ -423,6 +425,7 @@ hive_magnus_agent() {
     fi
   fi
   [[ "$HIVE_AGENT_CREDENTIALS" == legacy ]] || hive_magnus_agent_report_key "$result" "$record"
+  [[ "$list_refused" != true ]] || hive_die "The Magnus agent $(jq -r .version <<< "$result") on $HIVE_AGENT_HOST is installed, but it refused the signed reviewed-extension list of release $HIVE_VERSION and keeps its previous reviewed pins; see above"
 }
 
 # The fleet's node-key readiness, read from Magnus on its host: one JSON line with supported, mode,

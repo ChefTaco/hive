@@ -60,7 +60,7 @@ hive_post_upgrade_agent() {
     printf '  Its node key: nothing to do. An upgraded agent binds its own key automatically when Magnus has per-node credentials.\n'
   fi
   if hive_post_upgrade_run magnus-agent install; then hive_post_upgrade_done magnus-agent-enrolled
-  else printf '  The agent was not upgraded; see above. Rerun: ./hive.sh magnus-agent install --config %s\n' "${HIVE_REGISTRY_ORIGINAL_CONFIG:-$HIVE_CONFIG}"; fi
+  else printf '  The agent update did not finish (the agent, or its signed reviewed-extension list); see above. Rerun: ./hive.sh magnus-agent install --config %s\n' "${HIVE_REGISTRY_ORIGINAL_CONFIG:-$HIVE_CONFIG}"; fi
 }
 
 # Magnus 3.0.0 or later accepts node keys only: what its fleet summary still blocks, read from Magnus

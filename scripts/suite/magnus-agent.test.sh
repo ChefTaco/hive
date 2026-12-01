@@ -57,9 +57,11 @@ case "$2" in
     [[ ! -f "'"$temporary"'/agent-token-file" ]] || printf "  magnus-agent enroll --token-file <path|->\n"
     [[ ! -f "'"$temporary"'/agent-reviewed" ]] || printf "  magnus-agent reviewed-extensions install --file <path> --signature <path> [--allow-rollback]\n";;
   reviewed-extensions) [[ "$3 $4 $6" == "install --file --signature" ]] || exit 2
+    printf "%s\n" "${HIVE_TEST_AS:-root}" > "'"$temporary"'/list-context"
+    [[ "${HIVE_TEST_AS:-root}" == root ]] || { echo "magnus-agent: reviewed-extensions install must run as root" >&2; exit 1; }
     cp "$5" "'"$temporary"'/received-list"; cp "$7" "'"$temporary"'/received-list.sig"
     [[ ! -f "'"$temporary"'/agent-refuses" ]] || { echo "magnus-agent: reviewed-extension list 5 is lower than the installed 6; pass --allow-rollback to install it" >&2; exit 1; }
-    /usr/bin/openssl pkeyutl -verify -pubin -inkey "'"$temporary"'/list.pub" -rawin -in "$5" -sigfile "$7" >/dev/null 2>&1 || { echo "magnus-agent: signature does not verify" >&2; exit 1; }
+    /usr/bin/openssl pkeyutl -verify -pubin -inkey "'"$temporary"'/agent.pub" -rawin -in "$5" -sigfile "$7" >/dev/null 2>&1 || { echo "magnus-agent: the reviewed-extension list signature does not verify with the pinned publisher key" >&2; exit 1; }
     echo "Installed reviewed-extension list.";;
   enroll) [[ "$3 $4" == "--token-file -" ]] || exit 2; token=$(cat); printf "%s" "$token" > "'"$temporary"'/received-token"; printf "%s %s\n" "$(id -u)" "$AGENT_INSTALL_DIR" > "'"$temporary"'/enroll-context"
     [[ "$token" =~ ^mne_[A-Za-z0-9_-]{43}$ ]] || exit 2
@@ -529,6 +531,10 @@ host magnus-agent-remove "$(jq -nc --arg root "$agent" '{root:$root}')" >/dev/nu
 rm -f "$temporary/received-list" "$temporary/received-list.sig"
 openssl genpkey -algorithm ED25519 -out "$temporary/list.key" 2>/dev/null; openssl pkey -in "$temporary/list.key" -pubout -out "$temporary/list.pub"
 openssl genpkey -algorithm ED25519 -out "$temporary/other.key" 2>/dev/null
+# The publisher key the agent pins: the same throwaway key, until a test replaces it.
+cp "$temporary/list.pub" "$temporary/agent.pub"
+# runuser switches to the service account; the fixture node sees which account it runs as.
+printf '#!/usr/bin/env bash\nprintf "runuser %%s\\n" "$*" >> "%s"\nuser=$2; shift 3; exec env HIVE_TEST_AS="$user" "$@"\n' "$log" > "$bin/runuser"; chmod +x "$bin/runuser"
 list=$temporary/release.reviewed-extensions.json
 write_list() { # VERSION
   jq -n --argjson version "$1" '{schema:1,version:$version,issued:"2026-12-01T00:00:00Z",entries:[{name:"@hivemagnus/lucent",version:"0.2.3",core:"3.8.3",integrity:("sha512-"+("L"*86)+"=="),packageTreeSha256:("ab"*32)}]}' > "$list"
@@ -551,13 +557,27 @@ cmp -s "$temporary/received-list" "$list" && cmp -s "$temporary/received-list.si
 write_list 6; rm -f "$temporary/received-list"
 listed reviewed-extensions || { cat "$temporary/controller.log" >&2; fail 'reviewed-extensions failed'; }
 cmp -s "$temporary/received-list" "$list" || fail 'reviewed-extensions did not deliver the newer list'
-# The agent refusing (a lower version without --allow-rollback): install still succeeds with a warning,
-# reviewed-extensions fails, and the agent keeps its list.
-touch "$temporary/agent-refuses"
-listed install || { cat "$temporary/controller.log" >&2; fail 'An agent refusing the list failed the install'; }
-/usr/bin/grep -q 'refused the signed reviewed-extension list 6 and keeps the list it has.*lower than the installed' "$temporary/controller.log" || { cat "$temporary/controller.log" >&2; fail 'The refusal was not reported'; }
-if listed reviewed-extensions; then fail 'reviewed-extensions accepted a refusal'; fi
+# The agent's service runs as a non-root account: the list install still runs as root (the agent
+# command needs it), and the service account is not used for it.
+printf 'User=hive-agent\n' >> "$MAGNUS_AGENT_UNIT"; rm -f "$temporary/received-list" "$temporary/list-context"; : > "$log"
+listed reviewed-extensions || { cat "$temporary/controller.log" >&2; fail 'The list was not installed for a non-root agent service'; }
+[[ $(cat "$temporary/list-context") == root ]] && cmp -s "$temporary/received-list" "$list" || fail 'The list install did not run as root for a non-root agent service'
+! /usr/bin/grep -q '^runuser .*reviewed-extensions' "$log" || fail 'The list install ran as the service account'
+listed install || { cat "$temporary/controller.log" >&2; fail 'An install with a non-root agent service failed its list'; }
+[[ $(cat "$temporary/list-context") == root ]] && /usr/bin/grep -q '^User=hive-agent$' "$MAGNUS_AGENT_UNIT" || fail 'The non-root install changed the list account or the service account'
+# A genuine refusal by the agent (its pinned key does not verify the list, or a lower version):
+# both commands fail clearly, after the agent itself is settled, and the agent keeps its pins.
+openssl pkey -in "$temporary/other.key" -pubout -out "$temporary/agent.pub"
+if listed reviewed-extensions; then fail 'reviewed-extensions accepted a refused list'; fi
+/usr/bin/grep -q 'Error: the Magnus agent on fleet refused the signed reviewed-extension list 6 and keeps the reviewed pins it had.*does not verify with the pinned publisher key' "$temporary/controller.log" || { cat "$temporary/controller.log" >&2; fail 'The refused list was not reported'; }
+if listed install; then fail 'install succeeded although the agent refused the list'; fi
+/usr/bin/grep -q 'Magnus accepted the heartbeat' "$temporary/controller.log" && /usr/bin/grep -q 'is installed, but it refused the signed reviewed-extension list of release 9.9.9 and keeps its previous reviewed pins' "$temporary/controller.log" ||
+  { cat "$temporary/controller.log" >&2; fail 'The refused list was not the failing result of install'; }
+cp "$temporary/list.pub" "$temporary/agent.pub"; touch "$temporary/agent-refuses"
+if listed reviewed-extensions; then fail 'reviewed-extensions accepted a lower list version'; fi
+/usr/bin/grep -q 'lower than the installed' "$temporary/controller.log" || fail 'The lower version refusal was not passed on'
 rm -f "$temporary/agent-refuses"
+sed -i '/^User=hive-agent$/d' "$MAGNUS_AGENT_UNIT"
 # Nothing unverified leaves the controller: a changed list, a foreign or missing signature, or a
 # missing list stop the command before the host changes.
 for case in tampered foreign missing-signature missing-list; do

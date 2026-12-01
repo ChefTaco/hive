@@ -186,13 +186,17 @@ like this:
    release's publisher key. A missing or changed list, or a bad or missing signature, stops the
    command before any host changes.
 2. They copy the list and its signature to the node.
-3. On the node, they run the agent's own command as its service account:
+3. On the node, they run the agent's own command as root (the command needs root; the
+   agent's service keeps its own account and environment):
 
    ```bash
    magnus-agent reviewed-extensions install --file FILE --signature FILE.sig
    ```
 
-   The agent verifies the signature again with the publisher key built into it.
+   The agent verifies the signature again with the publisher key built into it. When the agent
+   refuses the list (its signature does not verify with that key, or its version is lower than
+   the installed one), the command fails with a clear error after the agent itself is settled,
+   and the node keeps its previous reviewed pins.
 4. `post-upgrade` gives an agent that already runs the pinned version only the list. For fleet
    hosts, use `hive.sh magnus-agent reviewed-extensions --host TARGET`.
 5. An agent that has no `reviewed-extensions install` command (one from before that Magnus
@@ -201,8 +205,7 @@ like this:
 Hive never writes a list the agent has not verified itself.
 
 **Standalone Magnus.** Without Hive, download `X.Y.Z.reviewed-extensions.json` and
-`X.Y.Z.reviewed-extensions.json.sig` from the suite release. On each node, as the account the
-agent runs as, run:
+`X.Y.Z.reviewed-extensions.json.sig` from the suite release. On each node, as root, run:
 
 ```bash
 magnus-agent reviewed-extensions install --file X.Y.Z.reviewed-extensions.json --signature X.Y.Z.reviewed-extensions.json.sig
@@ -213,7 +216,8 @@ magnus-agent reviewed-extensions install --file X.Y.Z.reviewed-extensions.json -
 - A controller from before the list (3.20.x and earlier) does not know the field and changes
   nothing.
 - A newer one hands the older release's list to the agent, which keeps the higher version it
-  has and refuses the lower one. The controller reports that as a warning.
+  has and refuses the lower one. `magnus-agent install` and `reviewed-extensions` then fail with
+  that refusal, and the agent keeps the higher list.
 - To really go back to a lower list, an operator runs the agent's command with
   `--allow-rollback`.
 - A suite release without the field (3.20.x and earlier) behaves exactly as before.

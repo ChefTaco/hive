@@ -12,7 +12,8 @@ All notable changes to this project are documented in this file. The format is b
   in `releases/X.Y.Z.reviewed-extensions.json`, with its own detached signature by the suite
   publisher key. The signed manifest pins it at `components.magnus.reviewedExtensions`.
   - `hive.sh magnus-agent install` and `post-upgrade` verify the list and hand it to the node
-    agent's `reviewed-extensions install`. An older agent is skipped with a note.
+    agent's `reviewed-extensions install`, run as root. An older agent is skipped with a note; a
+    list the agent refuses fails the command, and the node keeps its previous pins.
   - The new `hive.sh magnus-agent reviewed-extensions` installs only the list.
   - The GitHub release attaches the list and its signature for standalone Magnus nodes.
   - Releases without a list behave as before.
