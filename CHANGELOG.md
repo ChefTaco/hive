@@ -4,10 +4,24 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [3.21.0] - 2026-12-01
+
+Magnus 4.3.0 stages Ardent 3.8.4 and reviews Lucent 0.3.0: study concurrency is bounded, study
+executors declare no external effect, and the safety screen uses the safety-only `lucent-screen/2`
+rubric, which judges only whether a strategy is dangerous, not whether it is correct. Installing
+Ardent 3.8.4 on a node replaces the Lucent 0.2.2 of its stopped profiles with 0.3.0 in place.
+HiveXUI 0.20.0 offers **Restart profile** where a profile change was made, follows a running
+Cognitive Lab study or calibration, and explains the Lucent option in New Agent. The release also
+brings the guided-setup and `hive` command fixes below, and security updates of Oathweave 2.9.1,
+Emberpath 2.13.1, Embermend 0.7.1, Cindertrace 0.12.1 and the ingress image 2.0.8. Every other pin
+is that of 3.20.2, and no product migrates data.
 
 ### Security
 
+- Oathweave 2.9.1, Emberpath 2.13.1, Embermend 0.7.1 (and its scanner image) and Cindertrace 0.12.1
+  ship cross-spawn 7.1.2, which fixes CVE-2026-137199 (GHSA-ghv9-86vm-4v8m). The advisory concerns
+  Windows batch-file spawning, which these Linux images never do, but the images carried the
+  package. They change nothing else.
 - `hive-ingress` 2.0.8 installs OpenSSL 3.5.9-r2 or later (`libssl3`, `libcrypto3`; the build takes
   3.5.10-r0), which fixes CVE-2026-124709 in 3.5.9-r1. Caddy terminates TLS and QUIC in Go, so the
   OpenSSL QUIC server the advisory concerns never ran in the ingress, but the image carried the

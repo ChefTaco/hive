@@ -248,6 +248,13 @@
       "flag": "no",
       "note": "Magnus 4.2.3 (stages Ardent 3.8.3, which lets Lucent 0.2 profiles be backed up natively; reviewed Lucent 0.2.2), no migration.",
       "upgrading": "suite-3202-native-backups-of-lucent-02-profiles"
+    },
+    {
+      "to": "3.21.0",
+      "from": "3.18.0, 3.18.1, 3.18.2, 3.19.1, 3.20.0, 3.20.1 or 3.20.2",
+      "flag": "no",
+      "note": "Magnus 4.3.0 (stages Ardent 3.8.4; reviewed Lucent 0.3.0 with the safety-only screen rubric), HiveXUI 0.20.0, guided-setup fixes and security rebuilds of Oathweave, Emberpath, Embermend, Cindertrace and the ingress, no migration.",
+      "upgrading": "suite-3210-lucent-030-and-guided-setup-fixes"
     }
   ]
 }
