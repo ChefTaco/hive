@@ -150,7 +150,8 @@ touches.
 - The recovery CI job uses the small corpus only for pull requests that change nothing but prose
   (root Markdown, `docs/**/*.md`, `deployment/*.md`), and does not run for suite release pull
   requests that only add signed `releases/X.Y.Z.*` files with prose and `deployment/upgrade-matrix.json`
-  (the tag workflow runs it); any other change runs the full corpus and takes longer.
+  (the tag workflow runs it before publishing); any other change runs the full corpus and takes
+  longer.
 - `scripts/test-suite.json` entries with `"seconds"` start first, longest first. Give a new test
   that takes over a minute on CI its typical duration there.
 - `npm run test:suite` runs the commands listed in `scripts/test-suite.json` in parallel

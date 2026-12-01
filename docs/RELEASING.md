@@ -123,7 +123,10 @@ release's bytes only from the controller source of that release's tag.
    `check:release-docs` and `scripts/release/check-suite-release.sh X.Y.Z` for each new release,
    but not the recovery corpus, which the tag workflow runs anyway before it publishes the release
    (see [docs/ci-recovery.md](ci-recovery.md#coverage-selection)). Anything else in it runs the
-   whole CI. Then push the tag `vX.Y.Z` on that commit of `main`; the workflow refuses a tag whose
+   whole CI. What blocks publication is the release-candidate lab run before tagging (an upgrade
+   of a real installation to the candidate) and, in the tag workflow, the full recovery corpus,
+   the signed manifest checks and the image security gate; the upgrade round trips below run only
+   after the release is published. Then push the tag `vX.Y.Z` on that commit of `main`; the workflow refuses a tag whose
    commit is not on `main`, and a release without notes under `## [X.Y.Z]` in `CHANGELOG.md`. The *Suite release* workflow checks the tagged tree again
    and checks every pinned digest against the published tag named in the inputs file. Then it publishes the GitHub
    release with the manifest, the signature and the publisher key attached. Its last job runs the

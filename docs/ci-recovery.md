@@ -27,8 +27,10 @@ Cleanup is measured separately. A controller failure still fails the job.
   and its signature) together with at least one new manifest, and otherwise change only the
   prose above and `deployment/upgrade-matrix.json`. Their `verify` jobs still run every source
   test, `check:release-docs` and `scripts/release/check-suite-release.sh` (without `--registry`)
-  for each new release. The tag workflow runs the full corpus and the upgrade round trips before
-  it publishes the release, as for every release.
+  for each new release. The tag workflow still runs the full corpus before it publishes the
+  release, as for every release, so skipping it on the release pull request is the only coverage
+  change. The release upgrade round trips are not affected: they never ran on pull requests, and
+  they run after publication (see [RELEASING.md](RELEASING.md#steps)).
 - Installer/controller, datastore, schema, shared contracts, dependency/lock, workflow, changed
   (not added) release files, unknown, deleted, renamed or special-mode changes require the full corpus. Missing or divergent
   history, malformed changes, absent classifier output and classifier failure also select full.

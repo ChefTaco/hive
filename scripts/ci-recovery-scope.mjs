@@ -2,8 +2,8 @@
 //   full     the installation-sized corpus (every push, tag, manual run and most pull requests)
 //   focused  the small corpus, for pull requests that change nothing but prose
 //   none     no recovery run, for suite release pull requests: new signed release files, the
-//            upgrade matrix and prose only. The tag workflow runs the full corpus and the upgrade
-//            round trips for the release before publishing it.
+//            upgrade matrix and prose only. The tag workflow runs the full corpus before it
+//            publishes the release; the upgrade round trips run after publication, as before.
 // Prose: Markdown at the root (README, CONTRIBUTING, UPGRADING, CHANGELOG, SECURITY,
 // CODE_OF_CONDUCT), Markdown anywhere under docs/, and the deployment guides (deployment/*.md).
 // None of these is a controller runtime file or read by the recovery corpus. A release pull request

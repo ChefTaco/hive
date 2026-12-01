@@ -33,7 +33,7 @@ jobs:
     needs: recovery-scope
     # A failed/missing classifier must run the full suite and still leave CI failed. A suite release
     # pull request (new signed release files, the upgrade matrix and prose only) runs none: the tag
-    # workflow runs the full corpus and the upgrade round trips before it publishes the release.
+    # workflow runs the full corpus before it publishes the release.
     if: ${{ !cancelled() && needs.recovery-scope.outputs.recovery != 'none' }}
     uses: ./.github/workflows/recovery.yml
     with:
