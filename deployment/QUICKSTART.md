@@ -58,6 +58,15 @@ checklist. Creating your personal administrator account remains a separate step.
 review leaves the installer's verified daily backup-pruning job under the installation operator;
 Magnus does not take control of that job. Other user cron jobs still need independent review.
 
+When the console name is this host's Tailscale name, the bind address defaults to the tailnet
+address, where that name points. Setup suggests port `4000` for Magnus host agents: without an
+agent port no host, this one included, can run Ardent agents, and a running Magnus cannot get one
+later; answer `none` to leave it out. Setup ends with the next steps: when it added you to the
+`docker` group, log out and back in (or run `newgrp docker`) before further commands in the shell
+you started from; it offers the `hive` command in `~/.local/bin`, which runs the installed
+release's controller from any directory (see [the hive command](README.md#the-hive-command)); and
+it points to the optional [Lucent](FULL.md#lucent-optional) extension.
+
 Every offer can be declined. Existing configuration files and non-interactive commands retain
 explicit prerequisite and certificate management. The following steps describe that manual path
 and remote-host preparation.
@@ -145,7 +154,7 @@ questions. Press Enter to accept the default shown in brackets.
 | Host architecture | the default |
 | Console HTTPS origin | `https://hive.example.com`, the name on the certificate. Add `:PORT` if the listener port is not 443 |
 | Product profile | `full` for every product, or `core` (see the [README](../README.md)) |
-| HTTPS bind address | The default `127.0.0.1` accepts connections from this host only. Use `0.0.0.0` to serve every network the host is on, or one of the host's addresses. `0.0.0.0` also works when a Tailscale address appears only after Docker starts at boot |
+| HTTPS bind address | The default `127.0.0.1` accepts connections from this host only; guided setup defaults to `tailscale` when the console name is this host's Tailscale name. Use `0.0.0.0` to serve every network the host is on, or one of the host's addresses. `0.0.0.0` also works when a Tailscale address appears only after Docker starts at boot |
 | HTTPS listener port | The port from the console origin, or `443` by default |
 | Configuration mode | `fresh` |
 | Initial operator username | `admin` |
@@ -153,8 +162,8 @@ questions. Press Enter to accept the default shown in brackets.
 | Existing console certificate file | `/etc/hive/tls/console.crt` |
 | Protected console private key file | `/etc/hive/tls/console.key` |
 | Deploy the Magnus web terminal gateway | `no`. For `yes`, first create the restricted account and key in [preparing nodes](FULL.md#preparing-nodes-and-the-gateway-key) |
-| Port for Magnus host agents | blank for none. Give a port, such as `4000`, to let hosts join the Magnus fleet; see [Magnus host agents](FULL.md#magnus-host-agents) |
-| Existing external inference HTTPS endpoint | blank to skip; see [external inference](INFERENCE.md) |
+| Port for Magnus host agents | blank for none (guided setup suggests `4000`; answer `none` there). Give a port, such as `4000`, to let hosts, this one included, join the Magnus fleet and run Ardent agents: a running Magnus cannot get one later. See [Magnus host agents](FULL.md#magnus-host-agents) |
+| Existing external inference HTTPS endpoint | blank to skip; see [external inference](INFERENCE.md). A model server without HTTPS, such as llama.cpp on a private network, can still serve Ardent agents: give its URL to Ardent setup or New Agent instead |
 | Native agent runtime | Release 3.20.2 skips this question because it pins no native runtime artifacts; the guided local setup offers a Magnus host agent after installation, as in [Magnus host agents](FULL.md#magnus-host-agents) |
 | Prune old backups and rehearsals daily | the default, `yes`: from 3.9.4, a line in your crontab removes old backup and rehearsal pairs every day at 03:40, local time, keeping the newest 5 restorable pairs, everything from the last 14 days and anything a recovery needs. Give another time such as `04:15`, or `no`. Asked only for a single-host installation; see [daily pruning](BACKUPS.md#daily-pruning) |
 | Write protected installation configuration to | the default, `~/.config/hive/hive/installation.json` |
@@ -516,13 +525,18 @@ installation directory is owned by root:
 
 From suite 3.10.0, finish host-agent enrollment, then run
 `./hive.sh ardent setup`. Guided local setup offers this too. Provide your OpenAI-compatible
-model endpoint and model name; the endpoint must not require an API key. Hive installs the
+model endpoint and model name (when the endpoint advertises a single model, setup offers it); the
+endpoint must not require an API key. Hive installs the
 verified staged Ardent package and creates the default `assistant` profile with HiveMem, starts
 it and tests a real model response. It does not install a model server.
 
 Use `./hive.sh ardent status` to see progress, `./hive.sh ardent check` to test the connection
 again, or `--profile NAME` for a different new profile. Existing profiles are preserved. See
 [the full setup and recovery instructions](FULL.md#create-an-ardent-assistant).
+
+`ardent setup` creates the assistant without the optional Lucent extension. To try Lucent, create
+another agent with **Magnus > Ardent > New Agent**, select **Enable Lucent** on its Model step, and
+choose its mode in Studio's **Cognitive Lab**; it starts off. See [Lucent](FULL.md#lucent-optional).
 
 ## When something goes wrong
 

@@ -48,9 +48,12 @@ git clone https://github.com/ChefTaco/hive.git && cd hive
 ```
 
 The guided local setup offers prerequisites, HTTPS, account preparation and full Magnus node
-enrollment with consent. When it adds you to the `docker` group, it continues in a shell that
-already has the new membership, so no logout is needed. Tailscale is
-optional; an existing login can provide the HTTPS certificate, or you can bring your own.
+enrollment with consent. When it adds you to the `docker` group, setup itself continues in a shell
+that already has the new membership; the shell you started it from gets it only after you log out
+and back in (or run `newgrp docker`), and setup reminds you at the end. Tailscale is optional; an
+existing login can provide the HTTPS certificate, or you can bring your own. Setup ends by
+offering the `hive` command, so later commands run the installed release's controller from any
+directory.
 
 [Install Hive on one host](deployment/QUICKSTART.md) walks through each step: the setup
 questions and their answers, other certificate sources, the first sign-in, backups, upgrades,

@@ -7,6 +7,15 @@ hive_ardent_private_file() {
   [[ -f "$1" && ! -L "$1" && -O "$1" && $(stat -c %a -- "$1") == 600 && $(stat -c %h -- "$1") == 1 ]]
 }
 
+# The model an OpenAI-compatible endpoint advertises, when it lists exactly one, as the default
+# answer. Read only and best effort: no answer, an error or several models leave no default.
+hive_ardent_advertised_model() { # BASE_URL
+  local models
+  [[ "$1" =~ ^https?://[^/@[:space:]]+(/[^[:space:]]*)?$ ]] || return 0
+  models=$(curl -fsS --max-time 5 --proto '=http,https' --max-redirs 0 -- "${1%/}/models" 2>/dev/null) || return 0
+  jq -r '[.data[]?.id | strings | select(test("^[A-Za-z0-9._:/@+-]{1,200}$"))] | if length==1 then .[0] else empty end' <<< "$models" 2>/dev/null || true
+}
+
 hive_ardent_api() { # MODE [OPERATION_ID]
   local mode=$1 operation=${2:-} setup payload
   setup=$(jq -nc --arg mode "$mode" --arg node "$HIVE_ARDENT_NODE" --arg profile "$HIVE_ARDENT_PROFILE" \
@@ -231,7 +240,9 @@ hive_ardent() (
       [[ ${HIVE_ARDENT_INTERACTIVE:-true} == true && -t 0 ]] || hive_die 'Supply --model-url URL and --model NAME for unattended Ardent setup'
     fi
     if [[ -z "$HIVE_ARDENT_MODEL_URL" ]]; then hive_prompt HIVE_ARDENT_MODEL_URL 'OpenAI-compatible model API base URL, including /v1'; fi
-    if [[ -z "$HIVE_ARDENT_MODEL" ]]; then hive_prompt HIVE_ARDENT_MODEL 'Model name advertised by that endpoint'; fi
+    if [[ -z "$HIVE_ARDENT_MODEL" ]]; then
+      hive_prompt HIVE_ARDENT_MODEL 'Model name advertised by that endpoint' "$(hive_ardent_advertised_model "$HIVE_ARDENT_MODEL_URL")"
+    fi
     HIVE_ARDENT_MODEL_JSON=$(jq -nc --arg url "$HIVE_ARDENT_MODEL_URL" --arg model "$HIVE_ARDENT_MODEL" '{base_url:$url,model:$model}')
     plan=$(hive_ardent_api plan) || hive_die 'The model settings are invalid; no setup request was sent'
     printf 'Ardent setup on %s: profile %s, HiveMem enabled, default identity and skills.\n' "$HIVE_MAGNUS_HOST" "$HIVE_ARDENT_PROFILE"

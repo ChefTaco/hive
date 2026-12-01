@@ -76,6 +76,7 @@ case "$1" in
     hive_setup_terminal
     printf 'account=%s key=%s\\n' "$HIVE_SETUP_TERMINAL_USER" "$HIVE_SETUP_TERMINAL_KEY";;
   finish)
+    export HOME=$TEST_HOME
     HIVE_GUIDED_SETUP=${TEST_GUIDED:-true} HIVE_SETUP_LOCAL=${TEST_LOCAL_SETUP:-yes} HIVE_SETUP_TAILSCALE=${TEST_TAILSCALE:-false}
     HIVE_CONFIG=$2
     HIVE_VERSION=0.1.0 HIVE_MANIFEST=/opt/reviewed/release.json HIVE_SIGNATURE=/opt/reviewed/release.json.sig HIVE_TRUST_KEY=/opt/reviewed/publisher.pub
@@ -90,12 +91,18 @@ esac
     def run(name, arguments, questions=(), expected=0, environment=None):
         log, ready = base / (name + '.calls'), base / (name + '.ready')
         transcript = base / (name + '.transcript')
+        # A home with the hive command already installed, unless the case asks for none.
+        home = base / (name + '.home')
+        (home / '.local/bin').mkdir(parents=True, exist_ok=True)
+        if (environment or {}).get('TEST_ENTRY') != 'absent':
+            (home / '.local/bin/hive').write_text('#!/bin/sh\n')
+            (home / '.local/bin/hive').chmod(0o755)
         request = base / (name + '.json')
         checklist = base / (name + '.checklist.json')
         checklist.write_text(json.dumps([{'id': item, 'status': 'pending'} for item in
                                         ['certificate-renewal', 'magnus-agent-enrolled', 'first-admin']]))
         request.write_text(json.dumps({
-            'command': ['/usr/bin/env', f'TEST_LOG={log}', f'TEST_READY={ready}', f'TEST_CHECKLIST={checklist}',
+            'command': ['/usr/bin/env', f'TEST_LOG={log}', f'TEST_HOME={home}', f'TEST_READY={ready}', f'TEST_CHECKLIST={checklist}',
                         *[f'{key}={value}' for key, value in (environment or {}).items()],
                         '/bin/bash', str(fixture), str(root), *arguments],
             'questions': questions, 'transcriptFile': str(transcript), 'timeoutSeconds': 10,
@@ -145,9 +152,10 @@ esac
         ('Port for Magnus host agents', '4000'), ('Existing external inference HTTPS endpoint', ''),
         ('Prune old backups and rehearsals daily', ''), ('Write protected installation configuration to', str(guided_config)),
     ]
+    guided_questions = questions
     transcript, _ = run('configure', ['configure'], questions,
                         environment={'TEST_GUIDED_CONFIGURE': 'true', 'XDG_CONFIG_HOME': str(base / 'config')})
-    assert 'Enter "tailscale" to bind to the tailnet address' in transcript
+    assert 'The default, "tailscale", binds to the tailnet address (100.64.0.10)' in transcript
     assert all(prompt not in transcript for prompt in ['Host SSH target', 'Host architecture',
         'Existing console certificate file', 'Protected console private key file',
         'Restricted SSH account on fleet nodes', 'Protected SSH private key file on the Magnus host'])
@@ -247,6 +255,46 @@ esac
         assert ('ardent setup' in calls) == (helper == 'ardent')
         if helper == 'enroll':
             assert ardent_question not in transcript
+    # A tailnet console name defaults the bind address to the tailnet address, and guided
+    # setup suggests the Magnus agent port; "none" still leaves it unpublished.
+    default_config = base / 'guided-defaults.json'
+    default_questions = [(label, '' if label in ('HTTPS bind address', 'Port for Magnus host agents') else
+                          str(default_config) if label == 'Write protected installation configuration to' else answer)
+                         for label, answer in guided_questions]
+    run('configure-defaults', ['configure'], default_questions,
+        environment={'TEST_GUIDED_CONFIGURE': 'true', 'XDG_CONFIG_HOME': str(base / 'config-defaults')})
+    defaults = json.loads(default_config.read_text())
+    assert defaults['console']['bindAddress'] == '100.64.0.10'
+    assert defaults['console']['nativeListeners'] == [{'port': 4000, 'component': 'magnus'}]
+    none_config = base / 'guided-none.json'
+    none_questions = [(label, 'none' if label == 'Port for Magnus host agents' else
+                       str(none_config) if label == 'Write protected installation configuration to' else answer)
+                      for label, answer in guided_questions]
+    run('configure-no-agent-port', ['configure'], none_questions,
+        environment={'TEST_GUIDED_CONFIGURE': 'true', 'XDG_CONFIG_HOME': str(base / 'config-none')})
+    assert 'nativeListeners' not in json.loads(none_config.read_text())['console']
+    # The closing summary: the docker group note, the hive command offer and the Lucent pointer.
+    summary_config = base / 'summary-installation.json'
+    summary_config.write_text(json.dumps({
+        'origin': 'https://console.example.com', 'console': {'host': 'control', 'nativeListeners': [{'component': 'magnus'}]},
+        'hosts': {'control': {'target': 'local', 'directory': '/opt/hive'}},
+        'components': {'magnus': {'host': 'control'}, 'ardentstudio': {'host': 'control'}},
+    }))
+    entry_question = 'Install the hive command in ~/.local/bin'
+    transcript, calls = run('finish-summary', ['finish', str(summary_config)],
+                            [('Install the Magnus host agent', 'no'), (entry_question, 'yes')],
+                            environment={'TEST_ENTRY': 'absent', 'HIVE_SETUP_DOCKER_GROUP_ADDED': 'yes'})
+    assert 'hive.sh entry-point install' in calls
+    assert 'log out and back in (or run: newgrp docker)' in transcript
+    assert 'Sign in at https://console.example.com' in transcript and '/opt/hive/config/initial-credentials.env' in transcript
+    assert 'Magnus > Ardent > New Agent and select Lucent' in transcript
+    transcript, calls = run('finish-summary-declined', ['finish', str(summary_config)],
+                            [('Install the Magnus host agent', 'no'), (entry_question, 'no')],
+                            environment={'TEST_ENTRY': 'absent'})
+    assert 'entry-point install' not in calls and "Run later commands from this release's checkout" in transcript
+    assert 'newgrp docker' not in transcript
+    transcript, calls = run('finish-summary-installed', ['finish', str(summary_config)], [('Install the Magnus host agent', 'no')])
+    assert entry_question not in transcript and 'Run later commands as hive COMMAND' in transcript
     print('Passed: guided Ardent setup follows successful enrollment and forwards signed release arguments, respects skips/consent, and propagates failures.')
     print('Passed: guided local and remote preparation, consent, TLS selection, terminal setup, and no changes for saved, planning or unattended commands.')
     print('Passed: guided completion records only successful preparation steps, retains personal setup and failures, and tolerates unavailable or older registries.')

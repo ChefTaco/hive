@@ -12,7 +12,8 @@ hive_setup_sudo() {
 # service owner remains uid:original-gid even when Docker was just added.
 hive_setup_refresh_groups() {
   local invocation restored
-  printf -v invocation '%q ' bash "$HIVE_ROOT/hive.sh" "${HIVE_SETUP_ARGUMENTS[@]}"
+  # The login shell keeps its old groups after setup ends; the closing summary says so.
+  printf -v invocation '%q ' env HIVE_SETUP_DOCKER_GROUP_ADDED=yes bash "$HIVE_ROOT/hive.sh" "${HIVE_SETUP_ARGUMENTS[@]}"
   printf -v restored '%q ' sg "$(id -gn)" -c "$invocation"
   exec sg docker -c "$restored"
 }
@@ -155,6 +156,37 @@ hive_setup_finish() {
   local recorded
   if hive_checklist_supported && recorded=$(hive_checklist_recorded); then
     hive_checklist_print_pending "$recorded"
+  fi
+  hive_setup_next_steps
+}
+
+# Close guided setup with what a person needs next: the shell that started setup, the
+# controller later commands must run from, and the optional Lucent extension.
+hive_setup_next_steps() {
+  local entry=${HOME:?HOME is required}/.local/bin/hive
+  printf '\nNext steps:\n'
+  if [[ ${HIVE_SETUP_DOCKER_GROUP_ADDED:-} == yes ]]; then
+    printf '  - Setup ran in a shell with your new docker group, but the shell you started it from does not\n'
+    printf '    have it yet: log out and back in (or run: newgrp docker) before running other Hive commands.\n'
+  fi
+  if [[ ! -x "$entry" ]] && hive_setup_ask "Install the hive command in ~/.local/bin, so later commands run this release's controller from any directory?"; then
+    bash "$HIVE_ROOT/hive.sh" entry-point install || true
+  fi
+  if [[ -x "$entry" ]]; then
+    printf '  - Run later commands as hive COMMAND (for example: hive status). Open a new login shell if hive is not found.\n'
+  else
+    printf '  - Run later commands from this release'"'"'s checkout: cd %q && ./hive.sh status\n' "$HIVE_ROOT"
+  fi
+  local origin directory
+  origin=$(jq -r '.origin // empty' "$HIVE_CONFIG")
+  directory=$(jq -r '(.console.host // "control") as $host | .hosts[$host].directory? // empty' "$HIVE_CONFIG")
+  if [[ -n "$origin" && -n "$directory" ]]; then
+    printf '  - Sign in at %s with SEED_ADMIN_USERNAME and SEED_ADMIN_PASSWORD from %s/config/initial-credentials.env.\n' "$origin" "$directory"
+  fi
+  if jq -e '.components.magnus!=null and .components.ardentstudio!=null' "$HIVE_CONFIG" >/dev/null; then
+    printf '  - Optional: the Lucent extension lets an agent study its own behaviour. Create an agent with\n'
+    printf '    Magnus > Ardent > New Agent and select Lucent, then choose its mode in Studio'"'"'s Cognitive Lab.\n'
+    printf '    See deployment/FULL.md#lucent-optional.\n'
   fi
 }
 
