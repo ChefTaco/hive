@@ -26,8 +26,9 @@ if (!name || !Array.isArray(lists[name])) {
 }
 if (!Number.isInteger(jobs) || jobs < 1) { console.error('--jobs must be a positive integer'); process.exit(2); }
 const entries = lists[name]
-  .map((entry) => ({ ...entry, label: entry.run.join(' ') }))
-  .filter((entry) => !filters.length || filters.some((filter) => entry.label.includes(filter)));
+  .map((entry, index) => ({ ...entry, index, label: entry.run.join(' ') }))
+  .filter((entry) => !filters.length || filters.some((filter) => entry.label.includes(filter)))
+  .sort((a, b) => (b.seconds ?? 0) - (a.seconds ?? 0) || a.index - b.index);
 if (!entries.length) { console.error('No test matches'); process.exit(2); }
 
 function run(entry) {
