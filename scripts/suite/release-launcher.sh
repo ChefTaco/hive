@@ -173,6 +173,45 @@ hive_release_check_withdrawn() {
   printf 'Hive: warning: release %s was withdrawn: %s.%s\n' "$version" "$reason" "${replacement:+ Use $replacement instead.}" >&2
 }
 
+# Without --release, a command for an installation that another controller installed (the
+# release checkout guided setup retained, say) runs in that recorded controller, through the
+# hive command's own checks (hive-entry.sh), when this checkout cannot serve the installation's
+# release. Otherwise the controller would refuse it on the signed controller digest. Fresh setup
+# and release changes stay in this checkout.
+hive_release_recorded_controller() { # COMMAND ORIGINAL_ARGUMENTS...
+  local command=$1 config='' previous='' installation=${HIVE_INSTALLATION:-} base state release digest local_digest argument
+  local -a states=()
+  shift
+  case "$command" in install|init|plan|upgrade|rollback|entry-point|help) return 0;; esac
+  for argument in "$@"; do
+    if [[ "$previous" == --config ]]; then config=$argument; fi
+    previous=$argument
+  done
+  command -v jq >/dev/null || return 0
+  base=${XDG_STATE_HOME:-${HOME:-/nonexistent}/.local/state}/hive
+  if [[ -z "$config" && -n "$installation" && -f "$installation" ]]; then config=$installation; fi
+  if [[ -n "$config" ]]; then
+    installation=$(jq -er '.installation|strings' "$config" 2>/dev/null) || return 0
+  elif [[ -z "$installation" ]]; then
+    mapfile -t states < <(find "$base" -mindepth 2 -maxdepth 2 -name controller.json -type f 2>/dev/null)
+    ((${#states[@]} == 1)) || return 0
+    installation=$(jq -er '.installation|strings' "${states[0]}" 2>/dev/null) || return 0
+  fi
+  [[ "$installation" =~ ^[a-z][a-z0-9-]{0,47}$ ]] || return 0
+  state=$base/$installation/controller.json
+  [[ -f "$state" && ! -L "$state" ]] || return 0
+  release=$(jq -er '.release|strings' "$state" 2>/dev/null) && digest=$(jq -er '.controllerSHA256|strings' "$state" 2>/dev/null) || return 0
+  local_digest=$(hive_controller_digest 2>/dev/null) || return 0
+  [[ "$local_digest" != "$digest" ]] || return 0
+  # This checkout serves that release itself when its signed manifest names this controller.
+  if [[ -f "$HIVE_ROOT/releases/$release.json" ]] && jq -e --arg digest "$local_digest" '.controllerSHA256==$digest' "$HIVE_ROOT/releases/$release.json" >/dev/null 2>&1; then
+    return 0
+  fi
+  printf 'Hive: installation %s runs release %s; using the controller that installed it (%s). Install the hive command to run it from anywhere: ./hive.sh entry-point install\n' \
+    "$installation" "$release" "$(jq -r '.controller' "$state")" >&2
+  exec bash "$HIVE_ROOT/scripts/suite/hive-entry.sh" "$@"
+}
+
 hive_release_launch() {
   local command=install requested='' explicit_manifest=false release_index=-1 index=0 option version tag checkout digest
   local -a arguments=("$@")
@@ -199,7 +238,7 @@ hive_release_launch() {
   done
   # Without --release the controller selects the release (from --manifest, the installation file
   # or this checkout) and checks its withdrawal itself; the signed manifest must then name it.
-  [[ -n "$requested" ]] || return 0
+  if [[ -z "$requested" ]]; then hive_release_recorded_controller "$command" "${arguments[@]}"; return 0; fi
   # A rollback runs in this checkout's controller, as before: only the withdrawal is checked here.
   case "$command" in install|init|plan|upgrade|admin-access) ;;
     rollback)

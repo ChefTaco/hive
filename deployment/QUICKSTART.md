@@ -168,8 +168,10 @@ questions. Press Enter to accept the default shown in brackets.
 | Prune old backups and rehearsals daily | the default, `yes`: from 3.9.4, a line in your crontab removes old backup and rehearsal pairs every day at 03:40, local time, keeping the newest 5 restorable pairs, everything from the last 14 days and anything a recovery needs. Give another time such as `04:15`, or `no`. Asked only for a single-host installation; see [daily pruning](BACKUPS.md#daily-pruning) |
 | Write protected installation configuration to | the default, `~/.config/hive/hive/installation.json` |
 
-`hive.sh` then prints the plan: every product, image digest and host path. Answer `y` to apply
-it. The first install pulls the images and takes a few minutes; later commands take seconds.
+`hive.sh` then prints the plan: every product, image digest and host path. Guided setup prints
+a short summary instead (console, host, products and versions, agent port, web terminal,
+inference) and saves the exact plan beside the configuration as `plan-X.Y.Z.json`. Answer `y` to
+apply it. The first install pulls the images and takes a few minutes; later commands take seconds.
 
 If it stops after writing the configuration file, fix the cause and run `./hive.sh --release
 X.Y.Z` again from the retained checkout, replacing `X.Y.Z` with the exact version it reported.
@@ -201,8 +203,8 @@ below; `install` and `upgrade` end with the same list, and HiveXUI shows it to a
 `--config` is optional for every command except `install`, `init` and `plan`, which set up or
 preview an installation. When `~/.config/hive` holds
 a single installation, the controller uses it and says so (`Hive: using ...`). With several
-installations it asks which one in a terminal, and refuses unattended. `HIVE_INSTALLATION=FILE`
-chooses one without passing `--config` each time.
+installations it asks which one in a terminal, and refuses unattended. `HIVE_INSTALLATION=FILE`,
+or the installation's name, chooses one without passing `--config` each time.
 
 ## 6. Sign in
 
@@ -379,6 +381,13 @@ chooses another release, and `--manifest` uses that manifest's version. Earlier 
 `--release X.Y.Z`, or `"release"` set in the file, or they refuse with `Signed release requires
 different controller source`. Starting with 2.4.2, a successful upgrade refreshes an
 existing local Hive certificate-renewal service to its verified controller checkout.
+
+A checkout that cannot run the installation's release at all, such as a clone of the main branch
+that guided setup started from, hands every command except `install`, `init`, `plan`, `upgrade`
+and `rollback` to the controller that installed the installation, the one the
+[`hive` command](README.md#the-hive-command) runs, and says so (`Hive: installation hive runs
+release X.Y.Z; using the controller that installed it`). Before, such a checkout refused with
+`Signed release requires different controller source`.
 
 When two releases share the same controller source, a checkout of the newer release tag uses its
 own release for every command except `rollback`, and says so, so `post-upgrade`, `magnus-agent`,

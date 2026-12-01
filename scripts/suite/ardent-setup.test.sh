@@ -80,13 +80,13 @@ hive_ardent_api() {
       fi
       [[ ! -e "$TEST_CASE/polls" ]] || count=$(cat "$TEST_CASE/polls")
       count=$((count+1)); printf '%s\n' "$count" > "$TEST_CASE/polls"
-      if ((count<2)); then printf '{"operationId":"%s","kind":"deploy","status":"running"}\n' "$2"; else touch "$TEST_CASE/profile-exists"; printf '{"operationId":"%s","kind":"deploy","status":"succeeded"}\n' "$2"; fi;;
+      if ((count<2)); then printf '{"operationId":"%s","kind":"deploy","status":"running","steps":[{"name":"profile-create","status":"succeeded"},{"name":"service-start","status":"running"}]}\n' "$2"; else touch "$TEST_CASE/profile-exists"; printf '{"operationId":"%s","kind":"deploy","status":"succeeded","steps":[{"name":"profile-create","status":"succeeded"},{"name":"service-start","status":"succeeded"}]}\n' "$2"; fi;;
     resume)
       [[ ${2:-} == 00000000-0000-4000-8000-000000000001 ]] || return 1
       printf '{"operationId":"%s"}\n' "$2";;
     check)
       [[ ${TEST_CHECK_INTERRUPTED:-false} != true ]] || return 1
-      printf '{"ready":true,"profile":"assistant"}\n';;
+      printf '{"ready":true,"profile":"assistant","runtime":{"version":"3.8.3","backend":"llamacpp"},"hivemem":{"ready":true},"provider":{"supported":true,"answered":true}}\n';;
     *) hive_die 'Unexpected API request';;
   esac
 }
@@ -128,6 +128,10 @@ sequence inspect plan package-install create
 run 0 -- setup
 sequence inspect plan create "operation $operation" "operation $operation" "operation $operation" check
 [[ $(receipt .phase) == complete ]] || fail 'The rerun after an unambiguous refusal did not complete'
+# Progress is one line per settled step, and the check one sentence, instead of repeated JSON.
+[[ $(grep -c '^  profile-create: succeeded$' "$case_directory/result") == 1 && $(grep -c '^  service-start: succeeded$' "$case_directory/result") == 1 ]] || { cat "$case_directory/result" >&2; fail 'Setup progress did not list each settled step once'; }
+grep -Fq 'Check of assistant: Ardent 3.8.3 (llamacpp), HiveMem ready, model answered.' "$case_directory/result" || fail 'The check was not summarized'
+! grep -q '"operationId"' "$case_directory/result" || fail 'Setup still printed the operation JSON'
 # An ambiguous refusal (a POST may have reached Magnus) still keeps the receipt and repeats nothing.
 fixture create-refused-ambiguous
 refused 'do not create it again' TEST_CREATE_REFUSED=ARDENT_SETUP_API_REFUSED TEST_CREATE_AMBIGUOUS=true -- setup

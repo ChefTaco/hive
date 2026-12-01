@@ -63,6 +63,7 @@
     {"run": ["node", "--test", "scripts/suite/native-backup-coordinator.test.mjs"]},
     {"run": ["bash", "scripts/suite/input-artifacts.test.sh"]},
     {"run": ["python3", "scripts/suite/interactive.test.py"]},
+    {"run": ["bash", "scripts/suite/docker-group.test.sh"]},
     {"run": ["bash", "scripts/suite/external-inference.test.sh"]},
     {"run": ["node", "--test", "scripts/suite/browser-rehearsal.test.mjs", "scripts/suite/restored-peer-native-proof.test.mjs", "scripts/suite/check-data.test.mjs", "scripts/suite/migrate-native-data.test.mjs", "scripts/suite/snapshot-data.test.mjs", "scripts/suite/ingress-keepalive.test.mjs"]}
   ]

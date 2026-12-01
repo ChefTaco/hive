@@ -21,6 +21,7 @@ hive_admin_access_action() {
   node "$TEST_ACTION" "$1" "$2" "$request"
 }
 hive_admin_access_baseline_action() { node "$TEST_ACTION" "$1" "baseline-$2" "$(jq -nc --arg digest "${3:-}" '{filesSHA256:$digest}')"; }
+hive_checklist_supported() { [[ ${TEST_CHECKLIST:-false} == true ]]; }
 hive_checklist_recorded() { return 1; }
 hive_admin_access "$@"
 FIXTURE
@@ -209,7 +210,9 @@ ASSERT
 state_before=$(jq -c .state "$case_directory/model.json")
 environments_before=$(jq -Sc '.hosts|map_values(.environments)' "$case_directory/model.json")
 : > "$case_directory/calls.jsonl"
-run 0 -- setup alice
+run 0 TEST_CHECKLIST=true -- setup alice
+# A checklist the controller cannot read is reported with the commands that settle it.
+grep -q 'the setup checklist could not be updated.*setup done first-admin.*setup done administrator-product-access' "$case_directory/result" || fail 'A failed checklist update was silent'
 [[ $(jq -c .state "$case_directory/model.json") == "$state_before" ]] || fail 'A repeat changed the retained operation or product IDs'
 [[ $(jq -Sc '.hosts|map_values(.environments)' "$case_directory/model.json") == "$environments_before" ]] || fail 'A repeat changed effective product policy'
 jq -es 'all(.[]; .event!="native.post" and .event!="write.init" and .event!="write.role")

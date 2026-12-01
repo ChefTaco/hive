@@ -346,6 +346,9 @@ if discover "$ROOT/hive.sh" status --non-interactive > "$temporary/result" 2>&1;
 grep -q 'Several installations' "$temporary/result" || fail 'Several installation files were not listed'
 HIVE_INSTALLATION=$temporary/xdg/hive/second/installation.json XDG_CONFIG_HOME=$temporary/xdg "$ROOT/hive.sh" registry not-a-subcommand --non-interactive > /dev/null 2> "$temporary/result" || true
 grep -q "using $temporary/xdg/hive/second/installation.json" "$temporary/result" || fail 'HIVE_INSTALLATION did not select an installation'
+# An installation name, as the hive command takes, stands for its configuration file.
+HIVE_INSTALLATION=second XDG_CONFIG_HOME=$temporary/xdg "$ROOT/hive.sh" registry not-a-subcommand --non-interactive > /dev/null 2> "$temporary/result" || true
+grep -q "using $temporary/xdg/hive/second/installation.json" "$temporary/result" || fail 'An installation name in HIVE_INSTALLATION did not select it'
 if HIVE_INSTALLATION=$temporary/missing.json "$ROOT/hive.sh" status --non-interactive > "$temporary/result" 2>&1; then fail 'A missing HIVE_INSTALLATION file was accepted'; fi
 grep -q 'not a regular file' "$temporary/result" || fail 'A missing HIVE_INSTALLATION file was not explained' 
 "$ROOT/hive.sh" --help | grep -q 'agents-accept|skills-prepare' || fail 'Usage omits agents-accept'

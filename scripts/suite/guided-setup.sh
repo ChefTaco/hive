@@ -43,9 +43,13 @@ hive_setup_start() {
   fi
   local -a preparation=()
   if [[ "$HIVE_SETUP_LOCAL" == no ]]; then preparation+=(--controller); fi
+  local planned
   if ! bash "$HIVE_ROOT/scripts/install-prerequisites.sh" --check "${preparation[@]}" >/dev/null 2>&1; then
-    bash "$HIVE_ROOT/scripts/install-prerequisites.sh" --dry-run --guided "${preparation[@]}"
-    if hive_setup_ask 'Apply these prerequisite changes with sudo?'; then
+    planned=$(bash "$HIVE_ROOT/scripts/install-prerequisites.sh" --dry-run --guided "${preparation[@]}") || { printf '%s\n' "$planned"; return 1; }
+    # Nothing to change: the check failed only because this shell has not picked up an earlier
+    # docker group membership yet, which the group refresh below handles without sudo.
+    if [[ "$planned" == 'Nothing to change on '* && "$planned" != *$'\n'* ]]; then :
+    elif printf '%s\n' "$planned" && hive_setup_ask 'Apply these prerequisite changes with sudo?'; then
       hive_setup_sudo bash "$HIVE_ROOT/scripts/install-prerequisites.sh" --yes --guided "${preparation[@]}"
     else
       printf 'Prerequisites were not changed. Prepare them manually before continuing.\n' >&2
@@ -97,6 +101,7 @@ hive_setup_certificate() {
   if ! bash "$HIVE_ROOT/scripts/console-certificate.sh" check --cert /etc/hive/tls/console.crt --key /etc/hive/tls/console.key --name "$name" >/dev/null 2>&1; then
     printf 'Tailscale can obtain a trusted HTTPS certificate for this console. Its name will appear in public Certificate Transparency logs.\n'
     hive_setup_ask 'Obtain the console certificate with sudo?' || return 0
+    printf 'Requesting the certificate from Let'"'"'s Encrypt through Tailscale. This usually takes one to two minutes.\n'
     hive_setup_sudo bash "$HIVE_ROOT/scripts/console-certificate.sh" tailscale --guided --owner "$(id -un)" --name "$name"
   fi
   HIVE_SETUP_CERTIFICATE=/etc/hive/tls/console.crt HIVE_SETUP_PRIVATE_KEY=/etc/hive/tls/console.key HIVE_SETUP_TAILSCALE=true
@@ -145,8 +150,8 @@ hive_setup_finish() {
       hive_setup_ask 'Install the Magnus host agent here, so this machine can run agents?'; then
     bash "$HIVE_ROOT/hive.sh" magnus-agent install --config "$HIVE_CONFIG" "${release_arguments[@]}" --install-node --trust --yes
     hive_setup_record_done magnus-agent-enrolled
-    if hive_setup_ask 'Review this host for full Magnus capabilities: commands, cron and web terminals?'; then
-      bash "$HIVE_ROOT/hive.sh" magnus-agent enroll --config "$HIVE_CONFIG" "${release_arguments[@]}"
+    if hive_setup_ask 'Enroll this host as a full Magnus node, with commands, managed cron and web terminals? Hive updates the pinned host agent and supervisor, enables cron and briefly pauses owned Ardent profiles, then shows the review for your approval.'; then
+      HIVE_SETUP_ENROLL_CONFIRMED=true bash "$HIVE_ROOT/hive.sh" magnus-agent enroll --config "$HIVE_CONFIG" "${release_arguments[@]}"
       if jq -e '.components.hivemem!=null and .components.oathweave!=null' "$HIVE_CONFIG" >/dev/null &&
           hive_setup_ask 'Set up Ardent and create its default assistant profile?'; then
         bash "$HIVE_ROOT/hive.sh" ardent setup --config "$HIVE_CONFIG" "${release_arguments[@]}"

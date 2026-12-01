@@ -38,6 +38,13 @@ if hive_magnus_agent_enroll '{"mode":"inspect"}' </dev/null > "$temporary/result
 : > "$temporary/calls"; HIVE_CONFIRMED=true
 hive_magnus_agent_enroll '{"mode":"inspect"}' > "$temporary/result"
 [[ $(cat "$temporary/calls") == $'status\npause\ninspect\ninspect\napply\nrelease\nresume' ]]
+# The approved review is summarized in a few lines; its exact evidence is kept, owner-only.
+grep -q '^Full-node review of this node:' "$temporary/result"
+grep -Fq "Exact evidence (review bbbbbbbbbbbb): $temporary/full-node-review-bbbbbbbbbbbb.json" "$temporary/result"
+jq -e '.reviewSHA256==("b"*64)' "$temporary/full-node-review-bbbbbbbbbbbb.json" >/dev/null
+[[ $(stat -c %a "$temporary/full-node-review-bbbbbbbbbbbb.json") == 600 ]]
+grep -q '^Full-node enrollment is complete: this node is a full Magnus node' "$temporary/result"
+! grep -q '"state"' "$temporary/result"
 : > "$temporary/calls"; fail_inspect=true
 if hive_magnus_agent_enroll '{"mode":"inspect"}' > "$temporary/result" 2>&1; then exit 1; fi
 [[ $(cat "$temporary/calls") == $'status\npause\ninspect\nrelease\nresume' ]]

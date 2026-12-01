@@ -299,7 +299,8 @@ entry-point install` puts a `hive` command in `~/.local/bin` (or the directory y
 this for you: every successful `install`, `upgrade`, `rollback` and `adopt` records the controller
 that ran it, owner-only, in `~/.local/state/hive/ID/controller.json`, and `hive ARGS...` runs that
 controller with the same arguments after checking that its source still has the recorded digest.
-The installation is the one `--config` names, `HIVE_INSTALLATION`, or the only one recorded.
+The installation is the one `--config` names, `HIVE_INSTALLATION` (its name or configuration
+file), or the only one recorded.
 `./hive.sh entry-point status` lists the records. An upgrade with `hive upgrade --release X.Y.Z`
 still selects the new release's controller through the launcher, and records it when it succeeds.
 
