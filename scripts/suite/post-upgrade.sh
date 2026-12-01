@@ -41,6 +41,12 @@ hive_post_upgrade_agent() {
   if [[ "$installed" == "$wanted" ]]; then
     printf -- '- Magnus agent: %s, as this release pins.\n' "$installed"
     hive_post_upgrade_done magnus-agent-enrolled
+    # A release can change only the signed reviewed-extension list; the current agent gets it.
+    if jq -e '.components.magnus.reviewedExtensions!=null' "$HIVE_MANIFEST" >/dev/null 2>&1; then
+      printf '  This release pins signed reviewed-extension list %s:\n' "$(jq -r .components.magnus.reviewedExtensions.version "$HIVE_MANIFEST")"
+      hive_post_upgrade_run magnus-agent reviewed-extensions ||
+        printf '  The list was not installed; see above. Rerun: ./hive.sh magnus-agent reviewed-extensions --config %s\n' "${HIVE_REGISTRY_ORIGINAL_CONFIG:-$HIVE_CONFIG}"
+    fi
     return 0
   fi
   printf -- '- Magnus agent: %s on the Magnus host; this release pins %s.\n' "$installed" "$wanted"
@@ -54,7 +60,7 @@ hive_post_upgrade_agent() {
     printf '  Its node key: nothing to do. An upgraded agent binds its own key automatically when Magnus has per-node credentials.\n'
   fi
   if hive_post_upgrade_run magnus-agent install; then hive_post_upgrade_done magnus-agent-enrolled
-  else printf '  The agent was not upgraded; see above. Rerun: ./hive.sh magnus-agent install --config %s\n' "${HIVE_REGISTRY_ORIGINAL_CONFIG:-$HIVE_CONFIG}"; fi
+  else printf '  The agent update did not finish (the agent, or its signed reviewed-extension list); see above. Rerun: ./hive.sh magnus-agent install --config %s\n' "${HIVE_REGISTRY_ORIGINAL_CONFIG:-$HIVE_CONFIG}"; fi
 }
 
 # Magnus 3.0.0 or later accepts node keys only: what its fleet summary still blocks, read from Magnus
@@ -111,6 +117,13 @@ hive_post_upgrade_clients() {
   else printf '  Not applied; see above. Rerun: ./hive.sh console-clients add --config %s\n' "${HIVE_REGISTRY_ORIGINAL_CONFIG:-$HIVE_CONFIG}"; fi
 }
 
+# Fleet agents that are already current get only the release's signed reviewed-extension list.
+hive_post_upgrade_fleet_list() {
+  jq -e '.components.magnus.reviewedExtensions!=null' "$HIVE_MANIFEST" >/dev/null 2>&1 || return 0
+  printf '  This release pins signed reviewed-extension list %s. Fleet agents that already run the pinned version get it with ./hive.sh magnus-agent reviewed-extensions --config %s --host HOST.\n' \
+    "$(jq -r .components.magnus.reviewedExtensions.version "$HIVE_MANIFEST")" "$HIVE_CONFIG"
+}
+
 hive_post_upgrade() {
   HIVE_POST_UPGRADE_CHECKLIST=$(hive_checklist_recorded 2>/dev/null) || HIVE_POST_UPGRADE_CHECKLIST=''
   printf 'After the upgrade to %s:\n' "$HIVE_VERSION"
@@ -121,8 +134,10 @@ hive_post_upgrade() {
     hive_post_upgrade_ardent
     if hive_magnus_node_keys_only; then
       printf -- '- Fleet hosts with their own Magnus agent: run ./hive.sh magnus-agent install --config %s --host HOST for each one. Agents with a node key keep it; an agent without one is enrolled with a one-time token. No fleet-wide node secret is copied to agents any more.\n' "$HIVE_CONFIG"
+      hive_post_upgrade_fleet_list
     else
       printf -- '- Fleet hosts with their own Magnus agent: run ./hive.sh magnus-agent install --config %s --host HOST for each one. Upgraded agents bind their node keys automatically; only new agents are enrolled with a one-time token.\n' "$HIVE_CONFIG"
+      hive_post_upgrade_fleet_list
     fi
   fi
   case "$(hive_checklist_certificate_scheduled)" in

@@ -264,6 +264,9 @@ first accepted heartbeat, and the web terminal approval. magnus-agent enroll rev
 single-host node and, with approval, enables commands, managed cron and selected restricted
 web terminals. It retains completed Ardent history and restores paused profile units.
 magnus-agent prepare-ardent remains available for deliberately limited Ardent-only nodes.
+A release that pins a signed reviewed-extension list (releases/X.Y.Z.reviewed-extensions.json)
+installs it with the agent; magnus-agent reviewed-extensions [--host TARGET] installs only the list
+on an agent that is current. The agent verifies its signature and keeps a higher list version.
 See deployment/FULL.md.
 ardent setup installs the host agent's verified staged Ardent package and creates the default
 assistant profile through Magnus, including its identity, HiveMem, model connection and readiness.

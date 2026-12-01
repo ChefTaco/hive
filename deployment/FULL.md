@@ -972,7 +972,13 @@ any fleet host, with `--ssh-config FILE` and `--sudo-password-file FILE` as that
 4. with a Magnus that has per-node credentials, gives a **new** agent its own node key (see
    [Node keys](#node-keys) below);
 5. runs the agent's `check`, then its own `install-service`, which sets up the versioned layout
-   and unit that Magnus-driven upgrades use, and starts it;
+   and unit that Magnus-driven upgrades use, and starts it. When the release pins a signed
+   reviewed-extension list, it first verifies the list against the manifest and the publisher
+   key, then runs the agent's own `reviewed-extensions install` as root, which verifies it again.
+   An agent without that command keeps its built-in list; an agent that refuses the list keeps
+   its previous pins and the command fails. `./hive.sh magnus-agent
+   reviewed-extensions --config FILE [--host TARGET]` installs only the list on a current agent
+   (see [docs/RELEASING.md](../docs/RELEASING.md#the-signed-reviewed-extension-list));
 6. waits up to two minutes for Magnus to accept the first heartbeat and reports the node ID;
 7. with the web terminal gateway, reads the host's SSH host key fingerprint on the host and
    offers to approve it (`--trust` agrees unattended), so the terminal works at once;

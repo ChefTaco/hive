@@ -68,6 +68,83 @@ for change in '.magnusAgent.version="1.0.1"' '.magnusAgent.name="magnus-agent"' 
   jq "$change" "$temporary/agent-inputs.json" > "$temporary/bad-inputs.json"
   if node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/bad-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/bad.json" >/dev/null 2>&1; then echo "An invalid agent pin passed: $change" >&2; exit 1; fi
 done
+# The signed reviewed-extension list: written beside the manifest, pinned by SHA-256 and version,
+# signed separately with the same (throwaway) publisher key, and checked as the agent would.
+lucent_integrity="sha512-$(printf 'L%.0s' {1..86})=="
+entry() { jq -nc --arg integrity "$lucent_integrity" --arg version "${1:-0.2.3}" '{name:"@hivemagnus/lucent",version:$version,core:"3.8.3",integrity:$integrity,packageTreeSha256:("ab"*32)}'; }
+jq --argjson entry "$(entry)" '.reviewedExtensions={version:3,issued:"2026-12-01T00:00:00Z",entries:[$entry]}' "$temporary/agent-inputs.json" > "$temporary/list-inputs.json"
+node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/list-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/list.json" >/dev/null
+list=$temporary/list.reviewed-extensions.json
+jq -e --argjson entry "$(entry)" '.=={schema:1,version:3,issued:"2026-12-01T00:00:00Z",entries:[$entry]}' "$list" >/dev/null || { echo 'The reviewed-extension list was not written as the contract says' >&2; exit 1; }
+jq -e --arg sha "$(sha256sum "$list" | cut -d' ' -f1)" '.components.magnus.reviewedExtensions=={version:3,sha256:$sha}' "$temporary/list.json" >/dev/null || { echo 'The manifest does not pin the list' >&2; exit 1; }
+diff <(jq -S 'del(.components.magnus.reviewedExtensions)' "$temporary/list.json") <(jq -S . "$temporary/agent.json") >&2 || { echo 'The list changed more of the manifest than its pin' >&2; exit 1; }
+# Inputs naming a path take the list's exact bytes.
+cp "$list" "$temporary/given-list.json"
+jq '.reviewedExtensions="given-list.json"' "$temporary/agent-inputs.json" > "$temporary/path-inputs.json"
+node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/path-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/path.json" >/dev/null
+cmp "$temporary/path.json" "$temporary/list.json" && cmp "$temporary/path.reviewed-extensions.json" "$list" || { echo 'A list given by path was not pinned byte for byte' >&2; exit 1; }
+sign() { openssl pkeyutl -sign -inkey "${2:-$temporary/publisher.key}" -rawin -in "$1" -out "$1.sig"; }
+sign "$temporary/list.json"; sign "$list"
+list_check() { HIVE_RELEASE_MANIFEST="$temporary/list.json" HIVE_RELEASE_INPUTS="$temporary/list-inputs.json" "$root/scripts/release/check-suite-release.sh" 9.9.9 "$@"; }
+list_check > "$temporary/list-check.log" || { cat "$temporary/list-check.log" >&2; echo 'A signed and pinned list was refused' >&2; exit 1; }
+grep -q 'reviewed extensions: list 3 (1 entries) signed and pinned' "$temporary/list-check.log" || { echo 'The list check was not reported' >&2; exit 1; }
+# Tampering, a foreign or missing signature and a list the manifest does not pin are refused.
+cp "$list" "$temporary/list.original"; cp "$list.sig" "$temporary/list.sig.original"
+jq '.entries[0].version="0.2.4"' "$temporary/list.original" > "$list"
+if list_check >/dev/null 2>&1; then echo 'A tampered list passed' >&2; exit 1; fi
+sign "$list"
+if list_check > "$temporary/list-check.log" 2>&1; then echo 'A re-signed list that the manifest does not pin passed' >&2; exit 1; fi
+grep -q 'differ' "$temporary/list-check.log" || { cat "$temporary/list-check.log" >&2; echo 'The pin mismatch was not named' >&2; exit 1; }
+cp "$temporary/list.original" "$list"; sign "$list" "$temporary/other.key"
+if list_check > "$temporary/list-check.log" 2>&1; then echo 'A list signed by another key passed' >&2; exit 1; fi
+grep -q 'Reviewed-extension list signature verification failed' "$temporary/list-check.log" || { echo 'The list signature failure was not named' >&2; exit 1; }
+rm "$list.sig"
+if list_check >/dev/null 2>&1; then echo 'A list without a signature passed' >&2; exit 1; fi
+cp "$temporary/list.sig.original" "$list.sig"
+# A manifest whose pinned SHA-256 differs from the list (signed after a hand edit) is refused by the rebuild.
+jq '.components.magnus.reviewedExtensions.sha256=("0"*64)' "$temporary/list.json" > "$temporary/list-edited.json"
+cp "$temporary/list.json" "$temporary/list.json.original"; mv "$temporary/list-edited.json" "$temporary/list.json"; sign "$temporary/list.json"
+if list_check >/dev/null 2>&1; then echo 'A manifest pinning other list bytes passed' >&2; exit 1; fi
+mv "$temporary/list.json.original" "$temporary/list.json"; sign "$temporary/list.json"
+list_check >/dev/null || { echo 'The restored list release was refused' >&2; exit 1; }
+# A list without the manifest pin is refused, and so is a release without the list it pins.
+mv "$list" "$temporary/list.hidden"
+if list_check >/dev/null 2>&1; then echo 'A release without its pinned list passed' >&2; exit 1; fi
+mv "$temporary/list.hidden" "$list"
+cp "$list" "$temporary/release.reviewed-extensions.json"
+if "$root/scripts/release/check-suite-release.sh" 9.9.9 >/dev/null 2>&1; then echo 'An unpinned list beside a manifest passed' >&2; exit 1; fi
+rm "$temporary/release.reviewed-extensions.json"
+# --registry compares every entry's integrity with the npm registry (registry and npm stubbed).
+mkdir -p "$temporary/npm-bin"
+printf '#!/usr/bin/env bash\n[[ "$*" == *"view --registry=https://registry.npmjs.org/ @hivemagnus/lucent@0.2.3 dist.integrity"* ]] || exit 1\nprintf "%%s\\n" "${NPM_INTEGRITY:?}"\n' > "$temporary/npm-bin/npm"
+cat > "$temporary/npm-bin/docker" <<'STUB'
+#!/usr/bin/env bash
+digest=sha256:$(printf '%064d' 7)
+case "$*" in
+  'buildx version') exit 0;;
+  *'{{json .Manifest.Digest}}'*) printf '"%s"\n' "$digest";;
+  *'{{json .Manifest}}'*) printf '{"digest":"%s","manifests":[{"platform":{"os":"linux","architecture":"amd64"}},{"platform":{"os":"linux","architecture":"arm64"}}]}\n' "$digest";;
+  *) exit 1;;
+esac
+STUB
+chmod +x "$temporary/npm-bin/npm" "$temporary/npm-bin/docker"
+PATH="$temporary/npm-bin:$PATH" NPM_INTEGRITY=$lucent_integrity list_check --registry > "$temporary/npm.log" 2>&1 || { cat "$temporary/npm.log" >&2; echo 'A published integrity was refused' >&2; exit 1; }
+grep -q 'npm: @hivemagnus/lucent@0.2.3' "$temporary/npm.log" || { cat "$temporary/npm.log" >&2; echo 'The npm integrity check did not run' >&2; exit 1; }
+if PATH="$temporary/npm-bin:$PATH" NPM_INTEGRITY="sha512-$(printf 'X%.0s' {1..86})==" list_check --registry > "$temporary/npm.log" 2>&1; then echo 'A different npm integrity passed' >&2; exit 1; fi
+grep -q 'the npm registry integrity differs' "$temporary/npm.log" || { cat "$temporary/npm.log" >&2; echo 'The npm integrity mismatch was not named' >&2; exit 1; }
+# Invalid lists and inputs are refused before anything is written.
+for change in '.reviewedExtensions.version=0' '.reviewedExtensions.version=1.5' '.reviewedExtensions.entries=[]' '.reviewedExtensions.issued="2026-12-01 00:00"' \
+  '.reviewedExtensions.entries[0].integrity="sha1-abc"' '.reviewedExtensions.entries[0].packageTreeSha256="AB"' '.reviewedExtensions.entries[0].name="lucent"' \
+  '.reviewedExtensions.entries[0].core="3.8"' '.reviewedExtensions.entries[0].extra=1' '.reviewedExtensions.entries+=[.reviewedExtensions.entries[0]]' '.reviewedExtensions.extra=1' 'del(.magnusAgent)'; do
+  jq "$change" "$temporary/list-inputs.json" > "$temporary/bad-inputs.json"
+  if node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/bad-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/bad.json" >/dev/null 2>&1; then echo "An invalid reviewed-extension list passed: $change" >&2; exit 1; fi
+done
+# --check never rewrites the list: a different list than the inputs describe is refused.
+jq --argjson entry "$(entry 0.2.4)" '.reviewedExtensions.entries=[$entry]' "$temporary/list-inputs.json" > "$temporary/bad-inputs.json"
+if node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --check --inputs "$temporary/bad-inputs.json" --output "$temporary/list.json" >/dev/null 2>&1; then echo 'A list that differs from the inputs passed --check' >&2; exit 1; fi
+cmp "$list" "$temporary/list.original" || { echo '--check rewrote the list' >&2; exit 1; }
+# Manifests without the field (3.20.x and earlier) are checked as before.
+[[ ! -e "$temporary/release.reviewed-extensions.json" ]] && jq -e '.components.magnus.reviewedExtensions==null' "$temporary/original.json" >/dev/null || { echo 'A release without a list gained one' >&2; exit 1; }
 # Withdrawn releases are carried, sorted, by the signed manifest; invalid lists are refused.
 mkdir -p "$root/releases"
 for version in 3.2.1 3.12.8 3.12.9; do printf '{"version":"%s"}\n' "$version" > "$root/releases/$version.json"; done
@@ -86,6 +163,18 @@ git -C "$root" add releases && git -C "$root" -c user.name='Synthetic Test' -c u
 if node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/bad.json" >/dev/null 2>&1; then echo 'A withdrawal was dropped' >&2; exit 1; fi
 node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/withdrawn-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/withdrawn.json" >/dev/null
 git -C "$root" rm -q releases/9.9.8.json && git -C "$root" -c user.name='Synthetic Test' -c user.email=test@example.com commit -qm 'Drop synthetic withdrawal'
+# List versions only grow from one release to the next; the same version keeps the same bytes.
+jq -n --arg sha "$(sha256sum "$list" | cut -d' ' -f1)" '{version:"9.9.8",components:{magnus:{reviewedExtensions:{version:3,sha256:$sha}}}}' > "$root/releases/9.9.8.json"
+git -C "$root" add releases && git -C "$root" -c user.name='Synthetic Test' -c user.email=test@example.com commit -qm 'Synthetic list release'
+node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/list-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/same.json" >/dev/null || { echo 'The same list in the next release was refused' >&2; exit 1; }
+jq '.reviewedExtensions.version=2' "$temporary/list-inputs.json" > "$temporary/bad-inputs.json"
+if node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/bad-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/bad.json" > /dev/null 2> "$temporary/bad.log"; then echo 'A lower list version passed' >&2; exit 1; fi
+grep -q 'is lower than 3 in 9.9.8' "$temporary/bad.log" || { cat "$temporary/bad.log" >&2; echo 'The lower list version was not named' >&2; exit 1; }
+jq --argjson entry "$(entry 0.2.4)" '.reviewedExtensions.entries=[$entry]' "$temporary/list-inputs.json" > "$temporary/bad-inputs.json"
+if node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/bad-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/bad.json" >/dev/null 2>&1; then echo 'Other bytes under the same list version passed' >&2; exit 1; fi
+jq --argjson entry "$(entry 0.2.4)" '.reviewedExtensions.version=4 | .reviewedExtensions.entries+=[$entry]' "$temporary/list-inputs.json" > "$temporary/next-inputs.json"
+node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/next-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/next.json" >/dev/null || { echo 'A higher list version was refused' >&2; exit 1; }
+git -C "$root" rm -q releases/9.9.8.json && git -C "$root" -c user.name='Synthetic Test' -c user.email=test@example.com commit -qm 'Drop synthetic list release'
 # Ardent Project Studio is offered when the inputs name its image, and no profile selects it.
 jq '.products.ardentstudio={image:"ghcr.io/example/ardent-studio:0.1.0",version:"0.1.0",platforms:["linux/amd64","linux/arm64"]}' "$temporary/inputs.json" > "$temporary/studio-inputs.json"
 jq --arg digest "$(digest 7)" '.ardentstudio=("ghcr.io/example/ardent-studio@"+$digest)' "$temporary/pinned.json" > "$temporary/studio-pinned.json"

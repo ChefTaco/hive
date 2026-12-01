@@ -54,7 +54,15 @@ if [[ "$1" == --input-type=module ]]; then cat >/dev/null; [[ ! -f "'"$temporary
 if [[ "$1" == --version ]]; then [[ -f "'"$temporary"'/node-version" ]] || exit 127; cat "'"$temporary"'/node-version"; exit; fi
 case "$2" in
   --help) echo "Usage:"; [[ ! -f "'"$temporary"'/agent-node-credentials" ]] || printf "  magnus-agent enroll --token <token>\n  magnus-agent identity show [--json]\n"
-    [[ ! -f "'"$temporary"'/agent-token-file" ]] || printf "  magnus-agent enroll --token-file <path|->\n";;
+    [[ ! -f "'"$temporary"'/agent-token-file" ]] || printf "  magnus-agent enroll --token-file <path|->\n"
+    [[ ! -f "'"$temporary"'/agent-reviewed" ]] || printf "  magnus-agent reviewed-extensions install --file <path> --signature <path> [--allow-rollback]\n";;
+  reviewed-extensions) [[ "$3 $4 $6" == "install --file --signature" ]] || exit 2
+    printf "%s\n" "${HIVE_TEST_AS:-root}" > "'"$temporary"'/list-context"
+    [[ "${HIVE_TEST_AS:-root}" == root ]] || { echo "magnus-agent: reviewed-extensions install must run as root" >&2; exit 1; }
+    cp "$5" "'"$temporary"'/received-list"; cp "$7" "'"$temporary"'/received-list.sig"
+    [[ ! -f "'"$temporary"'/agent-refuses" ]] || { echo "magnus-agent: reviewed-extension list 5 is lower than the installed 6; pass --allow-rollback to install it" >&2; exit 1; }
+    /usr/bin/openssl pkeyutl -verify -pubin -inkey "'"$temporary"'/agent.pub" -rawin -in "$5" -sigfile "$7" >/dev/null 2>&1 || { echo "magnus-agent: the reviewed-extension list signature does not verify with the pinned publisher key" >&2; exit 1; }
+    echo "Installed reviewed-extension list.";;
   enroll) [[ "$3 $4" == "--token-file -" ]] || exit 2; token=$(cat); printf "%s" "$token" > "'"$temporary"'/received-token"; printf "%s %s\n" "$(id -u)" "$AGENT_INSTALL_DIR" > "'"$temporary"'/enroll-context"
     [[ "$token" =~ ^mne_[A-Za-z0-9_-]{43}$ ]] || exit 2
     mkdir -p "$AGENT_INSTALL_DIR/identity"; printf "fixture key\n" > "$AGENT_INSTALL_DIR/identity/node.key"; chmod 600 "$AGENT_INSTALL_DIR/identity/node.key"
@@ -516,6 +524,94 @@ if HIVE_MAGNUS_AGENT_ROOT=$agent HIVE_AGENT_TARGET=fleet controller install; the
 no_token "$log" "$temporary/controller.log" "$temporary/controller-tmp"
 cp "$temporary/release-2.json" "$temporary/release.json"
 
+# The signed reviewed-extension list (a throwaway key, never the real one): the controller verifies
+# it against the manifest pin and the publisher key, the host checks it arrived intact and hands it
+# to the agent's own reviewed-extensions install; an agent without that command is skipped.
+host magnus-agent-remove "$(jq -nc --arg root "$agent" '{root:$root}')" >/dev/null 2>&1 || true
+rm -f "$temporary/received-list" "$temporary/received-list.sig"
+openssl genpkey -algorithm ED25519 -out "$temporary/list.key" 2>/dev/null; openssl pkey -in "$temporary/list.key" -pubout -out "$temporary/list.pub"
+openssl genpkey -algorithm ED25519 -out "$temporary/other.key" 2>/dev/null
+# The publisher key the agent pins: the same throwaway key, until a test replaces it.
+cp "$temporary/list.pub" "$temporary/agent.pub"
+# runuser switches to the service account; the fixture node sees which account it runs as.
+printf '#!/usr/bin/env bash\nprintf "runuser %%s\\n" "$*" >> "%s"\nuser=$2; shift 3; exec env HIVE_TEST_AS="$user" "$@"\n' "$log" > "$bin/runuser"; chmod +x "$bin/runuser"
+list=$temporary/release.reviewed-extensions.json
+write_list() { # VERSION
+  jq -n --argjson version "$1" '{schema:1,version:$version,issued:"2026-12-01T00:00:00Z",entries:[{name:"@hivemagnus/lucent",version:"0.2.3",core:"3.8.3",integrity:("sha512-"+("L"*86)+"=="),packageTreeSha256:("ab"*32)}]}' > "$list"
+  openssl pkeyutl -sign -inkey "$temporary/list.key" -rawin -in "$list" -out "$list.sig"
+  jq --argjson version "$1" --arg sha "$(sha256sum "$list" | cut -d' ' -f1)" '.components.magnus.reviewedExtensions={version:$version,sha256:$sha}' "$temporary/release-2.json" > "$temporary/release.json"
+}
+write_list 5
+listed() { HIVE_TRUST_KEY=$temporary/list.pub HIVE_MAGNUS_AGENT_ROOT=$agent HIVE_AGENT_TARGET=fleet controller "$@"; }
+# An agent without the command: installed as before, the list skipped with a note.
+listed install || { cat "$temporary/controller.log" >&2; fail 'An install with a pinned list on an older agent failed'; }
+/usr/bin/grep -q 'has no reviewed-extensions install command, so the signed reviewed-extension list 5 of this release was not installed' "$temporary/controller.log" || { cat "$temporary/controller.log" >&2; fail 'The older agent was not skipped with a note'; }
+[[ ! -e "$temporary/received-list" ]] || fail 'An agent without the command was given the list'
+# An agent with the command: the exact signed bytes reach it, with its signature.
+touch "$temporary/agent-reviewed"
+listed install || { cat "$temporary/controller.log" >&2; fail 'An install with a pinned list failed'; }
+cmp -s "$temporary/received-list" "$list" && cmp -s "$temporary/received-list.sig" "$list.sig" || fail 'The agent did not receive the exact signed list'
+/usr/bin/grep -q 'Signed reviewed-extension list 5 on fleet: installed; the agent verified its signature' "$temporary/controller.log" || { cat "$temporary/controller.log" >&2; fail 'The installed list was not reported'; }
+/usr/bin/grep -q 'reviewed-extensions install --file .* --signature ' "$log" || fail 'The agent command was not used'
+# reviewed-extensions alone, on a current agent, for a newer list.
+write_list 6; rm -f "$temporary/received-list"
+listed reviewed-extensions || { cat "$temporary/controller.log" >&2; fail 'reviewed-extensions failed'; }
+cmp -s "$temporary/received-list" "$list" || fail 'reviewed-extensions did not deliver the newer list'
+# The agent's service runs as a non-root account: the list install still runs as root (the agent
+# command needs it), and the service account is not used for it.
+printf 'User=hive-agent\n' >> "$MAGNUS_AGENT_UNIT"; rm -f "$temporary/received-list" "$temporary/list-context"; : > "$log"
+listed reviewed-extensions || { cat "$temporary/controller.log" >&2; fail 'The list was not installed for a non-root agent service'; }
+[[ $(cat "$temporary/list-context") == root ]] && cmp -s "$temporary/received-list" "$list" || fail 'The list install did not run as root for a non-root agent service'
+! /usr/bin/grep -q '^runuser .*reviewed-extensions' "$log" || fail 'The list install ran as the service account'
+listed install || { cat "$temporary/controller.log" >&2; fail 'An install with a non-root agent service failed its list'; }
+[[ $(cat "$temporary/list-context") == root ]] && /usr/bin/grep -q '^User=hive-agent$' "$MAGNUS_AGENT_UNIT" || fail 'The non-root install changed the list account or the service account'
+# A genuine refusal by the agent (its pinned key does not verify the list, or a lower version):
+# both commands fail clearly, after the agent itself is settled, and the agent keeps its pins.
+openssl pkey -in "$temporary/other.key" -pubout -out "$temporary/agent.pub"
+if listed reviewed-extensions; then fail 'reviewed-extensions accepted a refused list'; fi
+/usr/bin/grep -q 'Error: the Magnus agent on fleet refused the signed reviewed-extension list 6 and keeps the reviewed pins it had.*does not verify with the pinned publisher key' "$temporary/controller.log" || { cat "$temporary/controller.log" >&2; fail 'The refused list was not reported'; }
+if listed install; then fail 'install succeeded although the agent refused the list'; fi
+/usr/bin/grep -q 'Magnus accepted the heartbeat' "$temporary/controller.log" && /usr/bin/grep -q 'is installed, but it refused the signed reviewed-extension list of release 9.9.9 and keeps its previous reviewed pins' "$temporary/controller.log" ||
+  { cat "$temporary/controller.log" >&2; fail 'The refused list was not the failing result of install'; }
+cp "$temporary/list.pub" "$temporary/agent.pub"; touch "$temporary/agent-refuses"
+if listed reviewed-extensions; then fail 'reviewed-extensions accepted a lower list version'; fi
+/usr/bin/grep -q 'lower than the installed' "$temporary/controller.log" || fail 'The lower version refusal was not passed on'
+rm -f "$temporary/agent-refuses"
+sed -i '/^User=hive-agent$/d' "$MAGNUS_AGENT_UNIT"
+# Nothing unverified leaves the controller: a changed list, a foreign or missing signature, or a
+# missing list stop the command before the host changes.
+for case in tampered foreign missing-signature missing-list; do
+  write_list 6; rm -f "$temporary/received-list"; : > "$log"
+  case $case in
+    tampered) jq '.entries[0].version="9.9.9"' "$list" > "$list.new" && mv "$list.new" "$list"; openssl pkeyutl -sign -inkey "$temporary/list.key" -rawin -in "$list" -out "$list.sig";;
+    foreign) openssl pkeyutl -sign -inkey "$temporary/other.key" -rawin -in "$list" -out "$list.sig";;
+    missing-signature) rm "$list.sig";;
+    missing-list) rm "$list";;
+  esac
+  for command in install reviewed-extensions; do
+    if listed "$command"; then fail "$command accepted a $case list"; fi
+    /usr/bin/grep -q 'nothing was changed' "$temporary/controller.log" || { cat "$temporary/controller.log" >&2; fail "The $case refusal is unclear"; }
+  done
+  [[ ! -e "$temporary/received-list" ]] && ! /usr/bin/grep -q 'magnus-agent-install\|reviewed-extensions install' "$log" || fail "A $case list reached the host"
+done
+# The host refuses a list that changed in transit.
+write_list 6; rm -f "$temporary/received-list"
+reviewed=$(jq -nc --arg list "$(base64 -w0 "$list")" --arg signature "$(base64 -w0 "$list.sig")" '{version:6,sha256:("0"*64),list:$list,signature:$signature}')
+if host magnus-agent-reviewed-extensions "$(jq -nc --arg root "$agent" --argjson reviewed "$reviewed" '{root:$root,reviewedExtensions:$reviewed}')"; then fail 'The host accepted a list that changed in transit'; fi
+/usr/bin/grep -q 'changed in transit; nothing was installed' "$temporary/err" && [[ ! -e "$temporary/received-list" ]] || fail 'The transit check is unclear'
+# A release without a list (3.20.x and earlier) changes nothing here.
+cp "$temporary/release-2.json" "$temporary/release.json"; : > "$log"
+listed reviewed-extensions || { cat "$temporary/controller.log" >&2; fail 'reviewed-extensions failed without a pinned list'; }
+/usr/bin/grep -q 'pins no signed reviewed-extension list' "$temporary/controller.log" && ! /usr/bin/grep -q 'reviewed-extensions install' "$log" || fail 'A release without a list installed one'
+listed install || { cat "$temporary/controller.log" >&2; fail 'An install without a list failed'; }
+! /usr/bin/grep -q 'reviewed-extension' "$temporary/controller.log" || fail 'An install without a list mentioned one'
+# Without an installed agent, the list is not installed anywhere.
+write_list 6; host magnus-agent-remove "$(jq -nc --arg root "$agent" '{root:$root}')" >/dev/null 2>&1 || true; : > "$log"
+if listed reviewed-extensions; then fail 'reviewed-extensions passed without an agent'; fi
+/usr/bin/grep -q 'No Magnus agent is installed here' "$temporary/controller.log" && ! /usr/bin/grep -q 'reviewed-extensions install' "$log" || { cat "$temporary/controller.log" >&2; fail 'The missing agent was not named'; }
+cp "$temporary/release-2.json" "$temporary/release.json"
+rm -f "$temporary/agent-reviewed" "$list" "$list.sig"
+
 # The checklist item settles only for the Magnus host's agent at the pinned version.
 (
   source "$ROOT/scripts/suite/controller.sh"; source "$ROOT/scripts/suite/setup-checklist.sh"; source "$ROOT/scripts/suite/magnus-agent.sh"
@@ -535,4 +631,4 @@ cp "$temporary/release-2.json" "$temporary/release.json"
   hive_checklist_recorded() { printf '%s\n' '[{"id":"magnus-agent-enrolled","status":"pending"}]'; }; hive_registry_write() { return 1; }
   HIVE_AGENT_HOST=control hive_magnus_agent_settle_checklist 3.2.1 3.2.1 2>/dev/null || fail 'A failed checklist write failed the install'
 ) || exit 1
-printf 'Passed: Magnus agent Node.js range and NodeSource key, pinned package integrity, root-only credentials never in arguments or output, idempotent repair and upgrade, removal with revocation, the web terminal approval kept out of the terminal, controller refusals, and one-time token enrollment of new agents (token never an argument or output, removed on failure and interrupt, no re-enrollment on rerun, legacy flow without node credentials); with Magnus 3.0.0 pinned, no fleet-wide secret written, the token required and read with --token-file -, existing secret lines kept.\n'
+printf 'Passed: Magnus agent Node.js range and NodeSource key, pinned package integrity, root-only credentials never in arguments or output, idempotent repair and upgrade, removal with revocation, the web terminal approval kept out of the terminal, controller refusals, and one-time token enrollment of new agents (token never an argument or output, removed on failure and interrupt, no re-enrollment on rerun, legacy flow without node credentials); with Magnus 3.0.0 pinned, no fleet-wide secret written, the token required and read with --token-file -, existing secret lines kept; the signed reviewed-extension list verified, copied byte for byte to the agent'"'"'s own install command, skipped on an older agent and never sent unverified.\n'

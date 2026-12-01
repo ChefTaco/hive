@@ -6,6 +6,18 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- Signed reviewed-extension lists. A suite release can pin a list of reviewed Ardent extensions
+  in `releases/X.Y.Z.reviewed-extensions.json`, with its own detached signature by the suite
+  publisher key. The signed manifest pins it at `components.magnus.reviewedExtensions`.
+  - `hive.sh magnus-agent install` and `post-upgrade` verify the list and hand it to the node
+    agent's `reviewed-extensions install`, run as root. An older agent is skipped with a note; a
+    list the agent refuses fails the command, and the node keeps its previous pins.
+  - The new `hive.sh magnus-agent reviewed-extensions` installs only the list.
+  - The GitHub release attaches the list and its signature for standalone Magnus nodes.
+  - Releases without a list behave as before.
+
 ## [3.20.2] - 2026-11-30
 
 Magnus 4.2.3 stages Ardent 3.8.3. Ardent 3.8.1 and 3.8.2 classified three Lucent 0.2 tables that
