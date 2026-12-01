@@ -1,0 +1,5 @@
+{
+  "$comment": "The prebuilt disposable sudo host image of scripts/suite/sudo-host.sh, pinned by digest for the recipe it was built from (scripts/ci-image/sudo-host-image.sh recipe). .github/workflows/ci-images.yml builds and publishes it and prints this pin. image null, or a recipe that differs from the current one, builds the image locally instead.",
+  "recipe": "ec052c2f7e6f4975aa41e2f1ca5c954fbb579790a889ecd1f0a1ff567de468ac",
+  "image": null
+}

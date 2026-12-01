@@ -37,30 +37,26 @@ docker_cli=$(readlink -f "$(command -v docker)")
 compose=$(docker info --format '{{range .ClientInfo.Plugins}}{{if eq .Name "compose"}}{{.Path}}{{end}}{{end}}' 2>/dev/null)
 [[ -x "$docker_cli" && -x "$compose" ]] || die 'The Docker client and its Compose plugin are required'
 
-dockerfile=$(cat <<'EOF'
-FROM node:24.22.3-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS node
-RUN node -e 'require("node:fs").writeFileSync("/node-roots.pem", require("node:tls").rootCertificates.join("\n") + "\n")'
-FROM ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
-COPY --from=node /usr/local/bin/node /usr/local/bin/node
-# Bootstrap HTTPS from the same immutable image already trusted for the Node binary.
-# Ubuntu's distribution signing keys and package signature checks remain unchanged.
-COPY --from=node /node-roots.pem /etc/ssl/certs/ca-certificates.crt
-RUN printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAPT::Update::Error-Mode "any";\n' > /etc/apt/apt.conf.d/99hive-ci-network \
-    && printf 'https://mirrors.kernel.org/ubuntu\tpriority:0\nhttps://archive.ubuntu.com/ubuntu\tpriority:1\nhttps://security.ubuntu.com/ubuntu\tpriority:2\n' > /etc/apt/hive-ci-mirrors.txt \
-    && printf 'https://mirrors.mit.edu/ubuntu-ports\tpriority:0\nhttps://ports.ubuntu.com/ubuntu-ports\tpriority:1\n' > /etc/apt/hive-ci-ports-mirrors.txt \
-    && sed -E -i 's#https?://(archive|security)\.ubuntu\.com/ubuntu/?#mirror+file:/etc/apt/hive-ci-mirrors.txt#g; s#https?://ports\.ubuntu\.com/ubuntu-ports/?#mirror+file:/etc/apt/hive-ci-ports-mirrors.txt#g' /etc/apt/sources.list.d/ubuntu.sources \
-    && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      openssh-server openssh-client sudo jq curl ca-certificates openssl sqlite3 git util-linux procps xz-utils python3 iproute2 diffutils findutils \
-    && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home --shell /bin/bash deploy \
-    && printf 'deploy ALL=(ALL:ALL) ALL\nDefaults:deploy timestamp_timeout=0\n' > /etc/sudoers.d/deploy && chmod 440 /etc/sudoers.d/deploy \
-    && sed -i '/secure_path/d' /etc/sudoers && mkdir -p /run/sshd
-EOF
-)
-image="hive-sudo-host:$(printf '%s' "$dockerfile" | sha256sum | cut -c1-16)"
-# Build output contains only public packages; credentials are generated after the image
-# exists. Keep diagnostics visible if repository access fails before the driver starts.
-docker image inspect "$image" >/dev/null 2>&1 || printf '%s\n' "$dockerfile" | docker build --progress=plain --tag "$image" - >/dev/null
+# The image: the prebuilt one pinned by digest for this recipe (scripts/ci-image/sudo-host.json),
+# otherwise built here from scripts/ci-image/sudo-host.Dockerfile with time-limited apt attempts.
+# Its output contains only public packages; credentials are generated after the image exists.
+recipe=$(bash "$root/scripts/ci-image/sudo-host-image.sh" recipe)
+image="hive-sudo-host:${recipe:0:16}"
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+  prebuilt=$(bash "$root/scripts/ci-image/sudo-host-image.sh" pinned)
+  if [[ -n "$prebuilt" ]] && timeout --kill-after=10 "${HIVE_SUDO_HOST_PULL_SECONDS:-300}" docker pull --quiet "$prebuilt" >/dev/null; then
+    docker tag "$prebuilt" "$image"
+  else
+    if [[ -n "$prebuilt" ]]; then printf 'sudo-host: the prebuilt image %s could not be pulled; building it here\n' "$prebuilt" >&2; fi
+    context=$(mktemp -d)
+    bash "$root/scripts/ci-image/sudo-host-image.sh" context "$context"
+    # Keep diagnostics visible if a package download fails; the whole build is bounded too.
+    build_status=0
+    timeout --kill-after=30 "${HIVE_SUDO_HOST_BUILD_SECONDS:-1200}" docker build --progress=plain --tag "$image" "$context" >/dev/null || build_status=$?
+    rm -rf -- "$context"
+    ((build_status == 0)) || die "The disposable host image could not be built (status $build_status)"
+  fi
+fi
 
 # --name lets a companion process reach the root side with docker exec, for files only root can read.
 [[ -n "$name" ]] || name="hive-sudo-host-$(od -An -N5 -tx1 /dev/urandom | tr -d ' \n')"
