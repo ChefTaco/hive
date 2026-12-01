@@ -15,9 +15,11 @@ RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -ldflags='-s -w' -o /out/caddy .
 FROM caddy:2.11.9-alpine@sha256:0bbb055bda6793c999bde78b1b5ce3e89f829fb031af2cf50056ea1246559fee
 # The rebuilt binary carries no privileged-port file capability, so it runs with ALL
 # capabilities dropped on unprivileged port 8443. curl is unused (the healthcheck uses
-# busybox wget); remove it and take patched Alpine packages.
+# busybox wget); remove it and take patched Alpine packages. OpenSSL 3.5.9-r2 fixes
+# CVE-2026-124709; the minimum versions fail the build if it is missing.
 COPY --from=caddy /out/caddy /usr/bin/caddy
-RUN apk del --no-cache curl && apk upgrade --no-cache && chown -R 1000:1000 /data /config
+RUN apk del --no-cache curl && apk upgrade --no-cache && apk add --no-cache 'libssl3>=3.5.9-r2' 'libcrypto3>=3.5.9-r2' \
+  && chown -R 1000:1000 /data /config
 USER 1000:1000
 ENV XDG_CONFIG_HOME=/data/config XDG_DATA_HOME=/data
 HEALTHCHECK --interval=15s --timeout=3s CMD wget -q -O /dev/null http://127.0.0.1:8081/ready

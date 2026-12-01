@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Security
+
+- `hive-ingress` 2.0.8 installs OpenSSL 3.5.9-r2 or later (`libssl3`, `libcrypto3`; the build takes
+  3.5.10-r0), which fixes CVE-2026-124709 in 3.5.9-r1. Caddy terminates TLS and QUIC in Go, so the
+  OpenSSL QUIC server the advisory concerns never ran in the ingress, but the image carried the
+  package. The build fails if the patched packages are missing.
+
 ### Added
 
 - Signed reviewed-extension lists. A suite release can pin a list of reviewed Ardent extensions
