@@ -115,8 +115,16 @@ release's bytes only from the controller source of that release's tag.
    with its justification and an `expired_at` date, after which the finding is reported again and
    must be re-reviewed. Keep the unfiltered reports and document every accepted scoped exception.
    After publication, the *Published image re-scan* workflow (`image-rescan.yml`) re-scans the
-   newest published release daily with a fresh Trivy database and opens or updates an issue when
+   newest published release daily with that day's Trivy database and opens or updates an issue when
    a HIGH or CRITICAL finding appears.
+   The scan script downloads the Trivy vulnerability database into its cache directory
+   (`TRIVY_CACHE_DIR`, default `~/.cache/hive-trivy`) at most once per UTC day. It downloads again
+   when the cached build is more than 24 hours old, because Trivy publishes a new database daily.
+   Every scan of both architectures reuses that database with `--skip-db-update`.
+   The script fails closed, scans nothing and says why when the database was downloaded more than
+   24 hours ago or built more than 48 hours ago (an upstream publication that is a day late).
+   In CI, the release job and the daily re-scan share the database through an Actions cache keyed
+   by the UTC date.
 6. **Commit and tag.** Commit the manifest, the signature and any documentation, and let CI pass
    on `main`. The documentation includes a row for the release in `deployment/upgrade-matrix.json`
    (whether it needs `--allow-migrations`, from which releases, and its UPGRADING anchor), then

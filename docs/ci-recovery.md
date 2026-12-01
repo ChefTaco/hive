@@ -67,6 +67,33 @@ Do not lower the full corpus, loosen pause/consistency assertions, or remove eit
 improve reported time. The ordinary focused suite still verifies independent archive contents,
 SQLite integrity, immutable blob bytes, store write order, Redis expiry and retained archives.
 
+## The disposable host image and package downloads
+
+The recovery job and the developer rehearsals run in a disposable root host, built from
+`scripts/ci-image/sudo-host.Dockerfile` (`scripts/suite/sudo-host.sh`). The
+[CI images workflow](../.github/workflows/ci-images.yml) builds it once per recipe (the Dockerfile
+and `scripts/ci-apt-install.sh`) and publishes it as `ghcr.io/cheftaco/hive-ci-sudo-host`.
+`scripts/ci-image/sudo-host.json` pins it by digest for that recipe, so routine runs pull it and
+run no apt at all. Pull requests that change the recipe build and smoke-test it without
+publishing. After such a change merges, the workflow publishes the image and prints the pin
+to commit. Until that pin names the current recipe, `sudo-host.sh` builds the image locally.
+`sudo-host.test.sh` requires the pin's `recipe` to be the current one (with `image: null`
+until it is published). The package must be public, because the recovery job pulls it
+without credentials. Otherwise every run falls back to the local build.
+
+The fallback build and the runner steps install packages with `scripts/ci-apt-install.sh`. It
+works as follows:
+
+- Each `apt-get update` and `install` attempt has a wall-clock limit (90 s and 240 s in the image
+  build; 180 s and 300 s on runners). APT's own timeouts only notice an idle connection, and a
+  mirror that stalls part-way through once held a release job for 25 minutes.
+- Before a retry, the mirror tried first moves to the end of its mirror list, so the next attempt
+  starts on another mirror.
+- It downloads nothing when every named package is already installed. Hosted runners ship `jq`,
+  `openssl`, `sqlite3` and `util-linux`.
+- The whole fallback image build is also bounded (`HIVE_SUDO_HOST_BUILD_SECONDS`, default
+  1200 s), and a prebuilt pull is bounded by `HIVE_SUDO_HOST_PULL_SECONDS` (default 300 s).
+
 ## Measuring changes
 
 Use comparable `ubuntu-24.04` runners, Node 24.22.3 and seed scale 1 for before/after claims.

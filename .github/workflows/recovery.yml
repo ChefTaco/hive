@@ -59,7 +59,9 @@ jobs:
         if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.baseline) }}
         env:
           RECOVERY_REPORT: ${{ runner.temp }}/recovery-report.json
-        run: node scripts/recovery-summary.mjs "$RECOVERY_REPORT" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          # A run cancelled before the driver started has no report; the job has failed already.
+          if [[ -f "$RECOVERY_REPORT" ]]; then node scripts/recovery-summary.mjs "$RECOVERY_REPORT" >> "$GITHUB_STEP_SUMMARY"; else echo 'No recovery report was written.' >> "$GITHUB_STEP_SUMMARY"; fi
       - name: Sanitized recovery timing evidence
         if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.baseline) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

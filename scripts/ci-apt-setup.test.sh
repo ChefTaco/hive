@@ -81,7 +81,12 @@ if run >/dev/null 2>&1; then fail 'A mirror symlink was accepted'; fi
 rm "$mirrors" "$config"; ln -s "$temporary/outside" "$config"
 if run >/dev/null 2>&1; then fail 'A configuration symlink was accepted'; fi
 if HIVE_CI_APT_ROOT=/ GITHUB_ACTIONS=false bash "$root/scripts/ci-apt-setup.sh" >/dev/null 2>&1; then fail 'System configuration was changed outside CI'; fi
-install() { HIVE_CI_APT_GET="$temporary/apt-get" HIVE_CI_APT_UPDATE_SECONDS=2 HIVE_CI_APT_INSTALL_SECONDS=2 bash "$root/scripts/ci-apt-install.sh" "$@"; }
+# Nothing is installed unless a test lists it in $temporary/installed; mirror lists are fixtures.
+printf '#!/usr/bin/env bash\ngrep -qxF "${@: -1}" "%s/installed" 2>/dev/null && printf "ii " || exit 1\n' "$temporary" > "$temporary/dpkg-query"
+chmod 700 "$temporary/dpkg-query"
+printf 'https://mirrors.kernel.org/ubuntu\tpriority:0\nhttps://archive.ubuntu.com/ubuntu\tpriority:1\nhttps://security.ubuntu.com/ubuntu\tpriority:2\n' > "$temporary/mirror-list"
+install() { HIVE_CI_APT_GET="$temporary/apt-get" HIVE_CI_DPKG_QUERY="$temporary/dpkg-query" HIVE_CI_APT_MIRROR_LISTS="$temporary/mirror-list $temporary/no-such-list" \
+  HIVE_CI_APT_UPDATE_SECONDS=2 HIVE_CI_APT_INSTALL_SECONDS=2 bash "$root/scripts/ci-apt-install.sh" "$@"; }
 cat > "$temporary/apt-get" <<'STUB'
 #!/usr/bin/env bash
 log="$(dirname "$0")/apt-calls"
@@ -96,10 +101,23 @@ install ripgrep redis-server 2>"$temporary/install-errors" || fail 'A stalled fi
 (( SECONDS - started < 20 )) || fail 'A stalled apt-get was not cut off'
 [[ $(cat "$temporary/apt-calls") == $'update\nupdate\ninstall -y ripgrep redis-server' ]] || fail 'Unexpected apt-get calls'
 grep -qF 'attempt 1 of 3 failed or exceeded its time limit' "$temporary/install-errors" || fail 'The cut-off attempt was not reported'
+# The retry starts on another mirror: the stalled first choice moved behind the others.
+[[ $(cat "$temporary/mirror-list") == $'https://mirrors.kernel.org/ubuntu\tpriority:3\nhttps://archive.ubuntu.com/ubuntu\tpriority:1\nhttps://security.ubuntu.com/ubuntu\tpriority:2' ]] || fail 'The mirror list was not rotated after a stalled attempt'
+grep -qF 'now tries https://archive.ubuntu.com/ubuntu first' "$temporary/install-errors" || fail 'The mirror rotation was not reported'
+# Installed packages are not downloaded again; only the missing ones are installed.
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$(dirname "$0")/apt-calls"\n' > "$temporary/apt-get"
+: > "$temporary/apt-calls"; printf 'ripgrep\nredis-server\n' > "$temporary/installed"
+install ripgrep redis-server > "$temporary/install-output" || fail 'Installed packages failed'
+[[ ! -s "$temporary/apt-calls" ]] || fail 'apt-get ran although every package was installed'
+grep -qF 'already installed, nothing downloaded' "$temporary/install-output" || fail 'The skipped installation was not reported'
+install ripgrep jq > /dev/null || fail 'A partly installed list failed'
+[[ $(cat "$temporary/apt-calls") == $'update\ninstall -y jq' ]] || fail 'Installed packages were requested again'
+rm "$temporary/installed"
 printf '#!/usr/bin/env bash\nexit 100\n' > "$temporary/apt-get"
 if install jq 2>"$temporary/install-errors"; then fail 'Repeated apt-get failures were accepted'; fi
 grep -qF 'failed after 3 attempts' "$temporary/install-errors" || fail 'The final failure was not reported'
 if install 'jq;rm' >/dev/null 2>&1; then fail 'An invalid package name was accepted'; fi
 if install >/dev/null 2>&1; then fail 'An empty package list was accepted'; fi
 if GITHUB_ACTIONS=false bash "$root/scripts/ci-apt-install.sh" jq >/dev/null 2>&1; then fail 'Packages were installed outside CI'; fi
-printf 'Passed: bounded authenticated APT setup read after the runner settings, time-limited retried installs, independent Ubuntu mirror fallback, custom-source and signing-key preservation, repeatability and symlink refusal.\n'
+if GITHUB_ACTIONS=false HIVE_CI_APT_DISPOSABLE=elsewhere bash "$root/scripts/ci-apt-install.sh" jq >/dev/null 2>&1; then fail 'Packages were installed outside CI or the image build'; fi
+printf 'Passed: bounded authenticated APT setup read after the runner settings, time-limited retried installs that rotate mirrors and skip installed packages, independent Ubuntu mirror fallback, custom-source and signing-key preservation, repeatability and symlink refusal.\n'
