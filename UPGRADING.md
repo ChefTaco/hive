@@ -32,6 +32,12 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Suite 3.21.1: fresh agent-dependency report
+
+Upgrade from 3.21.0 (or earlier, as for 3.21.0). Only the controller changes: every product image
+and the Magnus host agent are those of 3.21.0, and no database migration is required. `doctor`
+and `ardent setup` ask Magnus for a fresh agent-dependency report.
+
 ## Suite 3.21.0: Lucent 0.3.0 and guided-setup fixes
 
 Upgrade from 3.20.2 (or earlier, as for 3.20.2). No database migration is required. The Oathweave,
