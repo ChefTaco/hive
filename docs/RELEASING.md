@@ -115,7 +115,15 @@ release's bytes only from the controller source of that release's tag.
    (whether it needs `--allow-migrations`, from which releases, and its UPGRADING anchor), then
    `node scripts/release/upgrade-matrix.mjs --write` to regenerate the table in
    `deployment/QUICKSTART.md`; `npm run check:release-docs` fails without the row or with a stale
-   table. Then push the tag `vX.Y.Z` on that commit of `main`; the workflow refuses a tag whose
+   table.
+   Controller, script and workflow changes can merge first in their own pull requests.
+   A pull request that only adds the new `releases/X.Y.Z.*` files and changes `CHANGELOG.md`,
+   `UPGRADING.md`, the README and deployment guides, `docs/**/*.md` and
+   `deployment/upgrade-matrix.json` is a *release pull request*: CI runs every source test,
+   `check:release-docs` and `scripts/release/check-suite-release.sh X.Y.Z` for each new release,
+   but not the recovery corpus, which the tag workflow runs anyway before it publishes the release
+   (see [docs/ci-recovery.md](ci-recovery.md#coverage-selection)). Anything else in it runs the
+   whole CI. Then push the tag `vX.Y.Z` on that commit of `main`; the workflow refuses a tag whose
    commit is not on `main`, and a release without notes under `## [X.Y.Z]` in `CHANGELOG.md`. The *Suite release* workflow checks the tagged tree again
    and checks every pinned digest against the published tag named in the inputs file. Then it publishes the GitHub
    release with the manifest, the signature and the publisher key attached. Its last job runs the

@@ -17,6 +17,8 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       full: ${{ steps.scope.outputs.full }}
+      recovery: ${{ steps.scope.outputs.recovery }}
+      releases: ${{ steps.scope.outputs.releases }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,13 +31,17 @@ jobs:
 
   recovery:
     needs: recovery-scope
-    # A failed/missing classifier must run the full suite and still leave CI failed.
-    if: ${{ !cancelled() }}
+    # A failed/missing classifier must run the full suite and still leave CI failed. A suite release
+    # pull request (new signed release files, the upgrade matrix and prose only) runs none: the tag
+    # workflow runs the full corpus and the upgrade round trips before it publishes the release.
+    if: ${{ !cancelled() && needs.recovery-scope.outputs.recovery != 'none' }}
     uses: ./.github/workflows/recovery.yml
     with:
       full: ${{ needs.recovery-scope.outputs.full != 'false' }}
 
   verify:
+    needs: recovery-scope
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -88,6 +94,18 @@ jobs:
       - name: Repository, release document, Registry and suite controller tests
         run: npm run test
 
+      # The signed releases this pull request adds, checked as an installer sees them with this
+      # controller (signature, reproducible bytes, hive.sh plan); the tag workflow adds --registry.
+      - name: New signed releases
+        if: matrix.node == '24.22.3' && needs.recovery-scope.outputs.releases != ''
+        env:
+          RELEASES: ${{ needs.recovery-scope.outputs.releases }}
+        run: |
+          for version in $RELEASES; do
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Unexpected release version $version"; exit 1; }
+            bash scripts/release/check-suite-release.sh "$version"
+          done
+
       - name: Ingress upstream keep-alive regression
         run: npm run test:suite:ingress-keepalive
 
@@ -99,3 +117,22 @@ jobs:
           export HIVE_INGRESS_TEST_IMAGE=$(jq -r .components.ingress.image "releases/$latest")
           export HIVEXUI_TEST_IMAGE=$(jq -r .components.hivexui.image "releases/$latest")
           npm run test:suite:ingress
+
+  # One stable check for branch protection: it passes only when every job that had to run passed.
+  # A skipped recovery counts only when the classifier selected none (a suite release pull request).
+  result:
+    name: Hive CI result
+    needs: [recovery-scope, recovery, verify]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every selected job
+        env:
+          SCOPE: ${{ needs.recovery-scope.result }}
+          RECOVERY_SCOPE: ${{ needs.recovery-scope.outputs.recovery }}
+          RECOVERY: ${{ needs.recovery.result }}
+          VERIFY: ${{ needs.verify.result }}
+        run: |
+          echo "classifier=$SCOPE recovery-scope=${RECOVERY_SCOPE:-unknown} recovery=$RECOVERY verify=$VERIFY"
+          [[ "$SCOPE" == success && "$VERIFY" == success ]] || exit 1
+          [[ "$RECOVERY" == success || ( "$RECOVERY" == skipped && "$RECOVERY_SCOPE" == none ) ]] || exit 1

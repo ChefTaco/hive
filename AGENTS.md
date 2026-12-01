@@ -148,8 +148,11 @@ touches.
   `scripts/suite/controller.sh`) changes the controller digest; the published manifests stay
   verifiable only from their own tags.
 - The recovery CI job uses the small corpus only for pull requests that change nothing but prose
-  (root Markdown, `docs/**/*.md`, `deployment/*.md`); any other change runs the full corpus and
-  takes longer.
+  (root Markdown, `docs/**/*.md`, `deployment/*.md`), and does not run for suite release pull
+  requests that only add signed `releases/X.Y.Z.*` files with prose and `deployment/upgrade-matrix.json`
+  (the tag workflow runs it); any other change runs the full corpus and takes longer.
+- `scripts/test-suite.json` entries with `"seconds"` start first, longest first. Give a new test
+  that takes over a minute on CI its typical duration there.
 - `npm run test:suite` runs the commands listed in `scripts/test-suite.json` in parallel
   (`HIVE_TEST_JOBS`, default 4) and lists every failure at the end. Add a new controller test
   there; `node scripts/run-tests.mjs suite NAME` runs the matching entries only.
