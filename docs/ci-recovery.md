@@ -22,15 +22,26 @@ Cleanup is measured separately. A controller failure still fails the job.
   guides `deployment/*.md`; see `scripts/ci-recovery-scope.mjs`) use seed scale **0.02**. They execute the same ownership, consistency,
   failure/retry, rehearsal and **both restore** cases, with less generated data. They do not replace
   the installation-sized pause/performance proof.
-- Installer/controller, datastore, schema, shared contracts, dependency/lock, workflow, release,
-  unknown, deleted, renamed or special-mode changes require the full corpus. Missing or divergent
+- Suite release pull requests run no recovery at all: pull requests that add new signed release
+  files (`releases/X.Y.Z.json`, `.json.sig`, `.inputs.json`, and the signed reviewed-extension list
+  and its signature) together with at least one new manifest, and otherwise change only the
+  prose above and `deployment/upgrade-matrix.json`. Their `verify` jobs still run every source
+  test, `check:release-docs` and `scripts/release/check-suite-release.sh` (without `--registry`)
+  for each new release. The tag workflow still runs the full corpus before it publishes the
+  release, as for every release, so skipping it on the release pull request is the only coverage
+  change. The release upgrade round trips are not affected: they never ran on pull requests, and
+  they run after publication (see [RELEASING.md](RELEASING.md#steps)).
+- Installer/controller, datastore, schema, shared contracts, dependency/lock, workflow, changed
+  (not added) release files, unknown, deleted, renamed or special-mode changes require the full corpus. Missing or divergent
   history, malformed changes, absent classifier output and classifier failure also select full.
   A failed classifier leaves CI failed even if fallback recovery succeeds.
 - The tag publication job depends on successful full recovery. The reusable workflow defaults to
   full; manual focused runs must explicitly opt out.
 
 The ordinary gates in `hive-ci.yml` (source tests on Node 24 and 26, and the ingress round trips)
-run either way. The focused corpus changes only this recovery acceptance.
+run either way. The focused corpus changes only this recovery acceptance. The `Hive CI result` job
+is the single stable check for branch protection: it passes only when the classifier and both
+`verify` jobs passed, and recovery passed or was not selected for a release pull request.
 
 ## Efficiency and boundaries
 
