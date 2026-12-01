@@ -496,7 +496,7 @@ install_reviewed_extensions() {
   jq -e '.reviewedExtensions|type=="object"' <<< "$request" >/dev/null || return 0
   version=$(jq -er '.reviewedExtensions|select((.version|type=="number") and (.sha256|test("^[a-f0-9]{64}$")) and (.list|type=="string") and (.signature|type=="string"))|.version' <<< "$request") ||
     die 'Invalid reviewed-extension list request'
-  [[ -f "$(entry)" ]] || die 'No Magnus agent is installed here'
+  [[ -f "$(entry)" ]] || die 'No Magnus agent is installed here; hive.sh magnus-agent install installs it with the list'
   usage=$(node "$(entry)" --help 2>/dev/null) || usage=''
   if [[ "$usage" != *'reviewed-extensions install'* ]]; then
     reviewed_extensions_result=$(jq -nc --argjson version "$version" --arg agent "$(installed_version)" '{state:"skipped",version:$version,agentVersion:$agent}')

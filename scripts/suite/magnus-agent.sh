@@ -283,7 +283,6 @@ hive_magnus_agent() {
       local reviewed
       reviewed=$(hive_magnus_reviewed_extensions) || exit 1
       if [[ -z "$reviewed" ]]; then printf 'Release %s pins no signed reviewed-extension list; the agents keep the lists they have.\n' "$HIVE_VERSION"; return 0; fi
-      [[ -n $(jq -r '.installedVersion // empty' <<< "$preflight") ]] || hive_die "No Magnus agent is installed on $HIVE_AGENT_HOST; install it with ./hive.sh magnus-agent install, which also installs the list"
       result=$(hive_magnus_agent_action "$HIVE_AGENT_HOST" magnus-agent-reviewed-extensions \
         "$(jq -nc --argjson reviewed "$reviewed" --arg root "${HIVE_MAGNUS_AGENT_ROOT:-}" '{reviewedExtensions:$reviewed}+(if $root!="" then {root:$root} else {} end)')" true) ||
         hive_die "The signed reviewed-extension list was not installed on $HIVE_AGENT_HOST; see above"

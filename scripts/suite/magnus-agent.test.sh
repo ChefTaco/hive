@@ -581,12 +581,16 @@ if host magnus-agent-reviewed-extensions "$(jq -nc --arg root "$agent" --argjson
 /usr/bin/grep -q 'changed in transit; nothing was installed' "$temporary/err" && [[ ! -e "$temporary/received-list" ]] || fail 'The transit check is unclear'
 # A release without a list (3.20.x and earlier) changes nothing here.
 cp "$temporary/release-2.json" "$temporary/release.json"; : > "$log"
-listed reviewed-extensions || fail 'reviewed-extensions failed without a pinned list'
+listed reviewed-extensions || { cat "$temporary/controller.log" >&2; fail 'reviewed-extensions failed without a pinned list'; }
 /usr/bin/grep -q 'pins no signed reviewed-extension list' "$temporary/controller.log" && ! /usr/bin/grep -q 'reviewed-extensions install' "$log" || fail 'A release without a list installed one'
 listed install || { cat "$temporary/controller.log" >&2; fail 'An install without a list failed'; }
 ! /usr/bin/grep -q 'reviewed-extension' "$temporary/controller.log" || fail 'An install without a list mentioned one'
+# Without an installed agent, the list is not installed anywhere.
+write_list 6; host magnus-agent-remove "$(jq -nc --arg root "$agent" '{root:$root}')" >/dev/null 2>&1 || true; : > "$log"
+if listed reviewed-extensions; then fail 'reviewed-extensions passed without an agent'; fi
+/usr/bin/grep -q 'No Magnus agent is installed here' "$temporary/controller.log" && ! /usr/bin/grep -q 'reviewed-extensions install' "$log" || { cat "$temporary/controller.log" >&2; fail 'The missing agent was not named'; }
+cp "$temporary/release-2.json" "$temporary/release.json"
 rm -f "$temporary/agent-reviewed" "$list" "$list.sig"
-host magnus-agent-remove "$(jq -nc --arg root "$agent" '{root:$root}')" >/dev/null 2>&1 || true
 
 # The checklist item settles only for the Magnus host's agent at the pinned version.
 (
