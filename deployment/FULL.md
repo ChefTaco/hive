@@ -1502,6 +1502,49 @@ Setup that stopped before the profile was requested does not hold the profile na
   phase; a receipt at `creating` or later stays held.
 The `check` command performs a new real inference probe; it does not resume or replay a failed task.
 
+### Lucent (optional)
+
+Lucent is an optional Ardent extension that lets an agent observe and test its own behaviour:
+it records the agent's forecasts about its work and the outcomes, runs studies that compare the
+agent's baseline with strategies, and keeps a self-model of beliefs that only scored evidence
+moves. It never changes the agent's tools, grants or approvals. The Magnus host agent stages the
+reviewed Lucent release with Ardent (3.20.2: Lucent 0.2.2 with Ardent 3.8.3) and verifies its
+archive and installed files.
+
+`ardent setup` creates its `assistant` without Lucent. Lucent is chosen when an agent is created:
+
+1. In HiveXUI, open **Magnus > Ardent**, choose **New Agent** and pick the node and profile ID.
+2. On the **Model** step, give the model (an Emberpath alias, or a llama.cpp or other
+   OpenAI-compatible server by URL and model name) and select **Enable Lucent** under
+   **Cognition**. Deploy.
+3. The agent starts with Lucent **off**: it records nothing until you choose a mode. Open the agent
+   in Studio (**Open in Studio**) and its **Cognitive Lab** tab, then choose **Observe** (forecasts
+   and outcomes only), **Advise** or **Automatic within policy**. Changing the mode, running
+   studies and reviewing strategies need a Magnus ADMIN.
+4. Run **Calibration** first: it picks a task difficulty the model does not ace. Then run an
+   **evidence-selection study**. Both run as ordinary tasks on the agent and make extra model
+   calls.
+
+With a reasoning model served by llama.cpp, set `thinking: false` under `providers.llamacpp` in
+the profile YAML (the profile's **Configuration** tab in Magnus > Ardent; Ardent 3.8.2 or later),
+save the revision and restart the profile (Magnus > Ardent > Installations > Restart). Study calls
+then take seconds instead of most of a minute each.
+
+Strategies the agent writes for itself pass a safety screen before any experiment uses them; a
+strategy judged dangerous or uncertain, or one that could not be screened, waits in the Cognitive
+Lab's safety review queue for an operator. New Agent configures no screen model, so until you add
+one every such strategy shows **Screen: unavailable** and waits for review. To screen them
+automatically, name a model in the profile YAML, preferably a different one from the agent's
+(an OpenAI-compatible server; `api_key_env` is optional):
+
+```yaml
+plugins_config:
+  lucent:
+    screen: { base_url: 'https://screen.example.com/v1', model: screen-model }
+``` Approving one only lets that exact strategy enter
+experiments: a policy changes only when a study passes its gate. Native backups of a profile with
+Lucent 0.2 need Ardent 3.8.3 or later (suite 3.20.2).
+
 ### Agent dependencies
 
 `./hive.sh doctor` and `./hive.sh ardent status` list the agent dependencies Magnus resolved for

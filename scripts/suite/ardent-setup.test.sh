@@ -525,3 +525,21 @@ jq -e '.schema==1 and .mode=="plan" and .nodeId=="fixture-node" and .profile=="a
 ! grep -qF 'fixture-api-secret-never-transported' "$case_directory/docker.argv" "$case_directory/transport.result" "$case_directory/transport.payload.json" || fail 'Container-only API secret escaped its environment'
 printf 'Passed: real Ardent request transport preserves the bundled source and JSON, invokes the stdin CLI once, and keeps API credentials out of argv/output.\n'
 printf 'Passed: Ardent setup owns one retained operation, follows/resumes without replay, validates plans, preserves profiles and held work, and protects receipts/locks.\n'
+# The model question defaults to the endpoint's only advertised model, best effort.
+advertised() { # MODELS_JSON URL [CURL_STATUS]
+  TEST_MODELS=$1 TEST_CURL_STATUS=${3:-0} bash -c '
+    source "$0/scripts/suite/ardent-setup.sh"
+    curl() { printf "%s\n" "$*" >> "$TEST_CURL_LOG"; [[ $TEST_CURL_STATUS == 0 ]] || return "$TEST_CURL_STATUS"; printf "%s" "$TEST_MODELS"; }
+    hive_ardent_advertised_model "$1"' "$ROOT" "$2"
+}
+export TEST_CURL_LOG=$temporary/advertised.curl
+[[ $(advertised '{"data":[{"id":"example-model"}]}' https://models.example.com/v1/) == example-model ]] || fail 'The only advertised model was not offered'
+grep -qF -- '-- https://models.example.com/v1/models' "$TEST_CURL_LOG" || fail 'The model list was not read from BASE_URL/models'
+[[ -z $(advertised '{"data":[{"id":"one"},{"id":"two"}]}' https://models.example.com/v1) ]] || fail 'Several models must leave no default'
+[[ -z $(advertised '{"data":[{"id":"bad model; rm"}]}' https://models.example.com/v1) ]] || fail 'An unsafe model name was offered'
+[[ -z $(advertised 'not json' https://models.example.com/v1) ]] || fail 'An invalid answer must leave no default'
+[[ -z $(advertised '' https://models.example.com/v1 7) ]] || fail 'An unreachable endpoint must leave no default'
+: > "$TEST_CURL_LOG"
+[[ -z $(advertised '{"data":[{"id":"x"}]}' 'https://user:secret@models.example.com/v1') ]] || fail 'A URL with credentials was read'
+[[ ! -s "$TEST_CURL_LOG" ]] || fail 'A URL with credentials reached curl'
+printf 'Passed: Ardent setup offers the endpoint'"'"'s only advertised model as the default and ignores lists it cannot use.\n'

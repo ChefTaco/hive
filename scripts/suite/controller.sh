@@ -424,7 +424,7 @@ hive_configure() {
   [[ -t 0 ]] || hive_die 'Interactive setup requires a terminal; use --config FILE --non-interactive'
   hive_need openssl; hive_need sha256sum
   local resume control_ssh='' existing id directory origin profile output endpoint model credential engine protocol target bind port architecture selected mode certificate private_key username email
-  local default_port=443 tailnet_bind=''
+  local default_port=443 tailnet_bind='' default_bind=127.0.0.1
   local inference='[]' agents='[]' temporary config selected_json runtime version agent_id agent_profile agent_environment agent_service authorized
   local external_ca enrollment_endpoint enrollment_prefix enrollment_credential enrollment_ca provider_slug provider_aliases
   local product product_host product_origin product_bind product_certificate product_key product_inference trust_bundle ssh_config magnus_console
@@ -489,12 +489,18 @@ hive_configure() {
   # Mandatory in every selection, including a prepared custom one.
   selected_json=$(jq -nc --argjson selected "$selected_json" '$selected+["hive-registry"]|unique')
   jq -e --argjson selected "$selected_json" '.components as $components|all($selected[];$components[.]!=null)' "$HIVE_MANIFEST" >/dev/null || hive_die 'Unknown selected component'
-  printf 'The console listens on this address. The default, 127.0.0.1, accepts connections from this host only (for an SSH tunnel or a local reverse proxy); 0.0.0.0, or one of this host'"'"'s addresses, serves the network.\n'
+  default_bind=127.0.0.1
   if hive_setup_uses_tailscale "$origin" && tailnet_bind=$(tailscale ip -4 2>/dev/null) &&
       [[ "$tailnet_bind" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
-    printf 'Enter "tailscale" to bind to the tailnet address (%s).\n' "$tailnet_bind"
-  else tailnet_bind=''; fi
-  hive_prompt_valid bind 'HTTPS bind address' 127.0.0.1 "The bind address is an IPv4 address such as 127.0.0.1 or 0.0.0.0, :: or ::1${tailnet_bind:+, or tailscale}." hive_valid_bind_answer
+    # The origin is this host's tailnet name, which resolves to the tailnet address: listening
+    # only on loopback would leave the console unreachable at its own name.
+    default_bind=tailscale
+    printf 'The console listens on this address. The default, "tailscale", binds to the tailnet address (%s), where the console name points. 127.0.0.1 accepts connections from this host only (for an SSH tunnel or a local reverse proxy); 0.0.0.0, or one of this host'"'"'s addresses, serves the network.\n' "$tailnet_bind"
+  else
+    tailnet_bind=''
+    printf 'The console listens on this address. The default, 127.0.0.1, accepts connections from this host only (for an SSH tunnel or a local reverse proxy); 0.0.0.0, or one of this host'"'"'s addresses, serves the network.\n'
+  fi
+  hive_prompt_valid bind 'HTTPS bind address' "$default_bind" "The bind address is an IPv4 address such as 127.0.0.1 or 0.0.0.0, :: or ::1${tailnet_bind:+, or tailscale}." hive_valid_bind_answer
   if [[ "$bind" == tailscale && -n "$tailnet_bind" ]]; then bind=$tailnet_bind; fi
   if [[ "$origin" =~ ^https://[A-Za-z0-9.-]+:([1-9][0-9]{0,4})$ ]]; then default_port=${BASH_REMATCH[1]}; fi
   hive_prompt_valid port 'HTTPS listener port' "$default_port" 'The HTTPS listener port is a number from 1 to 65535.' hive_valid_port
@@ -557,12 +563,17 @@ hive_configure() {
     fi
     # Host agents reach Magnus on its own published port; a distributed Magnus has its endpoint.
     if [[ "$mode" == fresh ]] && jq -ne --argjson selected "$selected_json" '$selected|index("magnus")!=null' >/dev/null; then
-      printf 'Magnus host agents need to reach its agent API. Hive can publish it on its own port at %s, where only the agent routes and credentials pass.\n' "$bind"
-      hive_prompt agent_port 'Port for Magnus host agents, for example 4000 (blank for none)'
+      printf 'Magnus host agents need to reach its agent API. Hive can publish it on its own port at %s, where only the agent routes and credentials pass. Without this port no host, this one included, can join the Magnus fleet or run Ardent agents, and it cannot be added to this Magnus later.\n' "$bind"
+      if [[ ${HIVE_GUIDED_SETUP:-false} == true && ${HIVE_SETUP_LOCAL:-no} == yes ]]; then
+        hive_prompt agent_port 'Port for Magnus host agents ("none" for none)' 4000
+        [[ "$agent_port" != none ]] || agent_port=''
+      else
+        hive_prompt agent_port 'Port for Magnus host agents, for example 4000 (blank for none)'
+      fi
       [[ -z "$agent_port" || ( "$agent_port" =~ ^[0-9]{4,5}$ && "$agent_port" -ge 1024 && "$agent_port" -le 65535 && "$agent_port" != "$port" ) ]] || hive_die 'Choose a port from 1024 to 65535 other than the console port, or leave it blank'
     fi
   fi
-  printf 'Inference services remain external. Hive verifies their APIs and registers providers only with an explicit Emberpath credential reference.\n'
+  printf 'Inference services remain external. Hive verifies their APIs and registers providers only with an explicit Emberpath credential reference. A model server without HTTPS, such as llama.cpp on a private network, can still serve Ardent agents: give its URL when Ardent setup or New Agent asks, or add it later in Emberpath > Providers.\n'
   hive_prompt endpoint 'Existing external inference HTTPS endpoint (blank to skip)'
   if [[ -n "$endpoint" ]]; then
     hive_prompt engine 'External provider engine (openai/ollama/llamacpp)' openai

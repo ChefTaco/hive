@@ -17,6 +17,27 @@ All notable changes to this project are documented in this file. The format is b
   - The new `hive.sh magnus-agent reviewed-extensions` installs only the list.
   - The GitHub release attaches the list and its signature for standalone Magnus nodes.
   - Releases without a list behave as before.
+- Guided local setup ends with next steps:
+  - a reminder to log out and back in (or run `newgrp docker`) when setup added you to the
+    `docker` group, because the shell that started setup does not have the group;
+  - an offer to install the `hive` command, which runs the installed release's controller from
+    any directory;
+  - where to sign in;
+  - a pointer to the optional Lucent extension.
+
+### Changed
+
+- Guided setup defaults the console bind address to the tailnet address when the console name is
+  this host's Tailscale name. The loopback default left the console unreachable at its own name.
+- Guided setup suggests port 4000 for Magnus host agents and explains that without the port no
+  host can run Ardent agents and a running Magnus cannot get one later. Answer `none` to leave it
+  out. Saved and unattended configurations are unchanged.
+- `ardent setup` offers the model an endpoint advertises as the default answer when it lists
+  exactly one.
+- The inference question says that a model server without HTTPS can still serve Ardent agents
+  through Ardent setup or New Agent.
+- The deployment guides describe how to add Lucent to an agent (New Agent, the Cognitive Lab,
+  `thinking: false` for reasoning models): [Lucent](deployment/FULL.md#lucent-optional).
 
 ## [3.20.2] - 2026-11-30
 
