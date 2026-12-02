@@ -179,7 +179,7 @@ check_grants post-upgrade
 run "$new" doctor --release "$to"
 # A code-only rollback is refused across a storage format the older release cannot read; the way
 # back from such an upgrade is its pre-upgrade backup, so the round trip ends after the upgrade.
-crossing=$(bash "$ROOT/scripts/release/rollback-crossing.sh" "$old/releases/$from.json" "$new/releases/$to.json" | tr '\n' ' ')
+crossing=$(bash "$ROOT/scripts/release/rollback-crossing.sh" "$old/releases/$from.json" "$new/releases/$to.json" "$config" | tr '\n' ' ')
 if [[ "$rollback" == true && -n "$crossing" ]]; then
   step "rollback skipped: $from cannot read the storage format of ${crossing% } after $to"
   rollback=false

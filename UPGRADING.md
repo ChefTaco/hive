@@ -32,6 +32,13 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Studio 0.12.0 and later
+
+When Studio is installed, crossing from a suite with Studio 0.11.x or earlier to Studio 0.12.0 requires
+`--allow-migrations`. The controller rehearses migrations 13–17 on a restored copy before applying
+them to the stopped database. Retain the pre-upgrade backup, including Studio's blobs. Use it when
+rolling back across this boundary so the earlier Studio image can open its original schema.
+
 ## Suite 3.21.3: Magnus 4.3.3 and security rebuilds
 
 Upgrade from 3.21.1 (or earlier, as for 3.21.1). No database migration or environment change is

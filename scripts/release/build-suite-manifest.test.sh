@@ -192,6 +192,12 @@ diff <(jq 'del(.components.ardentstudio)' "$temporary/studio.json") <(jq . "$tem
 jq '.products["unreviewed-product"]=.products.ardentstudio' "$temporary/studio-inputs.json" > "$temporary/bad-inputs.json"
 jq '.["unreviewed-product"]=.ardentstudio' "$temporary/studio-pinned.json" > "$temporary/bad-pinned.json"
 if node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/bad-inputs.json" --pinned "$temporary/bad-pinned.json" --output "$temporary/bad.json" >/dev/null 2>&1; then echo 'An unknown product image passed' >&2; exit 1; fi
+# Crossing Studio schema 17 must rehearse a migration and roll back via the backup.
+jq '.products.ardentstudio |= (.version="0.12.0" | .image="ghcr.io/example/ardent-studio:0.12.0")' "$temporary/studio-inputs.json" > "$temporary/studio-upgrade-inputs.json"
+node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/studio-upgrade-inputs.json" --pinned "$temporary/studio-pinned.json" --output "$temporary/studio-upgrade.json" >/dev/null
+jq -e '.components.ardentstudio | .storageFormat=="ardentstudio-schema-17" and
+  .readableFormats==[.storageFormat] and .migration=={from:"ardentstudio-v1",command:["migrate","--backup-dir","/data/migration-backups"]}' "$temporary/studio-upgrade.json" >/dev/null
+[[ $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/studio.json" "$temporary/studio-upgrade.json") == ardentstudio ]] || { echo 'Studio rollback must restore the pre-migration data' >&2; exit 1; }
 # Explicit hardened datastore selection preserves historical defaults and declares each
 # collation transition. Test input failures before any network or host mutation.
 jq '.datastoreProfile="runtime-2026-11" | .version="3.2.1"' "$temporary/inputs.json" > "$temporary/runtime-inputs.json"

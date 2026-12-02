@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Require migration approval when upgrading an installation with Ardent Studio to schema 17 and require the pre-upgrade backup when rolling it back.
+
 ## [3.21.3] - 2026-12-02
 
 Magnus 4.3.3 (with the 4.3.2 resource-enrollment, scheduler-discovery and historical-mutation fixes)
