@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Security
+
+- `hive-redis` 8.2.10-4 installs OpenSSL 3.5.10-r0 (`libssl3`, `libcrypto3`), which fixes
+  CVE-2026-107494 in 3.5.9-r2. The new datastore profile `runtime-2026-11-pg1712-zstd-openssl3510`
+  selects it with the unchanged PostgreSQL and Qdrant images. Redis and its AOF and RDB formats are
+  unchanged, so there is no storage transition. The build fails if the patched packages are
+  missing.
+
 ## [3.21.2] - 2026-12-02
 
 Magnus 4.3.2. With no console participant
