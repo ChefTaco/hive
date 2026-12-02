@@ -75,6 +75,16 @@ export const DATASTORE_RELEASE_PROFILES = Object.freeze({
     postgres17: { image: 'ghcr.io/cheftaco/hive-postgres:17.12-3', version: '17.12' },
     postgres18: { image: 'ghcr.io/cheftaco/hive-postgres:18.7-3', version: '18.7' },
   }),
+  // OpenSSL 4.0.4-r0 (CVE-2026-107494, CVE-2026-124709) in the PostgreSQL and Qdrant images, with the
+  // Redis image of runtime-2026-11-pg1712-zstd-openssl3510. A library patch: the PostgreSQL major,
+  // collation receipt and storage format, and the Redis and Qdrant data formats, are unchanged, so an
+  // upgrade from it changes only the images.
+  'runtime-2026-12-openssl404': Object.freeze({
+    redis: { image: 'ghcr.io/cheftaco/hive-redis:8.2.10-4', version: '8.2.10' },
+    qdrant: { image: 'ghcr.io/cheftaco/hive-qdrant:1.18.3-4', version: '1.18.3' },
+    postgres17: { image: 'ghcr.io/cheftaco/hive-postgres:17.12-4', version: '17.12' },
+    postgres18: { image: 'ghcr.io/cheftaco/hive-postgres:18.7-4', version: '18.7' },
+  }),
 });
 // A superseded profile names the last suite release that may select it, so later releases
 // cannot carry a known-vulnerable datastore forward. Signed historical inputs still rebuild.
@@ -85,6 +95,7 @@ export const DATASTORE_PROFILE_LAST_RELEASE = Object.freeze({
   'runtime-2026-11-pg1712-xslt': '3.14.0',
   'runtime-2026-11-pg1712-zstd': '3.14.3',
   'runtime-2026-11-pg1712-zstd-openssl': '3.21.2',
+  'runtime-2026-11-pg1712-zstd-openssl3510': '3.21.2',
 });
 export function assertDatastoreProfileCurrent(version, profile) {
   const last = typeof profile === 'string' && Object.hasOwn(DATASTORE_PROFILE_LAST_RELEASE, profile) ? DATASTORE_PROFILE_LAST_RELEASE[profile] : undefined;

@@ -24,8 +24,8 @@
     },
     {
       "image": "hive-postgres",
-      "version": "17.12-3",
-      "upgradeFrom": "ghcr.io/cheftaco/hive-postgres:17.12-2@sha256:21a7f409c3304ae34b4d8fc38343656ab650d76ea5db2d932a4773373eaf1058",
+      "version": "17.12-4",
+      "upgradeFrom": "ghcr.io/cheftaco/hive-postgres:17.12-3@sha256:56a6bb93da0723df5b7a779366eeaa9e484d8242e4f6346fe9ab1f5348fa42c9",
       "context": "deployment/datastores",
       "file": "deployment/datastores/postgres.Dockerfile",
       "check": [
@@ -41,8 +41,8 @@
     },
     {
       "image": "hive-postgres",
-      "version": "18.7-3",
-      "upgradeFrom": "ghcr.io/cheftaco/hive-postgres:18.7-2@sha256:e52f7dd870240e2ab2c6be2f3bafbcba9b686ec05781c1d8f3f92388af56e30a",
+      "version": "18.7-4",
+      "upgradeFrom": "ghcr.io/cheftaco/hive-postgres:18.7-3@sha256:b9cef76c04355ccf09edd36dd5f4c93c1685490c63966e659f8ff36ec199f337",
       "context": "deployment/datastores",
       "file": "deployment/datastores/postgres.Dockerfile",
       "check": [
@@ -71,7 +71,7 @@
     },
     {
       "image": "hive-qdrant",
-      "version": "1.18.3-3",
+      "version": "1.18.3-4",
       "context": "deployment/datastores",
       "file": "deployment/datastores/qdrant.Dockerfile",
       "check": [
@@ -84,7 +84,7 @@
     },
     {
       "image": "hive-node-runtime",
-      "version": "26.13.1-1",
+      "version": "26.13.1-2",
       "context": "deployment/runtime",
       "file": "deployment/runtime/node.Dockerfile",
       "check": [

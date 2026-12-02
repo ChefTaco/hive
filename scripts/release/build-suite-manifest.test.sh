@@ -291,7 +291,18 @@ assert.equal(openssl3510['datastore:redis'].version, openssl['datastore:redis'].
 assert.deepEqual(openssl3510['datastore:qdrant'], openssl['datastore:qdrant']);
 assert.deepEqual(openssl3510['datastore:postgres17'], openssl['datastore:postgres17']);
 assert.deepEqual(openssl3510['datastore:postgres18'], openssl['datastore:postgres18']);
-current('9.9.9', 'runtime-2026-11-pg1712-zstd-openssl3510');
+current('3.21.2', 'runtime-2026-11-pg1712-zstd-openssl3510');
+assert.throws(() => current('3.21.3', 'runtime-2026-11-pg1712-zstd-openssl3510'), /superseded/);
+// OpenSSL 4.0.4 in the PostgreSQL and Qdrant images: new immutable tags of the same versions.
+const openssl404 = references('runtime-2026-12-openssl404');
+assert.deepEqual(openssl404['datastore:redis'], openssl3510['datastore:redis']);
+assert.equal(openssl404['datastore:qdrant'].image, 'ghcr.io/cheftaco/hive-qdrant:1.18.3-4');
+assert.equal(openssl404['datastore:qdrant'].version, openssl3510['datastore:qdrant'].version);
+assert.equal(openssl404['datastore:postgres17'].image, 'ghcr.io/cheftaco/hive-postgres:17.12-4');
+assert.equal(openssl404['datastore:postgres17'].version, openssl3510['datastore:postgres17'].version);
+assert.equal(openssl404['datastore:postgres18'].image, 'ghcr.io/cheftaco/hive-postgres:18.7-4');
+assert.equal(openssl404['datastore:postgres18'].version, openssl3510['datastore:postgres18'].version);
+current('9.9.9', 'runtime-2026-12-openssl404');
 NODE
 jq '.datastoreProfile="runtime-2026-11-xslt"' "$temporary/inputs.json" > "$temporary/xslt-inputs.json"
 jq '.datastoreProfile="runtime-2026-11-pg1712"' "$temporary/inputs.json" > "$temporary/minor-inputs.json"

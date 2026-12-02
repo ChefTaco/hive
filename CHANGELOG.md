@@ -8,6 +8,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Security
 
+- `hive-node-runtime` 26.13.1-2, `hive-postgres` 17.12-4 and 18.7-4 and `hive-qdrant` 1.18.3-4
+  require OpenSSL 4.0.4-r0 (`openssl-4.0`, `openssl-4.0-libssl`, `openssl-4.0-libcrypto`), which
+  fixes CVE-2026-107494 and CVE-2026-124709 in 4.0.3. The new datastore profile
+  `runtime-2026-12-openssl404` selects them with `hive-redis` 8.2.10-4. PostgreSQL, Redis and
+  Qdrant and their storage formats are unchanged, so there is no storage transition. The builds
+  fail if the patched packages are missing.
 - `hive-redis` 8.2.10-4 installs OpenSSL 3.5.10-r0 (`libssl3`, `libcrypto3`), which fixes
   CVE-2026-107494 in 3.5.9-r2. The new datastore profile `runtime-2026-11-pg1712-zstd-openssl3510`
   selects it with the unchanged PostgreSQL and Qdrant images. Redis and its AOF and RDB formats are
