@@ -269,6 +269,14 @@
       "flag": "no",
       "note": "Magnus 4.3.3 (resource enrollment without a console participant, scheduler discovery and historical-mutation fixes) and OpenSSL security rebuilds of every product and datastore image, with ChatterMost 0.12.3 (ws 8.23.0) and HiveXUI 0.20.1; no migration. 3.21.2 was tagged but never published.",
       "upgrading": "suite-3213-magnus-433-and-security-rebuilds"
+    },
+    {
+      "to": "3.22.0",
+      "from": "3.21.3",
+      "flag": "when",
+      "when": "Studio is installed and its data is on the earlier format",
+      "note": "Studio applies schema migrations 13–17. Retain the pre-upgrade backup for rollback. The new Magnus host agent stages Ardent 3.9.0.",
+      "upgrading": "suite-3220-reviewed-agent-workflows-and-studio-schema-17"
     }
   ]
 }
