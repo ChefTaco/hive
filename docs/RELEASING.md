@@ -366,3 +366,9 @@ Redis 8.2.10 with OpenSSL 3.5.9-r2 (`libssl3` and `libcrypto3`), which fixes CVE
 3.5.9-r0. Redis, its AOF and RDB formats and the PostgreSQL and Qdrant images are those of
 `runtime-2026-11-pg1712-zstd`, so an upgrade from it changes only the Redis image, with no storage
 transition. `runtime-2026-11-pg1712-zstd` remains selectable up to suite 3.14.3.
+
+Suite 3.21.3 and later select `runtime-2026-11-pg1712-zstd-openssl3510`: `hive-redis` 8.2.10-4, the
+same Redis 8.2.10 with OpenSSL 3.5.10-r0, which fixes CVE-2026-107494 in 3.5.9-r2. Redis, its AOF
+and RDB formats and the PostgreSQL and Qdrant images are those of
+`runtime-2026-11-pg1712-zstd-openssl`, so an upgrade from it changes only the Redis image, with no
+storage transition. `runtime-2026-11-pg1712-zstd-openssl` remains selectable up to suite 3.21.2.
