@@ -35,4 +35,9 @@ if crossing "$temporary/from.json" 2>/dev/null; then fail 'A missing manifest wa
 [[ -z $(crossing "$ROOT/releases/3.18.1.json" "$ROOT/releases/3.18.2.json") ]] || fail '3.18.2 from 3.18.1 should cross no format'
 [[ -z $(crossing "$ROOT/releases/3.18.2.json" "$ROOT/releases/3.19.1.json") ]] || fail '3.19.1 from 3.18.2 should cross no format'
 [[ -z $(crossing "$ROOT/releases/3.19.1.json" "$ROOT/releases/3.20.0.json") ]] || fail '3.20.0 from 3.19.1 should cross no format'
+# A format boundary in an optional product only applies to installations that selected it.
+printf '%s\n' '{"components":{"emberpath":{}}}' > "$temporary/selection.json"
+[[ -z $(crossing "$ROOT/releases/3.16.0.json" "$ROOT/releases/3.17.0.json" "$temporary/selection.json") ]] || fail 'An uninstalled product prevented rollback'
+printf '%s\n' '{"components":{"hiveskills":{}}}' > "$temporary/selection.json"
+[[ $(crossing "$ROOT/releases/3.16.0.json" "$ROOT/releases/3.17.0.json" "$temporary/selection.json") == hiveskills ]] || fail 'A selected format crossing was missed'
 printf 'Passed: rollback crossings of synthetic and signed releases.\n'
