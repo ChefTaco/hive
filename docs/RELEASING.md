@@ -372,3 +372,11 @@ same Redis 8.2.10 with OpenSSL 3.5.10-r0, which fixes CVE-2026-107494 in 3.5.9-r
 and RDB formats and the PostgreSQL and Qdrant images are those of
 `runtime-2026-11-pg1712-zstd-openssl`, so an upgrade from it changes only the Redis image, with no
 storage transition. `runtime-2026-11-pg1712-zstd-openssl` remains selectable up to suite 3.21.2.
+
+Suite 3.21.3 and later select `runtime-2026-12-openssl404`: `hive-postgres` 17.12-4 and 18.7-4 and
+`hive-qdrant` 1.18.3-4 require OpenSSL 4.0.4-r0, which fixes CVE-2026-107494 and CVE-2026-124709 in
+4.0.3, with `hive-redis` 8.2.10-4. The PostgreSQL versions, major, collation receipt and storage
+format and the Redis and Qdrant data formats are unchanged, so an upgrade from
+`runtime-2026-11-pg1712-zstd-openssl3510` changes only the images, with no storage transition.
+`runtime-2026-11-pg1712-zstd-openssl3510` never shipped in a published release and remains
+selectable up to suite 3.21.2.
