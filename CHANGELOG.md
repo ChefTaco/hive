@@ -4,9 +4,24 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [3.21.3] - 2026-12-02
+
+Magnus 4.3.3 (with the 4.3.2 resource-enrollment, scheduler-discovery and historical-mutation fixes)
+and security rebuilds of every product image. 3.21.3 carries the changes of 3.21.2, which was tagged
+but never published. No product migrates data, and the datastore images change with no storage
+transition.
 
 ### Security
+
+- Every Wolfi-based image moves to OpenSSL 4.0.4-r0 (CVE-2026-107494, CVE-2026-124709), built on
+  `hive-node-runtime` 26.13.1-2: Oathweave 2.9.2, Emberpath 2.13.2, HiveMem 1.13.1, HiveSkills
+  1.12.1, Cindertrace 0.12.2, Emberfold 0.7.1, Ardent Project Studio 0.11.1, Embermend 0.7.2 and
+  Magnus 4.3.3 (server, fleet gateway and host agent package). None changes behaviour.
+- Pins ChatterMost 0.12.3 (application and migrator): `ws` 8.23.0 (CVE-2026-140009, memory
+  exhaustion through unbounded automatic pong replies) and OpenSSL 4.0.4. Its standalone manager's
+  first `start` of a new installation also works again. No schema or settings change.
+- Pins HiveXUI 0.20.1, whose image requires OpenSSL 3.5.10-r0 or later (CVE-2026-107494). No
+  behaviour change.
 
 - The Hive Registry image 2.0.16 (Registry 1.6.1, unchanged) and the controller's recovery helper
   image build on `hive-node-runtime` 26.13.1-2, which requires OpenSSL 4.0.4-r0.
@@ -23,6 +38,10 @@ All notable changes to this project are documented in this file. The format is b
   missing.
 
 ## [3.21.2] - 2026-12-02
+
+3.21.2 was tagged and signed but never published: the tagged release's image gate found
+CVE-2026-140009 in ChatterMost and CVE-2026-107494 in HiveXUI and the Redis image (published after
+the release was built). 3.21.3 carries its changes and the fixes, and the launcher refuses 3.21.2.
 
 Magnus 4.3.2. With no console participant
 (`RESOURCE_ENROLLMENT_DASHBOARD_PARTICIPANT=absent`), a node whose console work is all settled can
