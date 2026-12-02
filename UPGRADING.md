@@ -32,6 +32,12 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Suite 3.21.2: Magnus 4.3.2
+
+Upgrade from 3.21.1 (or earlier, as for 3.21.1). No database migration or environment change is
+required. Run `./hive.sh post-upgrade` from the 3.21.2 checkout to install the Magnus 4.3.2 host
+agent. Ardent stays 3.8.4 and the reviewed Lucent stays 0.3.0.
+
 ## Suite 3.21.1: fresh agent-dependency report
 
 Upgrade from 3.21.0 (or earlier, as for 3.21.0). Only the controller changes: every product image
