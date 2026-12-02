@@ -4,7 +4,9 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## [3.22.0] - 2026-12-02
+
+- Ship Magnus 4.4.0 and its host agent with Ardent 3.9.0, Ardent Studio 0.12.0 and HiveXUI 0.21.0. Developers can investigate agent answers, compare isolated task variations and measure time, token usage and defects in matched workflows. Studio can retain regression cases and verify the exact revision promoted to a canary.
 
 - Require migration approval when upgrading an installation with Ardent Studio to schema 17 and require the pre-upgrade backup when rolling it back.
 

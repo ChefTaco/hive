@@ -32,12 +32,16 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
-## Studio 0.12.0 and later
+## Suite 3.22.0: reviewed agent workflows and Studio schema 17
+
+Run `./hive.sh post-upgrade` from the new checkout to install the Magnus 4.4.0 host agent. It stages Ardent 3.9.0 and retains the reviewed Lucent 0.3.0 package for existing profiles.
 
 When Studio is installed, crossing from a suite with Studio 0.11.x or earlier to Studio 0.12.0 requires
 `--allow-migrations`. The controller rehearses migrations 13–17 on a restored copy before applying
 them to the stopped database. Retain the pre-upgrade backup, including Studio's blobs. Use it when
-rolling back across this boundary so the earlier Studio image can open its original schema.
+rolling back across this boundary so the earlier Studio image can open its original schema. If the restore reports that configuration changed,
+keep the installation stopped and reconcile the archived configuration before applying the reviewed restore.
+See [restoring a backup](deployment/BACKUPS.md#preparing-a-restore-approval).
 
 ## Suite 3.21.3: Magnus 4.3.3 and security rebuilds
 
