@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
+## [3.21.2] - 2026-12-02
+
+Magnus 4.3.2. With no console participant
+(`RESOURCE_ENROLLMENT_DASHBOARD_PARTICIPANT=absent`), a node whose console work is all settled can
+now complete its resource-enrollment drain; reserved, running or unknown console work still refuses
+it. The host agent's scheduler discovery binds timers that run executables up to 256 MiB and
+recognizes the Raspberry Pi OS zram writeback service, so they no longer leave a node's scheduler
+proof pending. The agent's historical-mutation tool reads the node's full host name from the
+agent's `.env` before it opens the mutation barrier. Every other pin is that of 3.21.1, and no
+product migrates data.
+
 ## [3.21.1] - 2026-12-01
 
 A controller fix release: every product pin is that of 3.21.0, and no product migrates data.
