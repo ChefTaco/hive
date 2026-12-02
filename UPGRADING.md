@@ -32,7 +32,19 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Suite 3.21.3: Magnus 4.3.3 and security rebuilds
+
+Upgrade from 3.21.1 (or earlier, as for 3.21.1). No database migration or environment change is
+required. 3.21.3 brings 3.21.2's Magnus changes, because 3.21.2 was tagged but never published,
+and rebuilds every product image with patched OpenSSL; ChatterMost 0.12.3 also takes `ws` 8.23.0.
+The datastore profile `runtime-2026-12-openssl404` replaces the Redis, PostgreSQL and Qdrant
+images with rebuilds of the same versions, with no storage transition. Run `./hive.sh post-upgrade`
+from the 3.21.3 checkout to install the Magnus 4.3.3 host agent. Ardent stays 3.8.4 and the
+reviewed Lucent stays 0.3.0.
+
 ## Suite 3.21.2: Magnus 4.3.2
+
+3.21.2 was tagged but never published, and the launcher refuses it; upgrade to 3.21.3 instead.
 
 Upgrade from 3.21.1 (or earlier, as for 3.21.1). No database migration or environment change is
 required. Run `./hive.sh post-upgrade` from the 3.21.2 checkout to install the Magnus 4.3.2 host
