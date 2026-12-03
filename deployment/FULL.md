@@ -943,6 +943,32 @@ without the line that relays `x-node-token` on this port. Bind the console to an
 address that only your hosts can reach, or limit the port with your network's firewall: ports
 Docker publishes bypass ufw.
 
+### The node Magnus itself runs on
+
+From Magnus 4.5.0 only a Magnus administrator may reach into the node that Magnus itself runs
+on: commands, file reads and writes, schedules, roles, rollouts and the like on that node answer
+`403 CONTROL_HOST_ADMIN_ONLY` to an operator, a viewer and a service credential below
+administrator. A Magnus installed natively recognises its own host. The suite runs Magnus in a
+container, which cannot, so Magnus reads the node from `MAGNUS_CONTROL_HOST_NODES` in
+`config/magnus.env`: node ids, names or host names, separated by commas, compared without regard
+to case. A name that no node has is ignored, without a warning.
+
+With a release that pins Magnus 4.5.0 or later, the controller writes that setting itself where
+Magnus runs on the console host: `./hive.sh magnus-agent install` registers that host's agent
+under the console's host name, so the setting is that name. Fresh setup and `add magnus` write it,
+and an upgrade adds it to an installation that has no such setting, after the pre-change backup
+(`Magnus control host: ... now names NAME in MAGNUS_CONTROL_HOST_NODES`). A value already there,
+an empty one included, is yours and is kept; the upgrade says so when it does not name that node.
+
+Set it yourself, as a reviewed configuration change, when the controller cannot know the name:
+
+- Magnus runs on a host other than the console host. Its agent registers under that host's
+  Tailscale name (`./hive.sh magnus-agent status --config FILE` prints it as `hostFqdn`).
+- The node on the Magnus host was not installed by `hive.sh magnus-agent install`, or carries
+  another name. Use the node's id from Magnus, which never changes.
+
+An external Magnus is not the suite's to configure: see its own documentation.
+
 ### Installing the agent
 
 For a new Ardent assistant after the host agent is enrolled, see

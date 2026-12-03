@@ -71,6 +71,12 @@
 + (if .components.ardentstudio!=null and .components.oathweave!=null and
     (.components.magnus==null or $magnusExchangeBridge==true)
    then {studioTokenExchange:true} else {} end)
+# The node a suite Magnus itself runs on (hive_magnus_control_host): the console's host name,
+# under which hive.sh magnus-agent install registers the agent of the console host.
++ (((.origin // "")|sub("^https://";"")|split(":")[0] // ""|ascii_downcase) as $name |
+   if $magnusControlHost==true and .components.magnus!=null and .console.host!=null and
+     .components.magnus.host==.console.host and ($name|test("^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$"))
+   then {magnusControlHostNodes:[$name]} else {} end)
 # The settings the pinned Magnus removed (hive_magnus_removed_environment), by name only.
 + (if ($magnusRemovedEnvironment|length)>0 then {magnusRemovedEnvironment:$magnusRemovedEnvironment} else {} end)
 # HiveSkills reaches Magnus with its own Oathweave client (hive_skills_executor_oathweave): only

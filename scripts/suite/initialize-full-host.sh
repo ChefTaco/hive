@@ -148,6 +148,13 @@ hive_full_configuration() {
       fi
       line RESOURCE_PARTICIPANT_RECONCILIATION_SECRET "$(secret magnus-resource-review)"
       line TLS_CERT_PATH /config/tls.crt; line TLS_KEY_PATH /config/tls.key; line CONTROL_API_BIND_HOST 0.0.0.0; line CONTROL_API_PORT 4000
+      # Only an administrator may reach into the node Magnus itself runs on. In a container Magnus
+      # cannot recognise its host, so the suite names that node where it knows the name
+      # (magnusControlHostNodes, host-request.jq). An upgrade writes the same setting
+      # (hive_magnus_control_host_stage in initialize-migrations-host.sh).
+      if jq -e '(.magnusControlHostNodes // [])|length>0' <<< "$input" >/dev/null; then
+        line MAGNUS_CONTROL_HOST_NODES "$(jq -r '.magnusControlHostNodes|join(",")' <<< "$input")"
+      fi
       line CONTROL_API_URL "$(product_endpoint magnus https://magnus:4000)"; line CORS_ORIGIN "$origin"; line DASHBOARD_PUBLIC_ORIGIN "$origin"
       line SECURITY_FUSION_MODE off; line ENABLE_AGENT_DISCOVERY false
       line MAGNUS_CONSOLE_BASE_PATH /fleet; line MAGNUS_HERMES_ENABLED true
