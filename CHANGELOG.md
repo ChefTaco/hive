@@ -68,7 +68,11 @@ All notable changes to this project are documented in this file. The format is b
   SHA-256, which `HIVE_BACKUP_ACCEPT_COMPOSE` accepts after review.
 - `backups import` refuses an export that is not encrypted on an installation whose
   `retention.backup.copy.encrypt` is set, unless `HIVE_BACKUP_ACCEPT_PLAINTEXT` names the archive.
-- Backup exports are signed, and imports verify them. Until now an export carried only hashes
+- Backup exports are signed, and imports verify them, from the first suite release that pins
+  Oathweave 2.10.0 or later (the first with the key store). Beside an earlier Oathweave this
+  controller signs nothing and demands nothing: exports, imports, rehearsals, restores and
+  scheduled copies are exactly as before, and `backups export` says in one line that backups are
+  not signed yet. Until now an export carried only hashes
   of its own contents, so whoever could write the place it was kept could change it and recompute
   them. `backups export` now has the installation's key in Oathweave's key store sign the
   manifest (`signature.json`), which names the installation, the archive, the export time and
@@ -80,7 +84,8 @@ All notable changes to this project are documented in this file. The format is b
   is refused. The key that opens the signing key stays in `DIRECTORY/keystore/` on the Oathweave
   host and is never part of a backup. `backups signing status|init|rotate|distrust` manages the
   key; `HIVE_BACKUP_TRUST_SIGNER`, `HIVE_BACKUP_ACCEPT_UNSIGNED` and `HIVE_BACKUP_EXPORT_UNSIGNED`
-  are the explicit overrides. Needs an Oathweave with the key store. See
+  are the explicit overrides. When the release pins an Oathweave with the key store and the one
+  running has none, the export goes unsigned, as before, and says so. See
   [Signed exports](deployment/BACKUPS.md#signed-exports).
 - `backups import` checks and uses one private copy of the manifest and of each host's file. It
   hashed a file where the export lay and read it again to import it, so a file changed in between

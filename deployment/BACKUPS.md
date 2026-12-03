@@ -637,9 +637,12 @@ an export of this installation with exactly its hosts, checks every file against
 controller lock before the backup appears in `backups/`. It never replaces an existing backup: when
 a host already holds the same verified archive, as after an import that stopped at a later host, it
 accepts that copy, so repeating the import completes every host.
-An export is signed (see [Signed exports](#signed-exports)): `import` verifies the signature
-over the manifest before it reads any file, so a copy that was changed where it is kept, with its
-checksums recomputed, is refused. Two older checks still apply, to signed exports as well:
+From a suite release that pins Oathweave 2.10.0 or later, an export is signed (see
+[Signed exports](#signed-exports)): `import` verifies the signature over the manifest before it
+reads any file, so a copy that was changed where it is kept, with its checksums recomputed, is
+refused. Before that, an export is not signed: its manifest, receipts and checksums are stored
+beside the data they describe, so whoever can write the destination can change a copy and
+recompute them. Two older checks apply either way, and neither proves that the data is unchanged:
 
 - **The Compose definition must be one the host has run.** A restore starts the archive's
   `compose.json`. Each host imports a backup only when that file is byte for byte its active
@@ -660,9 +663,41 @@ Keep the destination writable only by the account that exports.
 ### Signed exports
 
 An export's `manifest.json` and the receipts inside it are stored beside the data they describe,
-so whoever can write the destination could change a copy and recompute every checksum. From this
-release an export is signed with a key that only the installation holds, and `import`, `rehearse`
-and `restore` verify the signature.
+so whoever can write the destination could change a copy and recompute every checksum. A signed
+export closes that: it is signed with a key that only the installation holds, and `import`,
+`rehearse` and `restore` verify the signature.
+
+**When signing begins.** With the first suite release that pins **Oathweave 2.10.0 or later**,
+the first Oathweave with the key store that holds the signing key. The controller reads the
+pinned version from the signed release manifest it runs for (one number,
+`hive_oathweave_key_store` in `scripts/suite/controller.sh`; if the key store ships in an
+Oathweave of another number, that number and this paragraph change together). It does not
+depend on the controller's own version:
+
+- **Below that** (this controller beside Oathweave 2.9.3, say), `export`, `import`, `rehearse`
+  and `restore` are exactly what they were before signing existed. Nothing is signed, no
+  signature is demanded or read, no override variable is needed, Oathweave is not asked, and
+  scheduled copies run as before. `export` prints one line,
+  `Backups are not signed until the suite pins an Oathweave with the key store`, and
+  `backups signing ...` answers with the same sentence. An export that carries a signature (made
+  by a later release) imports as before, with one line saying the signature was not checked.
+- **From it on**, everything in this section applies. An export made earlier has no signature
+  and needs `HIVE_BACKUP_ACCEPT_UNSIGNED=ARCHIVE`, as below.
+- **The release pins such an Oathweave but the one running has no key store** (a newer checkout
+  used before the upgrade, or the key store shipped under another version): `export` does not
+  fail. It exports unsigned, as before, and says
+  `the Oathweave running on this installation has no key store ... the export is NOT signed`.
+  `import` by that release still refuses an unsigned export without the override.
+- **Rolling back** to a release below the threshold turns signing off again. Copies signed in
+  the meantime import as unsigned ones do there. This controller still removes a pruned copy's
+  `signature.json`; a controller from before this change does not know the file, so it keeps
+  such a copy ("holds other files and was kept") and you remove it by hand. The controller's
+  record of keys and `keystore/` stay where they are and are used again after the next upgrade;
+  if Oathweave's database was restored to a state without the key, the next signed export creates
+  a new one and prints its fingerprint.
+- **An installation without Oathweave** never signs: it exports and imports as before, and says so.
+
+The rest of this section describes a release at or above the threshold.
 
 **What is signed.** `manifest.json`: the installation, the archive ID, the export time
 (`exportedAt`), and for every host the file's name, size and SHA-256, the SHA-256 of the backup's
