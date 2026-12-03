@@ -4,7 +4,45 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [3.23.1] - 2026-12-03
+
+Magnus 4.5.1 and HiveMem 1.15.0: Magnus can renew the HiveMem credential of an Ardent profile
+whose HiveMem identity it did not enroll, once a HiveMem administrator has assigned it. Every other
+pin is that of 3.23.0, and so is the controller. No product migrates data and no setting changes:
+from 3.23.0 the upgrade needs no `--allow-migrations`. From a release before 3.23.0 the upgrade
+crosses 3.23.0 in the same step, and everything in
+[its upgrade notes](UPGRADING.md#suite-3230-product-security-releases-the-oathweave-key-store-and-signed-backups)
+applies. See [the notes for 3.23.1](UPGRADING.md#suite-3231-magnus-can-renew-hivemem-identities-it-did-not-enroll).
+
+### Added
+
+- HiveMem 1.15.0: `assign`, a credential action for HiveMem administrators
+  (`POST /v1/actor-credentials/OPERATION_ID`). It names an operator of record for an existing
+  agent, for example a fleet manager's linked service identity, so that this operator can renew
+  the agent's credential from then on. It issues no credential and changes no permission, scope
+  or deadline, and it is audited (`actor-credential.assign`). `GET /v1/capabilities` reports
+  `actor_credential_assignment: assign-v1`, `GET /v1/auth/me` returns the caller's own operator
+  string as `credential_operator`, and an administrator reads an agent's operators of record as
+  `credential_operators`. Nothing changes until an administrator assigns an operator.
+- Magnus 4.5.1, server: `magnus-server ardent hivemem adopt` puts the HiveMem agent an Ardent
+  profile already uses under Magnus's credential renewal, without changing the agent, and
+  `magnus-server ardent hivemem operator` prints the operator string the HiveMem administrator
+  assigns. This is for profiles that got their HiveMem identity before New Agent existed or
+  outside Magnus: until now Magnus renewed only identities it had enrolled, and Enable HiveMem
+  gives such a profile a new, empty identity. `magnus-server ardent hivemem recover` restarts
+  automatic renewal of an adopted identity after an administrator reissued its credential (when
+  it expired or its renewal was held for recovery); `adopt` again changes nothing and says so.
+  These commands need HiveMem 1.15.0.
+
+### Changed
+
+- Magnus 4.5.1, server: before a credential request Magnus creates and checks only its own
+  agents' workspace, and the notification for an adopted identity whose credential expired or is
+  held says to have it reissued in HiveMem and to run `recover`, not to run Enable HiveMem. Renewal
+  of the identities Magnus enrolled is unchanged.
+- The Magnus fleet gateway and the host agent package (`@hivemagnus/magnus-agent`) are pinned at
+  4.5.1 with the content of 4.5.0: all Magnus packages share one version. The agent still stages
+  Ardent 3.10.0.
 
 ### Fixed
 
