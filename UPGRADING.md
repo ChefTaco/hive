@@ -34,6 +34,103 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Suite 3.23.1: Magnus can renew HiveMem identities it did not enroll
+
+3.23.1 pins HiveMem 1.15.0 and Magnus 4.5.1 (server, fleet gateway and host agent). Every other
+pin is that of 3.23.0, and the controller is the same.
+
+**From 3.23.0** the upgrade needs no `--allow-migrations`: no product migrates data, and no
+setting is new, renamed or removed. A code-only `./hive.sh rollback` to 3.23.0 is possible (see
+the last paragraph for what it undoes).
+
+```bash
+./hive.sh plan    --config ~/.config/hive/ID/installation.json --release 3.23.1
+./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release 3.23.1
+./hive.sh post-upgrade --config ~/.config/hive/ID/installation.json --release 3.23.1
+```
+
+**From 3.21.3 or 3.22.x** the upgrade crosses 3.23.0 in the same step. Follow
+[Suite 3.23.0](#suite-3230-product-security-releases-the-oathweave-key-store-and-signed-backups)
+from its first line to its last, with 3.23.1 as the release: `--allow-migrations` is required,
+the way back is the pre-upgrade backup, and what it says about the Magnus 4.5.0 host agent holds
+for the 4.5.1 agent you then install.
+
+**Host agents move to 4.5.1 in version only.** `./hive.sh post-upgrade` from the new checkout
+installs the Magnus 4.5.1 host agent. It is the 4.5.0 agent under a new version number: all
+Magnus packages share one version, and only the server changed. Until an agent is moved, Magnus
+shows it as one version behind; move the agents of your other nodes whenever it suits you.
+Ardent stays 3.10.0 and the reviewed Lucent 0.3.0, so there is no Ardent package to update.
+
+**What you get: Magnus renews HiveMem identities it did not enroll.** An Ardent profile that got
+its HiveMem agent before New Agent existed, or outside Magnus, keeps that agent, because its
+memories belong to it. Until now Magnus could not renew such an agent's credential (HiveMem
+answers `403` to an operator that did not enroll the agent, as the notes for 3.23.0 say), and
+**Enable HiveMem** would give the profile a new, empty identity beside it. With this release a
+HiveMem administrator hands the renewal to Magnus, once for each such agent:
+
+1. Read Magnus's operator string, on the Magnus host. It is an identifier (the issuer of
+   Magnus's HiveMem credential, a colon and its local ID), not a credential:
+
+   ```bash
+   sudo docker compose -f DIRECTORY/compose.json exec magnus magnus-server ardent hivemem operator
+   ```
+
+2. Ask Magnus what it would record, without recording it. `--expires-at` is the deadline of the
+   credential the profile holds now. The answer includes the assign request for the HiveMem
+   administrator:
+
+   ```bash
+   sudo docker compose -f DIRECTORY/compose.json exec magnus magnus-server ardent hivemem adopt \
+     NODE PROFILE --agent AGENT_ID --workspace WORKSPACE_ID \
+     --expires-at 2027-01-02T03:04:05Z --dry-run
+   ```
+
+3. As a HiveMem administrator, send that request to HiveMem
+   (`POST /v1/actor-credentials/OPERATION_ID`). It issues no credential and changes no permission:
+
+   ```json
+   {"action":"assign","agent_id":"AGENT_ID","operator":"OPERATOR","workspace_id":"WORKSPACE_ID"}
+   ```
+
+4. Run the command of step 2 again without `--dry-run`. Magnus records the profile for its
+   renewal job, audits `ardent.hivemem.adopt`, and sends nothing to the node. The first renewal
+   is due halfway between the credential's issue time (`--issued-at`, by default now) and its
+   deadline.
+
+What to know before you adopt an identity:
+
+- Magnus refuses, and records nothing, unless the node is managed and has the profile, the
+  profile reports HiveMem ready with exactly this agent and workspace, Magnus does not already
+  renew the profile as another identity (or this identity for another profile), and HiveMem is
+  1.15.0 or later.
+- Magnus cannot see whether the administrator made the assignment. Without it the first renewal
+  fails, raises `ardent.hivemem.renewal_failed` and is retried; the profile keeps the credential
+  it has until its deadline.
+- A renewal asks for `memories:read`, `memories:write`, `sessions:read` and `sessions:write`.
+  HiveMem never adds a permission the agent's last credential did not hold, and an agent that
+  held more gets a credential with these four. A renewal also sets the agent's display name to
+  `Ardent PROFILE on NODE`. The agent ID, its workspace and its memories do not change.
+- An assignment makes Magnus an operator of record for the agent, like the operator that
+  enrolled it: in a workspace Magnus administers it can then also rotate and disable the agent.
+  HiveMem has no route to withdraw an assignment yet; an administrator disables or rotates the
+  agent to contain it. The operator string is matched exactly, so a Magnus that changes how it
+  signs in to HiveMem needs a new assignment.
+- When an adopted credential expires or its renewal is held for recovery, have a HiveMem
+  administrator reissue it and deliver it to the profile, then restart automatic renewal with
+  `magnus-server ardent hivemem recover NODE PROFILE --expires-at TIME` (same `docker compose
+  exec magnus` form as above). Running `adopt` again changes nothing: it reports the hold and
+  prints the `recover` command. Do not run **Enable HiveMem** on such a profile: that enrolls a
+  new identity.
+
+Renewal of the identities Magnus enrolled itself is unchanged, and nothing changes in HiveMem
+until an administrator assigns an operator. See "Renew a HiveMem identity Magnus did not enroll"
+in Magnus's `docs/ARDENT.md` for the full procedure.
+
+**Rolling back to 3.23.0** keeps the assignments in HiveMem's store, but HiveMem 1.14.0 ignores
+them and refuses `assign`: the assigned operator's renewals in the `default` workspace answer
+`403` again, and Magnus 4.5.0 has no `adopt` command. Identities Magnus enrolled keep renewing.
+Upgrade again before the adopted credentials are due.
+
 ## Suite 3.23.0: product security releases, the Oathweave key store and signed backups
 
 3.23.0 pins Oathweave 2.10.0, Emberpath 2.14.0, HiveMem 1.14.0, HiveSkills 1.13.0, HiveXUI 0.22.0,
