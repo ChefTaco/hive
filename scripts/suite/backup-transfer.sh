@@ -11,7 +11,11 @@ hive_backup_transfer_action() { # HOST ACTION ARCHIVE [STDIN_FILE]
   local sudo=false
   # The host that places Magnus keeps root-owned backups, as the lifecycle writes them there.
   if [[ $(id -u) != 0 ]] && jq -e --arg host "$1" '.hosts[$host].target=="local" and .components.magnus.host==$host' "$HIVE_CONFIG" >/dev/null; then sudo=true; fi
-  HIVE_HOST_LOCAL_SUDO=$sudo HIVE_HOST_ACTION=$2 HIVE_BACKUP_TRANSFER_INPUT=$(jq -nc --arg archive "$3" '{archive:$archive}') HIVE_HOST_STDIN_FILE=${4:-} \
+  # HIVE_BACKUP_ACCEPT_COMPOSE: the SHA-256 of each reviewed Compose definition an import may
+  # bring that its host has not run, as the refusal prints it; space-separated for several hosts.
+  local accept=${HIVE_BACKUP_ACCEPT_COMPOSE:-}
+  [[ -z "$accept" || "$accept" =~ ^[a-f0-9]{64}(\ [a-f0-9]{64})*$ ]] || hive_die 'HIVE_BACKUP_ACCEPT_COMPOSE takes the SHA-256 an import refusal printed (several separated by one space)'
+  HIVE_HOST_LOCAL_SUDO=$sudo HIVE_HOST_ACTION=$2 HIVE_BACKUP_TRANSFER_INPUT=$(jq -nc --arg archive "$3" --arg accept "$accept" '{archive:$archive} + (if $accept=="" then {} else {acceptCompose:($accept|split(" "))} end)') HIVE_HOST_STDIN_FILE=${4:-} \
     hive_host "$1" "$(cat "$HIVE_ROOT/scripts/suite/backup-transfer-host.sh")"
 }
 
@@ -193,6 +197,13 @@ hive_backups_import() (
   # One restore point is every host's backup: an export of other hosts cannot become one here.
   jq -e --slurpfile config "$HIVE_CONFIG" '(.hosts|keys) == ($config[0].hosts|keys)' <<< "$manifest" >/dev/null ||
     hive_die "The export holds hosts $(jq -r '.hosts|keys|join(", ")' <<< "$manifest"); this installation has $(jq -r '.hosts|keys|join(", ")' "$HIVE_CONFIG")"
+  # An installation that encrypts its off-host copies takes back encrypted exports only: a plain
+  # one at that destination is not a copy it made there. HIVE_BACKUP_ACCEPT_PLAINTEXT set to
+  # exactly the archive imports a plain export made on purpose (backups export without --encrypt).
+  if jq -e '.retention.backup.copy.encrypt // empty' "$HIVE_CONFIG" >/dev/null 2>&1 && [[ "${HIVE_BACKUP_ACCEPT_PLAINTEXT:-}" != "$archive" ]]; then
+    jq -e '.encrypted==true and (.hosts|length>0) and all(.hosts[]; .file|type=="string" and endswith(".tar.age"))' <<< "$manifest" >/dev/null ||
+      hive_die "This installation encrypts its backup copies (retention.backup.copy.encrypt), and this export of $archive is not encrypted; nothing was imported. If it is an export you made without --encrypt, repeat the import with HIVE_BACKUP_ACCEPT_PLAINTEXT=$archive"
+  fi
   if jq -e '.encrypted' <<< "$manifest" >/dev/null; then
     [[ -n "$identity" && -f "$identity" && ! -L "$identity" ]] || hive_die 'This export is encrypted: pass --identity AGE_IDENTITY_FILE'
     (( (8#$(stat -c %a "$identity") & 077)==0 )) || hive_die 'The age identity file must be owner-only'

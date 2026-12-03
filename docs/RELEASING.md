@@ -299,6 +299,14 @@ retires, their `firstRelease` values increase, and the newest introduces `trust/
 Publish the new fingerprint wherever the old one was published. Never delete or edit a committed
 statement: older and newer launchers depend on it.
 
+The one-line install script of the project site (`install.sh`) pins the publisher key's SHA-256
+(`openssl pkey -pubin -in trust/publisher.pub -outform DER | sha256sum`) and verifies a release
+with it before it runs anything. It follows the same statements forward from its pinned key and
+reads them as text, in the shape `create` writes them: one field per line, the keys as PEM
+strings. Keep that shape. Update the pin there with the rotation; a copy that still pins the
+retired key keeps working through the statements, for releases from `firstRelease` on. After a
+key compromise, change the pin first: the script cannot know that a key it pins was retired.
+
 If the current key is compromised, do not rotate with it: a statement signed by a compromised key
 proves nothing. Publish a security advisory, and have operators replace `trust/publisher.pub` in
 their checkout after verifying the new fingerprint out of band.

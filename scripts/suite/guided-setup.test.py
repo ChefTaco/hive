@@ -36,6 +36,12 @@ bash() {
       if [[ "$*" == *'ardent setup'* && ${TEST_FAIL_HELPER:-} == ardent ]]; then return 42; fi;;
   esac
 }
+# The repository checkout under test is not a release tag; cases choose what the check finds.
+hive_setup_release_verified() { [[ ${TEST_UNVERIFIED:-} != yes ]]; }
+command() {
+  if [[ ${1:-} == -v && " ${TEST_MISSING_TOOLS:-} " == *" ${2:-} "* ]]; then return 1; fi
+  builtin command "$@"
+}
 docker() { return 0; }
 tailscale() {
   if [[ "$*" == 'ip -4' ]]; then printf '100.64.0.10\\n'
@@ -91,7 +97,9 @@ case "$1" in
   directory)
     HIVE_GUIDED_SETUP=true HIVE_SETUP_LOCAL=yes
     hive_setup_directory /opt/example-suite;;
-  *) hive_setup_start "$@"; printf 'guided=%s\\n' "$HIVE_GUIDED_SETUP";;
+  *)
+    hive_setup_start "$@"; printf 'guided=%s deferred=%s\\n' "$HIVE_GUIDED_SETUP" "${HIVE_SETUP_DEFERRED:-no}"
+    if [[ ${TEST_CONTINUE:-} == yes ]]; then hive_setup_continue; fi;;
 esac
 ''')
 
@@ -130,6 +138,28 @@ esac
     assert '--controller' in calls
     transcript, calls = run('declined', ['install'], [('Install Hive on this machine', 'yes'), ('Apply these prerequisite changes', 'no')], expected=1)
     assert not calls and 'Prerequisites were not changed' in transcript
+    # A checkout that is not the controller of a signed release never prepares the machine with
+    # sudo. With --release it leaves that to the controller the launcher verifies; without one,
+    # without the launcher's tools, or when the launcher stays in this checkout, it stops.
+    unverified = {'TEST_UNVERIFIED': 'yes'}
+    local_question = [('Install Hive on this machine', 'yes')]
+    transcript, calls = run('unverified-release', ['install', '--release', 'latest'], local_question, environment=unverified)
+    assert 'guided=true deferred=yes' in transcript and not calls and 'Apply these prerequisite changes' not in transcript, transcript
+    transcript, calls = run('unverified-local', ['install'], local_question, expected=1, environment=unverified)
+    assert not calls and 'not the controller of a signed release' in transcript and './hive.sh --release latest' in transcript
+    assert 'Apply these prerequisite changes' not in transcript
+    transcript, calls = run('unverified-no-tools', ['install', '--release', 'latest'], local_question, expected=1,
+                            environment={**unverified, 'TEST_MISSING_TOOLS': 'jq flock'})
+    assert not calls and 'needs these tools to verify a release first: jq flock.' in transcript
+    assert 'sudo apt-get install -y jq util-linux' in transcript
+    transcript, calls = run('unverified-stays', ['install', '--release', '3.12.3'], local_question, expected=1,
+                            environment={**unverified, 'TEST_CONTINUE': 'yes'})
+    assert not calls and 'the selected release runs from it' in transcript
+    transcript, calls = run('verified-continue', ['install', '--release', 'latest'], questions, environment={'TEST_CONTINUE': 'yes'})
+    assert 'guided=true deferred=no' in transcript and '--yes' in calls
+    for name, arguments in [('directory', ['directory']), ('certificate', ['certificate', 'https://console.example.com']), ('terminal', ['terminal'])]:
+        transcript, calls = run('unverified-' + name, arguments, environment=unverified)
+        assert not calls and 'setup runs none of its preparation steps with sudo' in transcript, transcript
     # A guided install shows its plan in a few lines and keeps the exact plan beside its configuration.
     plan = {'installation': 'example-suite', 'release': '0.1.0', 'profile': 'full', 'origin': 'https://console.example.com',
             'hosts': {'control': {'target': 'local', 'directory': '/opt/example-suite'}},
@@ -330,5 +360,6 @@ esac
     transcript, calls = run('finish-summary-installed', ['finish', str(summary_config)], [('Install the Magnus host agent', 'no')])
     assert entry_question not in transcript and 'Run later commands as hive COMMAND' in transcript
     print('Passed: guided Ardent setup follows successful enrollment and forwards signed release arguments, respects skips/consent, and propagates failures.')
+    print('Passed: preparation with sudo only from the controller of a signed release; other checkouts defer to the launcher or stop.')
     print('Passed: guided local and remote preparation, consent, TLS selection, terminal setup, and no changes for saved, planning or unattended commands.')
     print('Passed: guided completion records only successful preparation steps, retains personal setup and failures, and tolerates unavailable or older registries.')

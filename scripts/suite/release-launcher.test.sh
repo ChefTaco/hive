@@ -219,6 +219,23 @@ remote_release 2.0.12 "$temporary/key"
 reject bash "$TEST_ROOT/hive.sh" --release 2.0.12
 grep -q 'retired before 2.0.6' "$temporary/error" || fail 'A retired key signed a later release'
 cp "$temporary/key1.pub" "$TEST_ROOT/trust/publisher.pub"; rm -rf -- "$TEST_ROOT/trust/rotations"
+# The latest channel never goes back behind the newest signed release of the launcher checkout.
+# An unsigned manifest sets no floor, and an exact version still selects an older release.
+jq -n '{schema:1,version:"2.0.6"}' > "$TEST_ROOT/releases/2.0.6.json"
+openssl pkeyutl -sign -inkey "$temporary/key" -rawin -in "$TEST_ROOT/releases/2.0.6.json" -out "$TEST_ROOT/releases/2.0.6.json.sig"
+jq -n '{schema:1,version:"2.0.50"}' > "$TEST_ROOT/releases/2.0.50.json"
+printf 'not a signature' > "$TEST_ROOT/releases/2.0.50.json.sig"
+printf '%s\n' '{"draft":false,"prerelease":false,"tag_name":"v2.0.5"}' > "$TEST_API"
+reject bash "$TEST_ROOT/hive.sh" install --release latest
+grep -q 'latest resolved to release 2.0.5, which is older than release 2.0.6' "$temporary/error" || fail 'An older latest was not refused with both versions'
+grep -q -- '--release 2.0.5' "$temporary/error" || fail 'The refusal did not name the exact-version alternative'
+reject bash "$TEST_ROOT/hive.sh" admin-access setup alice --release latest --yes
+bash "$TEST_ROOT/hive.sh" --release 2.0.5 2>/dev/null || fail 'An exact older release was refused'
+jq -e '.args==["--release","2.0.5"]' "$TEST_RESULT" >/dev/null || fail 'The exact older release did not run'
+printf '%s\n' '{"draft":false,"prerelease":false,"tag_name":"v2.0.6"}' > "$TEST_API"
+bash "$TEST_ROOT/hive.sh" --release latest 2>/dev/null || fail 'A latest equal to the newest signed release was refused'
+jq -e '.args==["--release","2.0.6"]' "$TEST_RESULT" >/dev/null || fail 'The newest signed release did not run as latest'
+rm -f -- "$TEST_ROOT/releases/2.0.6.json" "$TEST_ROOT/releases/2.0.6.json.sig" "$TEST_ROOT/releases/2.0.50.json" "$TEST_ROOT/releases/2.0.50.json.sig"
 # Withdrawn releases, from the newest signed manifest of the launcher checkout.
 jq -n '{schema:1,version:"2.0.99",withdrawn:[{version:"2.0.5",action:"refuse",reason:"Synthetic defect",replacement:"2.0.6"},{version:"2.0.4",action:"warn",reason:"Synthetic warning"}]}' > "$TEST_ROOT/releases/2.0.99.json"
 jq -n '{schema:1,version:"2.0.100",withdrawn:[{version:"2.0.6",action:"refuse",reason:"Unsigned"}]}' > "$TEST_ROOT/releases/2.0.100.json"
@@ -285,4 +302,4 @@ rm -rf -- "$XDG_STATE_HOME"
 unset XDG_STATE_HOME
 # The repository's own rotation history is a valid chain ending at trust/publisher.pub.
 bash "$ROOT/scripts/release/publisher-key-rotation.sh" check >/dev/null || fail 'The repository publisher key rotation history is invalid'
-printf 'Passed: latest and explicit versions, exact forwarding, offline reuse, stdin, exit status, signed checkouts, publisher key rotation, withdrawn releases, the hand-off to the controller that installed an installation, and fail-closed resolution.\n'
+printf 'Passed: latest and explicit versions, exact forwarding, offline reuse, stdin, exit status, signed checkouts, publisher key rotation, withdrawn releases, the latest floor, the hand-off to the controller that installed an installation, and fail-closed resolution.\n'

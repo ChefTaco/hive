@@ -32,6 +32,59 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Unreleased: installer verification and ingress hardening
+
+- **`--release latest` has a floor.** A launcher checkout that already holds a signed manifest
+  newer than the release the index reports as latest refuses `--release latest` and prints both
+  versions. This happens in a checkout of `main` between the merge of a release and its
+  publication, or after a release was unpublished. Pass the exact version instead
+  (`--release X.Y.Z`); nothing else changes.
+- **Guided setup from a checkout that is not a signed release.** A fresh interactive
+  `./hive.sh --release latest` from a release tag, or from `main` while it equals the newest
+  release, works as before. From a checkout with unreleased controller changes, guided setup no
+  longer runs its preparation helpers with `sudo`: it hands over to the signed controller of the
+  selected release first, and that controller prepares the machine. The hand-over needs `curl`,
+  `git`, `jq`, `openssl`, `flock`, `cmp`, `sed` and `sha256sum` already installed; when one is
+  missing, setup stops and names the packages. Without `--release`, such a checkout asks for one.
+  Saved configurations, `--non-interactive` and custom `--manifest` runs are unchanged.
+- **Migrated installations: regenerate the native console routes.** The cookie and prefix change
+  is in `config/ingress/native-routes.caddy`, which an upgrade does not rewrite. After upgrading,
+  run `./hive.sh migrate-native tls-refresh --config FILE` once (or let the scheduled refresh
+  run): it backs up the old file, writes the new one and restarts the ingress. A client that
+  sent another product's session cookie to the native Emberpath admin paths and relied on it
+  there has to send Emberpath's own session or a bearer token instead.
+- **Request body ceilings at the ingress.** Requests through the console port and the Magnus
+  host agent port are now refused with 413 above a ceiling per product, listed in
+  [Request limits at the ingress](deployment/README.md#request-limits-at-the-ingress). The
+  defaults cover every product's default limits. If you raised a product's own body limit above
+  its ceiling (for example `ARDENT_STUDIO_MAX_BLOB_BYTES` over 64 MiB, Emberpath's
+  `MAX_REQUEST_BODY_BYTES` over 64 MiB or `MAX_ADMIN_BODY_BYTES` over 4 MiB, or
+  `HIVEMEM_MAX_BODY_BYTES` over 64 MiB), add the matching `HIVE_INGRESS_MAX_BODY_*` line to
+  `config/ingress.env` before the upgrade.
+- **Paths the ingress now refuses.** A client that sent `//`, a `.` or `..` segment, a
+  backslash or `%2f` in the path of a product request through the console port gets 404. The
+  suite UI never sends such a path. Send ids that contain a slash in the query or the body.
+- **The setup checklist in the UI needs a signed-in read.** The Registry now omits `setup` from
+  `GET /api/registry/v1/installation` without a credential. A HiveXUI that reads the installation
+  summary anonymously keeps working and shows no checklist; one that sends the administrator's
+  `hivexui-registry` token shows it again. `./hive.sh setup`, `status` and `post-upgrade` read
+  the checklist with the installer credential and are unchanged. Pin this Registry together with
+  a HiveXUI that reads the checklist signed in.
+- **Certificate renewal timer.** A successful upgrade rebinds an existing
+  `hive-console-certificate.service` to the new release checkout, as before, and now also records
+  that checkout's controller files in `/etc/systemd/system/hive-console-certificate.sha256`. From
+  then on the weekly renewal fails, without running anything, if a controller file of that
+  checkout was changed. Do not edit a release checkout; if you must, run
+  `sudo ./scripts/console-certificate.sh schedule --config FILE --refresh-existing` afterwards.
+  A customized service file is left alone, as before, and keeps running unchecked.
+- **Importing backups.** `backups import` now refuses two kinds of export it took before; see
+  [Off-host copies](deployment/BACKUPS.md#off-host-copies). A copy whose `compose.json` is neither
+  the host's active one nor one kept under `releases/` (for example a copy from before a
+  configuration change of the same release) needs `HIVE_BACKUP_ACCEPT_COMPOSE=SHA256` after you
+  have read that file. An installation with `retention.backup.copy.encrypt` needs
+  `HIVE_BACKUP_ACCEPT_PLAINTEXT=ARCHIVE` to import an export made without `--encrypt`. Backups
+  already on a host, and `restore`, `rehearse`, `upgrade` and `rollback`, are unchanged.
+
 ## Suite 3.22.2: Oathweave 2.9.3
 
 Upgrading from 3.22.0 or 3.22.1 requires no data migration or environment change: only the

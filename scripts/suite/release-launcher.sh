@@ -140,21 +140,42 @@ hive_release_checkout() (
   printf '%s\n' "$checkout"
 )
 
-# Withdrawn releases: the newest signed manifest in this checkout lists the releases its publisher
-# withdrew (build-suite-manifest.mjs, from the inputs' "withdrawn"). Prints "action TAB reason TAB
-# replacement" for VERSION when it is listed. Manifests whose signature does not verify are ignored.
-hive_release_withdrawn() {
-  local version=$1 name newest=''
+# The newest release manifest in this checkout whose signature verifies with this checkout's
+# publisher key, as a path. Prints nothing when there is none.
+hive_release_newest_signed() {
+  local name
   [[ -d "$HIVE_ROOT/releases" ]] || return 0
   while IFS= read -r name; do
     [[ -f "$HIVE_ROOT/releases/$name.json.sig" && ! -L "$HIVE_ROOT/releases/$name.json" ]] || continue
     openssl pkeyutl -verify -pubin -inkey "$HIVE_ROOT/trust/publisher.pub" -rawin -in "$HIVE_ROOT/releases/$name.json" \
       -sigfile "$HIVE_ROOT/releases/$name.json.sig" >/dev/null 2>&1 || continue
-    newest=$HIVE_ROOT/releases/$name.json
+    printf '%s\n' "$HIVE_ROOT/releases/$name.json"
     break
   done < <(find "$HIVE_ROOT/releases" -maxdepth 1 -type f -name '[0-9]*.[0-9]*.[0-9]*.json' ! -name '*.inputs.json' -printf '%f\n' | sed 's/\.json$//' | sort -rV)
+}
+
+# Withdrawn releases: the newest signed manifest in this checkout lists the releases its publisher
+# withdrew (build-suite-manifest.mjs, from the inputs' "withdrawn"). Prints "action TAB reason TAB
+# replacement" for VERSION when it is listed. Manifests whose signature does not verify are ignored.
+hive_release_withdrawn() {
+  local version=$1 newest
+  newest=$(hive_release_newest_signed)
   [[ -n "$newest" ]] || return 0
   jq -r --arg version "$version" '(.withdrawn // [])[] | select(.version==$version) | [.action, .reason, (.replacement // "")] | @tsv' "$newest"
+}
+
+# The latest channel never moves backwards. This checkout's own signed manifests are a floor: an
+# answer from the release index that names an older release (a stale or altered answer, or a
+# release that was unpublished) is refused. An exact --release still selects any signed release.
+hive_release_check_latest() {
+  local version=$1 newest floor
+  newest=$(hive_release_newest_signed)
+  [[ -n "$newest" ]] || return 0
+  floor=$(jq -r '.version // empty' "$newest" 2>/dev/null) || floor=''
+  [[ $floor =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $newest == "$HIVE_ROOT/releases/$floor.json" ]] || return 0
+  if hive_release_version_before "$version" "$floor"; then
+    hive_die "latest resolved to release $version, which is older than release $floor, the newest signed release in this checkout. The latest channel does not go back to an older release. If $floor is not published yet, or you want $version, pass it as an exact version: --release $version"
+  fi
 }
 
 # A refused release stops before it can plan, install or upgrade; HIVE_ALLOW_WITHDRAWN_RELEASE set
@@ -267,6 +288,7 @@ hive_release_launch() {
   [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]] || hive_die 'Use --release latest or an exact version such as 2.0.5'
   hive_need jq; hive_need sha256sum
   if [[ "$command" != admin-access ]]; then hive_need openssl; hive_release_check_withdrawn "$version"; fi
+  if [[ $requested == latest ]]; then hive_need openssl; hive_release_check_latest "$version"; fi
   arguments[release_index]=$version
   # Exact versions can run from a matching local checkout. Channel launches always
   # retain a verified tag so installed timers can keep using the selected controller.

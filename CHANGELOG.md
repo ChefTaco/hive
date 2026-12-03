@@ -4,6 +4,54 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Security
+
+- `--release latest` no longer goes back to an older release. The launcher compares the release
+  the index names with the newest signed release manifest in its own checkout and refuses an older
+  one, naming both versions. An exact `--release X.Y.Z` still selects any signed release.
+- Guided setup prepares a machine with `sudo` only from the controller of a signed release: a
+  checkout whose controller files a signed manifest in it pins. From any other checkout, such as
+  `main` with unreleased changes, `./hive.sh --release latest` first verifies the release and
+  hands setup to its signed controller, which then offers the same preparation. Before, the
+  launcher checkout ran its own prerequisite, directory, certificate and terminal helpers with
+  `sudo` ahead of every signature check.
+- On an installation migrated from native services, the native console paths that reach Emberpath
+  (`/api/*` outside the product prefixes, and `/health*`) now carry Emberpath's own session cookie
+  only, in both directions, as `/api/emberpath/*` does; before, every product's session cookie
+  was forwarded. `/api/ardentstudio/*` and `/api/embermend/*` no longer fall through to Emberpath
+  while those products are not installed: they answer 404, as on a fresh installation.
+- The ingress refuses an ambiguous path under every product prefix, not only Magnus's and the
+  Registry's: an empty or dot segment (also encoded), a backslash, an encoded slash or an encoded
+  control byte under `/api/`, `/v1/` or `/memory/` answers 404 before any route sees it.
+- The ingress denies every Magnus `context-release*` path to browsers, not the exact path only.
+- The ingress drops `Forwarded` and `X-Real-IP` headers a caller sends, as it already replaces
+  `X-Forwarded-For`.
+- An answer under `/api/` without a `Content-Security-Policy` of its own gets
+  `default-src 'none'; frame-ancestors 'none'; sandbox`.
+- Every product route and the Magnus host agent port have a request body ceiling at the ingress,
+  at or above the product's largest request (see
+  [Request limits at the ingress](deployment/README.md#request-limits-at-the-ingress)). The
+  agent port now answers 413 for a body over its ceiling.
+- The Hive Registry no longer tells anonymous callers what is unfinished on an installation.
+  `GET /v1/installation` keeps its public shape but carries the setup checklist only for an
+  authenticated caller: the installer credentials, as before, or a signed-in administrator's
+  Oathweave token for the `hive-registry` audience with `registry:inventory`, which gets the
+  public fields and the checklist. Other routes still refuse that token.
+- The weekly certificate renewal, which runs as root from the operator's release checkout, now
+  checks that checkout first. `console-certificate.sh schedule` records the SHA-256 of every
+  controller file in a root-owned file, and the service verifies them before each run; a changed
+  file fails the renewal before anything from the checkout runs. A renewal service installed by
+  an earlier release gets the check when a successful upgrade rebinds it.
+- `backups import` no longer takes a backup whose Compose definition the host has never run. A
+  restore starts the archive's `compose.json`, and an export can be changed where it is kept with
+  its receipt and checksums recomputed. Each host now imports a backup only when that file equals
+  its active definition or one kept with a release it activated; any other is refused with its
+  SHA-256, which `HIVE_BACKUP_ACCEPT_COMPOSE` accepts after review.
+- `backups import` refuses an export that is not encrypted on an installation whose
+  `retention.backup.copy.encrypt` is set, unless `HIVE_BACKUP_ACCEPT_PLAINTEXT` names the archive.
+
 ## [3.22.2] - 2026-12-03
 
 - Oathweave 2.9.3 (security): replies of `GET /users/:id`, `POST /users` and `PATCH /users/:id` returned the stored user row with only the password hash removed, so a caller with `iam:users:read` received the account's TOTP secret, its backup-code hashes, its sign-in address allowlist and its last sign-in address. Those columns are no longer returned to anyone. No other product changes.
