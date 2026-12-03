@@ -467,6 +467,8 @@
 				|| {path} == "/api/v1/health"
 				|| {path}.matches("^/api/v1/health/[^/]+/forecast$")
 				|| {path} == "/api/v1/heartbeat/stream/stats"
+				|| {path} == "/api/v1/hermes-registry/held-captures"
+				|| {path}.matches("^/api/v1/hermes-registry/revisions/[^/]+/[^/]+/[^/]+$")
 				|| {path} == "/api/v1/hermes/installations"
 				|| {path}.matches("^/api/v1/hermes/installations/[^/]+/profiles$")
 				|| {path} == "/api/v1/hermes/profiles"
@@ -545,6 +547,8 @@
 				|| {path} == "/api/v1/cron"
 				|| {path} == "/api/v1/discovery/scan"
 				|| {path} == "/api/v1/files/update"
+				|| {path}.matches("^/api/v1/hermes-registry/revisions/[^/]+/[^/]+/[^/]+/consent$")
+				|| {path}.matches("^/api/v1/hermes-registry/revisions/skill/[^/]+/[^/]+/reject$")
 				|| {path} == "/api/v1/library/categories"
 				|| {path} == "/api/v1/library/deploy"
 				|| {path} == "/api/v1/library/files"
@@ -610,6 +614,15 @@
 			}
 			handle @magnus_not_bearer {
 				respond "Bearer token required" 401
+			}
+			# An administrator's decision on a registry revision is a short text: at most 2,000
+			# characters of evidence, or a 500-character reason.
+			@magnus_registry_decision {
+				method POST
+				path_regexp ^/api/v1/hermes-registry/revisions/[^/]+/[^/]+/[^/]+/(consent|reject)$
+			}
+			request_body @magnus_registry_decision {
+				max_size 16KiB
 			}
 			# Artifact transfer v2 (Magnus 3.3.0) resumes a download with Range and If-Range.
 			# Each is forwarded only when the browser sent it: Magnus refuses an empty one.
