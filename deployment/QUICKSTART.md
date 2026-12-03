@@ -43,6 +43,12 @@ to prepare Docker and the required tools, using sudo after showing its changes a
 consent. A new Docker group membership takes effect in a child shell. Setup then offers to create
 the installation directory.
 
+Setup runs these preparation steps with sudo only from the controller of a signed release: a
+checkout whose controller files a signed manifest pins, such as a release tag. From a checkout
+that has changed since the newest release, the launcher first verifies the release you selected
+and continues setup in its signed controller. For that it needs `curl`, `git`, `jq` and `openssl`
+on the machine; when one is missing, setup stops and names the packages to install.
+
 If Tailscale is already logged in with HTTPS certificates enabled, setup suggests this host's
 HTTPS name and can obtain and use its certificate. Enter `tailscale` when asked for a bind address
 to use the detected tailnet address. The loopback default is for access through a tunnel or local

@@ -5,9 +5,12 @@ umask 077
 HIVE_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "$HIVE_ROOT/scripts/suite/controller.sh"
 source "$HIVE_ROOT/scripts/suite/guided-setup.sh"
+# Guided setup prepares this machine with sudo only from the controller of a signed release.
+# From any other checkout it leaves that to the controller the launcher verifies and runs.
 hive_setup_start "$@"
 source "$HIVE_ROOT/scripts/suite/release-launcher.sh"
 hive_release_launch "$@"
+hive_setup_continue
 source "$HIVE_ROOT/scripts/suite/lifecycle.sh"
 source "$HIVE_ROOT/scripts/suite/adapters.sh"
 source "$HIVE_ROOT/scripts/suite/skills-integration.sh"

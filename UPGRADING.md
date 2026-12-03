@@ -39,6 +39,14 @@ delete transaction or runtime receipts to force another attempt. See also
   versions. This happens in a checkout of `main` between the merge of a release and its
   publication, or after a release was unpublished. Pass the exact version instead
   (`--release X.Y.Z`); nothing else changes.
+- **Guided setup from a checkout that is not a signed release.** A fresh interactive
+  `./hive.sh --release latest` from a release tag, or from `main` while it equals the newest
+  release, works as before. From a checkout with unreleased controller changes, guided setup no
+  longer runs its preparation helpers with `sudo`: it hands over to the signed controller of the
+  selected release first, and that controller prepares the machine. The hand-over needs `curl`,
+  `git`, `jq`, `openssl`, `flock`, `cmp`, `sed` and `sha256sum` already installed; when one is
+  missing, setup stops and names the packages. Without `--release`, such a checkout asks for one.
+  Saved configurations, `--non-interactive` and custom `--manifest` runs are unchanged.
 
 ## Suite 3.22.2: Oathweave 2.9.3
 

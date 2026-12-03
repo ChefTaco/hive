@@ -11,6 +11,12 @@ All notable changes to this project are documented in this file. The format is b
 - `--release latest` no longer goes back to an older release. The launcher compares the release
   the index names with the newest signed release manifest in its own checkout and refuses an older
   one, naming both versions. An exact `--release X.Y.Z` still selects any signed release.
+- Guided setup prepares a machine with `sudo` only from the controller of a signed release: a
+  checkout whose controller files a signed manifest in it pins. From any other checkout, such as
+  `main` with unreleased changes, `./hive.sh --release latest` first verifies the release and
+  hands setup to its signed controller, which then offers the same preparation. Before, the
+  launcher checkout ran its own prerequisite, directory, certificate and terminal helpers with
+  `sudo` ahead of every signature check.
 
 ## [3.22.2] - 2026-12-03
 
