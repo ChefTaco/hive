@@ -26,7 +26,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { addFullComponents, coreRelease, CORE_PRODUCTS, DATASTORE_IMAGES, DATASTORE_VERSIONS, FULL_PRODUCTS, OPTIONAL_PRODUCTS, datastoreProfileReferences, datastoreProfileComponent, assertDatastoreProfileCurrent, applyDatastoreProfile, applyStorageRecovery, applyProductFormats, applyProductInitializations, applyMagnusUpgradeContract } from '../suite/release-contracts.mjs';
-import { applySuiteCatalog } from '../suite/suite-catalog.mjs';
+import { applySuiteCatalog, compareVersions } from '../suite/suite-catalog.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const { values: args } = parseArgs({ options: { version: { type: 'string' }, check: { type: 'boolean', default: false }, 'resolve-tags': { type: 'boolean', default: false }, inputs: { type: 'string' }, output: { type: 'string' }, pinned: { type: 'string' } } });
@@ -53,6 +53,32 @@ if (products.embermend) {
   const parts = (products.magnus.version ?? '').split('.').map(Number);
   assert(parts.length === 3 && (parts[0] > 2 || parts[0] === 2 && parts[1] >= 5), 'Embermend requires the Magnus 2.5 managed remediation bridge or newer');
   assert.equal(products.magnus.embermendProtocol, 1, 'Embermend requires an explicitly reviewed Magnus embermendProtocol 1 release');
+}
+// Product versions that work only together, each a reviewed fact about two products. A release
+// that pins the first without the second would ship a combination that is broken for its users,
+// so it is refused here, as an Embermend without its Magnus bridge is above.
+const newerThan = (name, floor) => typeof products[name]?.version === 'string' && compareVersions(products[name].version, floor) > 0;
+const reaches = (name, floor) => typeof products[name]?.version === 'string' && compareVersions(products[name].version, floor) >= 0;
+// Emberpath after 2.13.2 administers identity as the signed-in operator, with a token exchange
+// that Oathweave has built in from 2.10.0; an older Oathweave refuses every such call.
+if (newerThan('emberpath', '2.13.2')) assert(reaches('oathweave', '2.10.0'), 'Emberpath after 2.13.2 requires Oathweave 2.10.0 or newer (operator token exchange)');
+if (products.ardentstudio) {
+  // Ardent Project Studio after 0.12.0 acts for a person in Magnus with that person's exchanged
+  // token only: Oathweave exchanges for a declared machine client from 2.10.0, and Magnus accepts
+  // such a token on its Ardent bridge, and nowhere else, from 4.5.0.
+  if (newerThan('ardentstudio', '0.12.0')) {
+    assert(reaches('oathweave', '2.10.0'), 'Ardent Project Studio after 0.12.0 requires Oathweave 2.10.0 or newer (token exchange for its Magnus client)');
+    assert(reaches('magnus', '4.5.0'), 'Ardent Project Studio after 0.12.0 requires Magnus 4.5.0 or newer (exchanged tokens on the Ardent bridge)');
+  }
+  // Magnus 4.5.0 no longer takes the acting person from a header, which is all Studio up to
+  // 0.12.0 sends: its actions for a person would be refused.
+  if (reaches('magnus', '4.5.0')) assert(newerThan('ardentstudio', '0.12.0'), 'Magnus 4.5.0 or newer requires an Ardent Project Studio after 0.12.0 (it no longer reads the acting person from a header)');
+}
+// The console's review of captured skills: this controller's ingress lets its four Magnus routes
+// through only together with a Magnus that classes them as browser routes (4.5.0). An earlier
+// Magnus serves one of them to machines only.
+if (readFileSync(join(root, 'deployment', 'Caddyfile'), 'utf8').includes('"/api/v1/hermes-registry/held-captures"')) {
+  assert(reaches('magnus', '4.5.0'), 'This controller\'s ingress allows the captured-skill review routes, which requires Magnus 4.5.0 or newer');
 }
 // The Magnus agent package hive.sh magnus-agent installs: Magnus's own version, with the npm
 // tarball integrity reviewed into the inputs. Publishing checks it against the registry.
