@@ -15,6 +15,9 @@
 # Overrides, in the style of HIVE_BACKUP_ACCEPT_COMPOSE: HIVE_BACKUP_ACCEPT_UNSIGNED=ARCHIVE imports
 # an export without a signature (one made before exports were signed) and says what it trusts;
 # HIVE_BACKUP_EXPORT_UNSIGNED=ARCHIVE exports without one when Oathweave cannot sign.
+# When: only beside an Oathweave that has the key store (hive_oathweave_key_store in controller.sh,
+# read from the signed release). Below that, hive_backup_signing_mode answers "pending" and every
+# backup command behaves exactly as before signing existed.
 # See deployment/BACKUPS.md#signed-exports.
 
 hive_backup_signing_format='oathweave-key-store-signature/v1'
@@ -23,6 +26,25 @@ hive_backup_signing_name_pattern='^[a-z][a-z0-9-]{0,62}[a-z0-9]$'
 
 # The host whose Oathweave holds the signing key; empty when this installation places none.
 hive_backup_signing_host() { jq -r '.components.oathweave.host // empty' "$HIVE_CONFIG"; }
+
+# Whether this run signs exports and checks signatures:
+#   active   the installation places Oathweave and the release pins one with the key store
+#   pending  it places Oathweave, but the release pins one without the key store (or there is no
+#            release to read): nothing is signed, demanded or checked, as before signing existed
+#   none     the installation places no Oathweave, so it has nothing to sign with
+hive_backup_signing_mode() {
+  if [[ -z $(hive_backup_signing_host) ]]; then printf 'none\n'
+  elif hive_oathweave_key_store; then printf 'active\n'
+  else printf 'pending\n'; fi
+}
+
+# The one sentence for a run that does not sign yet.
+hive_backup_signing_pending_notice() {
+  local pinned=''
+  if [[ -n "${HIVE_MANIFEST:-}" && -f "$HIVE_MANIFEST" ]]; then pinned=$(jq -r '.components.oathweave.version // empty' "$HIVE_MANIFEST" 2>/dev/null) || pinned=''; fi
+  printf 'Backups are not signed until the suite pins an Oathweave with the key store (2.10.0 or later); %s.' \
+    "$(if [[ -n "$pinned" ]]; then printf 'this release pins Oathweave %s' "$pinned"; else printf 'this run read no signed release'; fi)"
+}
 
 # hive-backup-INSTALLATION, or HIVE_BACKUP_SIGNING_KEY for another name (after the first was disabled).
 hive_backup_signing_key_name() {
@@ -138,6 +160,9 @@ hive_backup_signing_sign() ( # MANIFEST_FILE SIGNATURE_FILE
   answer=$(hive_backup_signing_action backup-signing-sign "$(jq -nc --arg key "$name" --arg context "$hive_backup_signing_context" --arg digest "$sha" '{signing:{key:$key,context:$context,digest:$digest}}')" | tail -n 1) ||
     { printf 'Hive: Oathweave did not sign the export; see above\n' >&2; exit 1; }
   jq -e 'type=="object" and (.result|type=="object")' <<< "$answer" >/dev/null 2>&1 || { printf 'Hive: the signing answer could not be read\n' >&2; exit 1; }
+  # The running Oathweave has no key store at all, whatever the release says of it: status 3, and
+  # the export goes unsigned as before signing existed. Every other failure stops the export.
+  if jq -e '.result.error.code=="NO_KEY_STORE"' <<< "$answer" >/dev/null; then exit 3; fi
   hive_backup_signing_host_notices "$answer"
   if jq -e '.result.error' <<< "$answer" >/dev/null; then
     printf 'Hive: Oathweave refused to sign with key %s: %s (%s)\n' "$name" "$(jq -r '.result.error.message' <<< "$answer")" "$(jq -r '.result.error.code' <<< "$answer")" >&2
@@ -220,6 +245,14 @@ hive_backup_signing_verify() ( # SIGNATURE_JSON MANIFEST_FILE ARCHIVE [REFUSAL] 
 # signature.json; SOURCE is the export as the operator named it, for the command a refusal prints.
 hive_backup_signing_import_check() ( # EXPORT_DIRECTORY ARCHIVE [SOURCE]
   local source=$1 archive=$2 file="$1/signature.json" signature evidence manifest retry
+  # Beside an Oathweave without the key store an import is what it was before signing: no
+  # signature is demanded, and one that came with the export is not read.
+  if [[ $(hive_backup_signing_mode) == pending ]]; then
+    if [[ -n "${3:-}" ]] && [[ -e "$3/signature.json" || -L "$3/signature.json" ]]; then
+      printf 'Hive: this export carries a signature, which is not checked. %s\n' "$(hive_backup_signing_pending_notice)" >&2
+    fi
+    printf 'null\n'; exit 0
+  fi
   retry="./hive.sh backups import --from ${3:-EXPORT_DIRECTORY}${HIVE_BACKUP_IDENTITY:+ --identity $HIVE_BACKUP_IDENTITY} --config ${HIVE_OPERATOR_CONFIG:-$HIVE_CONFIG}"
   manifest=$(jq -c . "$source/manifest.json")
   if [[ -e "$file" || -L "$file" ]]; then
@@ -252,6 +285,8 @@ hive_backup_signing_import_check() ( # EXPORT_DIRECTORY ARCHIVE [SOURCE]
 hive_backup_signing_restore_check() ( # ARCHIVE
   local archive=$1 host answer export work manifest signature
   [[ "$archive" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,95}$ ]] || exit 0
+  # Beside an Oathweave without the key store a rehearsal or restore is what it was before signing.
+  [[ $(hive_backup_signing_mode) != pending ]] || exit 0
   work=$(mktemp -d) || exit 1
   trap 'rm -rf -- "$work"' EXIT
   while IFS= read -r host; do
@@ -279,7 +314,7 @@ hive_backup_signing_restore_check() ( # ARCHIVE
         printf 'Hive: backup %s on host %s was imported without a signature on %s (%s). Nothing shows that it is unchanged since it was made.\n' "$archive" "$host" "$(jq -r '.acceptedAt // "an earlier day"' <<< "$export")" "$(jq -r '.acceptedWith // "accepted"' <<< "$export")" >&2
         ;;
       *)
-        printf 'Hive: backup %s on host %s was imported on %s by a controller from before exports were signed. Nothing shows that it is unchanged since it was made.\n' "$archive" "$host" "$(jq -r '.importedAt // "an earlier day"' <<< "$answer")" >&2
+        printf 'Hive: backup %s on host %s was imported on %s without a signature check, by a release from before exports were signed. Nothing shows that it is unchanged since it was made.\n' "$archive" "$host" "$(jq -r '.importedAt // "an earlier day"' <<< "$answer")" >&2
         ;;
     esac
   done < <(jq -r '.hosts|keys[]' "$HIVE_CONFIG")
@@ -290,7 +325,8 @@ hive_backup_signing_print() {
   state=$(hive_backup_signing_state) || return 1
   printf 'Backup signing keys this controller trusts (%s):\n' "$(hive_backup_signing_state_file)"
   if jq -e '.keys|length==0' <<< "$state" >/dev/null; then
-    printf '  none yet. The first backups export creates the key, or: ./hive.sh backups signing init\n'
+    if [[ $(hive_backup_signing_mode) == active ]]; then printf '  none yet. The first backups export creates the key, or: ./hive.sh backups signing init\n'
+    else printf '  none\n'; fi
   else
     jq -r '.keys[]|"  \(.name) version \(.version)  \(.fingerprint)  \(.status)\(if .status=="distrusted" then " since \(.distrustedAt)" else "" end)  first seen \(.firstSeen) (\(.source))"' <<< "$state"
   fi
@@ -300,6 +336,17 @@ hive_backup_signing_print() {
 hive_backup_signing_command() (
   local subcommand=${1:-status} name answer key state fingerprint file
   local usage='Use: backups signing status | init | rotate | distrust FINGERPRINT'
+  case "$subcommand" in status|init|rotate|distrust) ;; *) hive_die "$usage";; esac
+  # Beside an Oathweave without the key store there is no key to create, rotate or enforce.
+  if [[ $(hive_backup_signing_mode) == pending ]]; then
+    if [[ "$subcommand" == status ]]; then
+      (($# <= 1)) || hive_die "$usage"
+      hive_backup_signing_print || exit 1
+      printf '%s Until then export, import, rehearse and restore work as before, and this record is not used.\n' "$(hive_backup_signing_pending_notice)"
+      exit 0
+    fi
+    hive_die "$(hive_backup_signing_pending_notice) backups signing $subcommand has nothing to act on until then; nothing was changed"
+  fi
   name=$(hive_backup_signing_key_name) || exit 1
   case "$subcommand" in
     status)
@@ -318,6 +365,8 @@ hive_backup_signing_command() (
              elif any($state.keys[]; .fingerprint==$current.fingerprint and .status=="trusted") then "; signs with \($current.fingerprint), which this controller trusts"
              else "; signs with \($current.fingerprint), which this controller has NOT recorded (the next export records it)" end)
           end' <<< "$answer"
+      elif jq -e '.result.error.code=="NO_KEY_STORE"' <<< "${answer:-null}" >/dev/null 2>&1; then
+        printf 'The Oathweave running on this installation has no key store, although this release pins one that does: exports go unsigned until it is upgraded.\n'
       else printf 'Oathweave did not answer; the record above still verifies imports.\n'; fi
       ;;
     init|rotate)

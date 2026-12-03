@@ -58,6 +58,9 @@ if [[ "$action" == backup-signing-evidence ]]; then
   exit 0
 fi
 
+# Only beside an Oathweave with the key store, as the controller read it from the signed release
+# (hive_oathweave_key_store): a request without that answer is not one to sign.
+jq -e '.backupSigning==true' <<< "$input" >/dev/null || die 'This release does not sign backups: it pins an Oathweave without the key store'
 signing=$(jq -ce '.backupTransfer.signing | select(type=="object")' <<< "$input") || die 'Missing signing request'
 key=$(jq -er '.key' <<< "$signing")
 [[ "$key" =~ ^[a-z][a-z0-9-]{0,62}[a-z0-9]$ ]] || die 'Invalid signing key name'
@@ -101,13 +104,21 @@ keys() { # yes|no ARGUMENTS...
   fi
   line=$(grep '^{' <<< "$output" | tail -n 1) || line=''
   if [[ -z "$line" ]] || ! jq -e 'type=="object"' <<< "$line" >/dev/null 2>&1; then
+    # An Oathweave from before the key store does not know the command at all: its CLI says so and
+    # exits 2. That is an answer, not a failure: the controller then exports as before signing.
+    if ((status == 2)) && grep -q 'unknown command keys' -- "$errors"; then
+      rm -f -- "$errors"
+      printf '%s\n' '{"error":{"code":"NO_KEY_STORE","message":"The Oathweave running on this host has no key store (its CLI does not know keys)"}}'
+      return 0
+    fi
     cat -- "$errors" >&2; rm -f -- "$errors"
-    if ((status == 2)); then die 'The Oathweave of this installation has no key store, or an earlier one (its CLI did not accept the command above); it needs the Oathweave release this controller was released with'; fi
     die 'Oathweave did not answer the key store command; it must be running and healthy on this host to sign (./hive.sh status)'
   fi
   rm -f -- "$errors"
   printf '%s\n' "$line"
 }
+# Asked before anything is created here: an Oathweave without the key store leaves this host as it was.
+no_key_store() { jq -e '.error.code=="NO_KEY_STORE"' <<< "$1" >/dev/null; }
 respond() { # CLI_JSON
   jq -nc --arg host "$host" --arg kek "$kek" --argjson generated "$kek_generated" --argjson result "$1" '{host:$host,kekFile:$kek,kekGenerated:$generated,result:$result}'
 }
@@ -116,6 +127,8 @@ case "$action" in
   backup-signing-sign)
     context=$(jq -er '.context' <<< "$signing"); sha=$(jq -er '.digest' <<< "$signing")
     [[ "$context" =~ ^[a-z][a-z0-9./-]{0,63}$ && "$sha" =~ ^[a-f0-9]{64}$ ]] || die 'Invalid signing request'
+    listed=$(keys no list --name "$key")
+    if no_key_store "$listed"; then respond "$listed"; exit 0; fi
     ensure_kek
     # The first export creates the key. A key sealed under another key-encryption key (a restore
     # onto a host without the original keystore/) is rotated, and the answer says so.
@@ -124,10 +137,14 @@ case "$action" in
   backup-signing-key)
     case "$(jq -r '.operation // empty' <<< "$signing")" in
       list) respond "$(keys no list --name "$key")";;
-      rotate) ensure_kek; respond "$(keys yes rotate --name "$key")";;
-      ensure)
-        ensure_kek
+      rotate)
         listed=$(keys no list --name "$key")
+        if no_key_store "$listed"; then respond "$listed"; exit 0; fi
+        ensure_kek; respond "$(keys yes rotate --name "$key")";;
+      ensure)
+        listed=$(keys no list --name "$key")
+        if no_key_store "$listed"; then respond "$listed"; exit 0; fi
+        ensure_kek
         if jq -e '(.keys // [])|length==0' <<< "$listed" >/dev/null; then
           created=$(keys yes create --name "$key" --description "Backup export signatures of installation $installation")
           # Created by another run meanwhile: use what is there.

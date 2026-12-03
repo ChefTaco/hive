@@ -66,6 +66,19 @@ hive_magnus_exchange_bridge() {
   [[ -n "${HIVE_MANIFEST:-}" && -f "$HIVE_MANIFEST" ]] || return 1
   jq -e '(.components.magnus.version // "") as $v | ($v|type=="string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (($v|split(".")|map(tonumber)) >= [4,5,0])' "$HIVE_MANIFEST" >/dev/null 2>&1
 }
+# True when the release pins Oathweave 2.10.0 or later: the first with the key store, whose CLI
+# signs with a key the installation alone holds (keys sign). Backup exports are signed, and
+# imports, rehearsals and restores check signatures, only beside such an Oathweave; a release
+# pinning an older one, or none, or a run without a release, keeps backups exactly as they were
+# before signing. 2.10.0 is the release the key store is expected in: if it ships under another
+# number, this is the one place to change (and deployment/BACKUPS.md names it). Too high a number
+# only delays signing; too low a one is caught at the first export, which finds no key store in
+# the running Oathweave and exports unsigned (backup-signing.sh). Hosts receive the answer as
+# backupSigning (host-request.jq).
+hive_oathweave_key_store() {
+  [[ -n "${HIVE_MANIFEST:-}" && -f "$HIVE_MANIFEST" ]] || return 1
+  jq -e '(.components.oathweave.version // "") as $v | ($v|type=="string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (($v|split(".")|map(tonumber)) >= [2,10,0])' "$HIVE_MANIFEST" >/dev/null 2>&1
+}
 # The settings the release's Magnus removed (components.magnus.upgrade.removedEnvironment, from the
 # reviewed upgrade contract in release-contracts.mjs), as a JSON array; [] for a release without
 # one, or without a release. Hosts receive a non-empty list as magnusRemovedEnvironment, and an
@@ -374,8 +387,10 @@ backup of every host into a new owner-only directory with a SHA-256 manifest; ba
 DIRECTORY [--identity FILE] puts it back on every host, which checks it first. With "retention":
 {"backup":{"keep":7}} the daily schedule takes an online backup (backups/scheduled-*) before it
 prunes, and keeps the newest 7. See deployment/BACKUPS.md#off-host-copies.
-An export is signed with the installation's key in Oathweave's key store, and import, rehearse and
-restore verify it against the public keys this machine recorded, without Oathweave. backups signing
+From a release that pins Oathweave 2.10.0 or later (the first with the key store), an export is
+signed with the installation's key in that key store, and import, rehearse and restore verify it
+against the public keys this machine recorded, without Oathweave; before, backups work as they
+always did and are not signed. backups signing
 status | init | rotate | distrust FINGERPRINT shows, creates, rotates and stops trusting that key.
 HIVE_BACKUP_TRUST_SIGNER=FINGERPRINT names the signer on a machine without a record;
 HIVE_BACKUP_ACCEPT_UNSIGNED=ARCHIVE imports an export made before exports were signed. See
@@ -965,6 +980,7 @@ hive_host() {
     --argjson securityInventory "${HIVE_SECURITY_INVENTORY_INPUT:-null}" \
     --argjson embermendJobsRecover "$(if hive_embermend_jobs_recover; then printf true; else printf false; fi)" \
     --argjson magnusExchangeBridge "$(if hive_magnus_exchange_bridge; then printf true; else printf false; fi)" \
+    --argjson backupSigning "$(if hive_oathweave_key_store; then printf true; else printf false; fi)" \
     --argjson magnusTrust "${HIVE_MAGNUS_TRUST_INPUT:-null}" \
     --argjson cindertrace "${HIVE_CINDERTRACE_INPUT:-null}" \
     --argjson magnusAgent "${HIVE_MAGNUS_AGENT_INPUT:-null}" \
@@ -1442,7 +1458,15 @@ hive_main() {
       if [[ -n "$HIVE_MANIFEST" || -f "$HIVE_ROOT/releases/$HIVE_VERSION.json" ]]; then hive_need openssl; hive_need sha256sum; hive_manifest; fi
       HIVE_CONFIRMED=$confirmed hive_console_clients "${registry_arguments[@]}"; return;;
     setup) hive_checklist_command "${registry_arguments[@]}"; return;;
-    backups) hive_backups_command "${registry_arguments[@]}"; return;;
+    # Whether exports are signed and signatures checked follows the signed release
+    # (hive_oathweave_key_store), so export, import and signing read it when there is one: the
+    # --manifest given, or the installation's release in this checkout. Without one they behave
+    # as before signing. list, prune and schedule never read it.
+    backups)
+      case "${registry_arguments[0]:-}" in
+        export|import|signing) if [[ -n "$HIVE_MANIFEST" || -f "$HIVE_ROOT/releases/$HIVE_VERSION.json" ]]; then hive_need openssl; hive_need sha256sum; hive_manifest; fi;;
+      esac
+      hive_backups_command "${registry_arguments[@]}"; return;;
     post-upgrade) hive_need openssl; hive_need sha256sum; hive_manifest; HIVE_CONFIRMED=$confirmed hive_post_upgrade; return;;
     add) hive_need openssl; hive_need sha256sum; hive_manifest; HIVE_CONFIRMED=$confirmed HIVE_ADD_INTERACTIVE=$interactive hive_add_product "${registry_arguments[@]}"; return;;
     skills-executor) hive_need openssl; hive_need sha256sum; hive_manifest; HIVE_CONFIRMED=$confirmed hive_skills_executor_command "${registry_arguments[@]}"; return;;

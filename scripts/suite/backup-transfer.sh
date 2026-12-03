@@ -6,9 +6,10 @@
 # DIRECTORY [--identity FILE] puts such a copy back on every host, where each host checks it
 # before it becomes a backup again. Archives hold product secrets, keys and certificates: the files
 # are owner-only, and an export without --encrypt says so. See deployment/BACKUPS.md#off-host-copies.
-# An export is signed by the installation's key in Oathweave's key store, and an import verifies
-# that signature before it reads any file (backup-signing.sh, loaded here so that neither works
-# without it). See deployment/BACKUPS.md#signed-exports.
+# Beside an Oathweave with the key store (hive_oathweave_key_store) an export is signed by the
+# installation's key there, and an import verifies that signature before it reads any file
+# (backup-signing.sh, loaded here so that neither works without it); beside an earlier one both
+# are what they were before signing. See deployment/BACKUPS.md#signed-exports.
 source "$(dirname -- "${BASH_SOURCE[0]}")/backup-signing.sh"
 
 hive_backup_transfer_action() { # HOST ACTION ARCHIVE [STDIN_FILE]
@@ -84,7 +85,10 @@ hive_backup_destination() { # DESTINATION
 }
 
 hive_backups_export() ( # ARCHIVE
-  local archive=${1:-} destination=${HIVE_BACKUP_TO:-} recipient=${HIVE_BACKUP_ENCRYPT:-} work name host file remote='' path files='{}' target stamp record checked expected actual partial names made=false bound signer=''
+  local archive=${1:-} destination=${HIVE_BACKUP_TO:-} recipient=${HIVE_BACKUP_ENCRYPT:-} work name host file remote='' path files='{}' target stamp record checked expected actual partial names made=false bound signer='' signing status=0
+  # active, pending or none (hive_backup_signing_mode): beside an Oathweave without the key store
+  # an export is exactly what it was before signing, apart from one line that says so.
+  signing=$(hive_backup_signing_mode)
   [[ -n "$archive" && -n "$destination" ]] || hive_die 'Use: backups export ARCHIVE --to DIRECTORY|USER@HOST:/PATH [--encrypt AGE_RECIPIENT]'
   [[ "$archive" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,95}$ ]] || hive_die 'Archive IDs use letters, digits, dots and hyphens; ./hive.sh backups list shows them'
   if [[ -n "$recipient" ]]; then
@@ -112,8 +116,10 @@ hive_backups_export() ( # ARCHIVE
     hive_backup_transfer_action "$host" backup-export "$archive" > "$work/$file" || hive_die "Backup $archive could not be read on host $host; nothing was exported. See above"
     # What the manifest, and so the signature, names of this host's backup itself: the SHA-256 of
     # its state.tar.gz and its release, from the backup's own receipt.
-    bound=$(tar -xOf "$work/$file" -- "$archive/receipt.json" 2>/dev/null | jq -ce '{backupSHA256:(.sha256|select(type=="string" and test("^[a-f0-9]{64}$")))} + (if (.release.version|type)=="string" then {release:.release.version} else {} end)' 2>/dev/null) ||
-      hive_die "Backup $archive of host $host holds no readable receipt; nothing was exported"
+    if [[ "$signing" == pending ]]; then bound='{}'; else
+      bound=$(tar -xOf "$work/$file" -- "$archive/receipt.json" 2>/dev/null | jq -ce '{backupSHA256:(.sha256|select(type=="string" and test("^[a-f0-9]{64}$")))} + (if (.release.version|type)=="string" then {release:.release.version} else {} end)' 2>/dev/null) ||
+        hive_die "Backup $archive of host $host holds no readable receipt; nothing was exported"
+    fi
     if [[ -n "$recipient" ]]; then
       age -r "$recipient" -o "$work/$file.age" -- "$work/$file" || hive_die 'age could not encrypt the export; nothing was exported'
       rm -f -- "${work:?}/${file:?}"; file+=.age
@@ -129,13 +135,22 @@ hive_backups_export() ( # ARCHIVE
   # The manifest names the installation, the archive, the time and every file's SHA-256: the
   # installation's key signs it (signature.json). Without a signature nothing is exported, unless
   # this archive is named to go unsigned.
-  if [[ -z $(hive_backup_signing_host) ]]; then
+  if [[ "$signing" == none ]]; then
     printf 'Hive: this installation places no Oathweave to sign with; the export is not signed.\n' >&2
+  elif [[ "$signing" == pending ]]; then
+    printf 'Hive: %s\n' "$(hive_backup_signing_pending_notice)" >&2
   elif [[ "${HIVE_BACKUP_EXPORT_UNSIGNED:-}" == "$archive" ]]; then
     printf 'Hive: exporting backup %s WITHOUT a signature, because HIVE_BACKUP_EXPORT_UNSIGNED names it. An import refuses it unless it is given HIVE_BACKUP_ACCEPT_UNSIGNED=%s.\n' "$archive" "$archive" >&2
   else
-    signer=$(hive_backup_signing_sign "$work/manifest.json" "$work/signature.json") ||
+    signer=$(hive_backup_signing_sign "$work/manifest.json" "$work/signature.json") || status=$?
+    if ((status == 3)); then
+      # The release pins an Oathweave with the key store, and the one running has none (not yet
+      # upgraded, or the key store shipped under another version): the export goes as before signing.
+      rm -f -- "$work/signature.json"; signer=''
+      printf 'Hive: the Oathweave running on this installation has no key store, although this release pins one that does; the export is NOT signed. An import by this release refuses it unless it is given HIVE_BACKUP_ACCEPT_UNSIGNED=%s.\n' "$archive" >&2
+    elif ((status != 0)); then
       hive_die "The export of $archive could not be signed; nothing was exported. See above. Signing needs Oathweave running on its host. To export without a signature meanwhile: HIVE_BACKUP_EXPORT_UNSIGNED=$archive"
+    fi
   fi
   chmod 600 "$work"/*
   names=$(cd -- "$work" && printf "'%s' " *)
@@ -201,7 +216,8 @@ hive_backups_export() ( # ARCHIVE
   install -d -m 700 -- "$(dirname -- "$record")"
   jq -nc --arg archive "$archive" --arg destination "${remote:+$remote:}$path" --arg at "$stamp" --argjson encrypted "$([[ -n "$recipient" ]] && printf true || printf false)" --argjson hosts "$files" \
     --argjson signature "$(if [[ -f "$work/signature.json" ]]; then jq -c '{key,keyVersion,fingerprint}' "$work/signature.json"; else printf null; fi)" \
-    '{archive:$archive,destination:$destination,at:$at,encrypted:$encrypted,verified:true,signed:($signature!=null),hosts:$hosts} + (if $signature==null then {} else {signingKey:$signature} end)' >> "$record"
+    --argjson pending "$([[ "$signing" == pending ]] && printf true || printf false)" \
+    '{archive:$archive,destination:$destination,at:$at,encrypted:$encrypted,verified:true} + (if $pending then {} else {signed:($signature!=null)} end) + {hosts:$hosts} + (if $signature==null then {} else {signingKey:$signature} end)' >> "$record"
   chmod 600 -- "$record"
   printf 'Exported backup %s of %s host(s) to %s%s, verified after the copy.\n' "$archive" "$(jq length <<< "$files")" "${remote:+$remote:}$path" "$([[ -n "$recipient" ]] && printf ', encrypted to %s' "$recipient")"
   [[ -z "$signer" ]] || printf '%s\n' "$signer"
@@ -220,7 +236,9 @@ hive_backups_import() (
   # is used, also when the export sits where another account can write.
   mkdir "$work/export"
   cp -- "$source/manifest.json" "$work/export/manifest.json"
-  if [[ -e "$source/signature.json" || -L "$source/signature.json" ]]; then
+  # Beside an Oathweave without the key store (hive_backup_signing_mode pending) a signature that
+  # came with the export is not read at all.
+  if [[ $(hive_backup_signing_mode) != pending ]] && [[ -e "$source/signature.json" || -L "$source/signature.json" ]]; then
     [[ -f "$source/signature.json" && ! -L "$source/signature.json" ]] || hive_die "$source/signature.json is not a signature file; nothing was imported"
     cp -- "$source/signature.json" "$work/export/signature.json"
   fi
@@ -233,7 +251,8 @@ hive_backups_import() (
     hive_die "The export holds hosts $(jq -r '.hosts|keys|join(", ")' <<< "$manifest"); this installation has $(jq -r '.hosts|keys|join(", ")' "$HIVE_CONFIG")"
   # Before any file is read: the signature over the manifest, verified with a public key this
   # controller recorded (or one the operator names by fingerprint). An unsigned export is refused
-  # unless HIVE_BACKUP_ACCEPT_UNSIGNED names this archive.
+  # unless HIVE_BACKUP_ACCEPT_UNSIGNED names this archive. Beside an Oathweave without the key
+  # store nothing is checked or demanded, and the hosts record the import as they always did.
   evidence=$(hive_backup_signing_import_check "$work/export" "$archive" "$source") || exit 1
   # An installation that encrypts its off-host copies takes back encrypted exports only: a plain
   # one at that destination is not a copy it made there. HIVE_BACKUP_ACCEPT_PLAINTEXT set to

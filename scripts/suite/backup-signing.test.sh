@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Signed backup exports: the first export creates the installation's signing key in Oathweave's
+# Signed backup exports, beside a release that pins an Oathweave with the key store (2.10.0 or
+# later) and beside one that does not. With the key store: the first export creates the installation's signing key in Oathweave's
 # key store and records its public key on the controller; an import verifies the signature with
 # openssl against that record, with Oathweave down; a changed, re-signed, unsigned or replayed
 # export is refused or named; rotation, a lost key file (a restore onto a new host), a lost
 # controller record and the overrides behave as documented; and an export of a real backup holds
-# Oathweave's sealed key but not the key-encryption key that opens it. No container is started:
+# Oathweave's sealed key but not the key-encryption key that opens it. Without the key store (an
+# earlier Oathweave pinned, or no release read): export, import, rehearse and restore are exactly
+# what they were before signing, with no signature written, demanded or read. No container is started:
 # docker is a fixture that answers the Oathweave CLI's keys commands with keys made here.
 set -Eeuo pipefail
 umask 077
@@ -126,7 +129,15 @@ lose_backups() { rm -rf -- "$temporary/a/backups/$1" "$temporary/b/backups/$1" "
 jq -nc --arg base "$temporary" '{installation:"example-suite",release:"0.1.0",origin:"https://hive.example.com",hosts:{a:{target:"local",directory:($base+"/a")},b:{target:"local",directory:($base+"/b")}},components:{oathweave:{host:"a"}},agents:[],inference:[]}' > "$temporary/config.json"
 state_file=$XDG_STATE_HOME/hive/example-suite/backup-signing-keys.json
 kek_file=$temporary/a/keystore/oathweave.kek
-load() { source "$ROOT/scripts/suite/controller.sh"; source "$ROOT/scripts/suite/retention.sh"; source "$ROOT/scripts/suite/retention-schedule.sh"; source "$ROOT/scripts/suite/backup-transfer.sh"; HIVE_CONFIG=$temporary/config.json HIVE_ROOT=$ROOT HIVE_VERSION=0.1.0 HIVE_ID=example-suite; }
+# A release manifest as far as the controller reads it for signing: the Oathweave it pins.
+release() { # OATHWEAVE_VERSION|none
+  local file="$temporary/release-$1.json"
+  if [[ "$1" == none ]]; then jq -nc '{schema:1,version:"0.1.0",components:{magnus:{version:"4.5.0"}}}' > "$file"
+  else jq -nc --arg version "$1" '{schema:1,version:"0.1.0",components:{oathweave:{version:$version}}}' > "$file"; fi
+  printf '%s\n' "$file"
+}
+# Every block below runs beside a release whose Oathweave has the key store, unless it says otherwise.
+load() { source "$ROOT/scripts/suite/controller.sh"; source "$ROOT/scripts/suite/retention.sh"; source "$ROOT/scripts/suite/retention-schedule.sh"; source "$ROOT/scripts/suite/backup-transfer.sh"; HIVE_CONFIG=$temporary/config.json HIVE_ROOT=$ROOT HIVE_VERSION=0.1.0 HIVE_ID=example-suite HIVE_MANIFEST=$(release 2.10.0); }
 # The signature of an export, checked here with openssl alone against a PEM file.
 openssl_verifies() { # EXPORT_DIRECTORY PEM_FILE
   jq -r .signature "$1/signature.json" | base64 -d > "$temporary/check.sig"
@@ -312,7 +323,7 @@ fingerprint=$(jq -r .fingerprint "$export_dir/signature.json")
   lose_backups manual-one; setup; mkdir -p "$temporary/a/retention"
   jq -n --arg sha "$(sha256sum "$temporary/a/backups/manual-one/state.tar.gz" | cut -d ' ' -f1)" '{schema:1,at:"2026-11-01T00:00:00Z",host:"a",imported:"manual-one",sha256:$sha}' > "$temporary/a/retention/import-20261101T000000Z-00000000.json"
   hive_backup_signing_restore_check manual-one 2> "$temporary/earlier.err" || exit 15
-  grep -q 'on host a was imported on 2026-11-01T00:00:00Z by a controller from before exports were signed' "$temporary/earlier.err" || { cat "$temporary/earlier.err" >&2; exit 15; }
+  grep -q 'on host a was imported on 2026-11-01T00:00:00Z without a signature check, by a release from before exports were signed' "$temporary/earlier.err" || { cat "$temporary/earlier.err" >&2; exit 15; }
   # An export of another installation, validly shaped, is still refused by name.
   copy; jq '.installation="other-suite"' "$export_dir/manifest.json" > "$temporary/case/manifest.json"
   refused 'another installation' "$temporary/case" 'belongs to installation other-suite' || exit 16
@@ -381,8 +392,6 @@ second_export=$temporary/out2/hive-backup-example-suite-manual-one
   mkdir -p "$temporary/down"
   if (FAKE_OATHWEAVE_DOWN=1 HIVE_BACKUP_TO=$temporary/down hive_backups_export manual-one) > /dev/null 2> "$temporary/down.err"; then exit 1; fi
   grep -q 'Oathweave did not answer the key store command; it must be running and healthy' "$temporary/down.err" && grep -q 'could not be signed; nothing was exported' "$temporary/down.err" && grep -q 'HIVE_BACKUP_EXPORT_UNSIGNED=manual-one' "$temporary/down.err" && [[ -z $(ls -A "$temporary/down") ]] || { cat "$temporary/down.err" >&2; exit 1; }
-  if (FAKE_OATHWEAVE_OLD=1 HIVE_BACKUP_TO=$temporary/down hive_backups_export manual-one) > /dev/null 2> "$temporary/old.err"; then exit 2; fi
-  grep -q 'has no key store' "$temporary/old.err" && [[ -z $(ls -A "$temporary/down") ]] || { cat "$temporary/old.err" >&2; exit 2; }
   if (FAKE_OATHWEAVE_DOWN=1 HIVE_BACKUP_EXPORT_UNSIGNED=another HIVE_BACKUP_TO=$temporary/down hive_backups_export manual-one) > /dev/null 2>&1; then exit 3; fi
   FAKE_OATHWEAVE_DOWN=1 HIVE_BACKUP_EXPORT_UNSIGNED=manual-one HIVE_BACKUP_TO=$temporary/down hive_backups_export manual-one > /dev/null 2> "$temporary/unsigned-export.err" || { cat "$temporary/unsigned-export.err" >&2; exit 4; }
   grep -q 'exporting backup manual-one WITHOUT a signature, because HIVE_BACKUP_EXPORT_UNSIGNED names it' "$temporary/unsigned-export.err" && [[ ! -e "$temporary/down/hive-backup-example-suite-manual-one/signature.json" ]] || exit 4
@@ -420,6 +429,174 @@ second_export=$temporary/out2/hive-backup-example-suite-manual-one
   cp "$temporary/state.keep" "$state_file"
   grep -q "is not this installation's record of trusted backup signing keys" "$temporary/corrupt.err" || { cat "$temporary/corrupt.err" >&2; exit 11; }
 ) || fail "An export that could not be signed was not refused, or an override did more than it says (status $?)"
+
+# The one threshold: signing begins with a release that pins Oathweave 2.10.0, and hosts are told.
+(
+  load
+  for version in 2.10.0 2.10.1 2.11.0 3.0.0 10.0.0; do
+    HIVE_MANIFEST=$(release "$version"); hive_oathweave_key_store && [[ $(hive_backup_signing_mode) == active ]] || { printf 'Oathweave %s did not sign\n' "$version" >&2; exit 1; }
+  done
+  # An earlier Oathweave, a candidate or unreadable version, no Oathweave in the release, a
+  # missing file and no release at all: no signing, never an error.
+  for version in 2.9.3 2.9.99 1.99.0 0.0.0 2.10.0-rc.1 2.10 v2.10.0 latest none; do
+    HIVE_MANIFEST=$(release "$version"); ! hive_oathweave_key_store && [[ $(hive_backup_signing_mode) == pending ]] || { printf 'Oathweave %s signed\n' "$version" >&2; exit 2; }
+  done
+  HIVE_MANIFEST=$temporary/missing.json; ! hive_oathweave_key_store && [[ $(hive_backup_signing_mode) == pending ]] || exit 3
+  printf 'not json\n' > "$temporary/broken.json"; HIVE_MANIFEST=$temporary/broken.json; ! hive_oathweave_key_store || exit 3
+  unset HIVE_MANIFEST; ! hive_oathweave_key_store && [[ $(hive_backup_signing_mode) == pending ]] || exit 3
+  [[ $(grep -c '>= \[2,10,0\]' "$ROOT/scripts/suite/controller.sh") == 1 ]] && ! grep -n '2,10,0\|\[2, *10' "$ROOT/scripts/suite/backup-signing.sh" "$ROOT/scripts/suite/backup-transfer.sh" "$ROOT/scripts/suite/backup-signing-host.sh" "$ROOT/scripts/suite/host-request.jq" || exit 4
+  # Hosts receive the answer as backupSigning, only beside such an Oathweave on an installation that places Oathweave.
+  request='IFS= read -r packet; jq -c "{signing:(.backupSigning // \"absent\")}" <<< "$packet"'
+  [[ $(HIVE_MANIFEST=$(release 2.10.0) hive_host a "$request" | jq -r .signing) == true ]] || exit 5
+  [[ $(HIVE_MANIFEST=$(release 2.9.3) hive_host a "$request" | jq -r .signing) == absent && $(hive_host a "$request" | jq -r .signing) == absent ]] || exit 5
+  jq '.components={}' "$temporary/config.json" > "$temporary/plain.json"
+  [[ $(HIVE_CONFIG=$temporary/plain.json HIVE_MANIFEST=$(release 2.10.0) hive_host a "$request" | jq -r .signing) == absent ]] || exit 5
+  [[ $(HIVE_CONFIG=$temporary/plain.json HIVE_MANIFEST=$(release 2.10.0) hive_backup_signing_mode) == none && $(HIVE_CONFIG=$temporary/plain.json hive_backup_signing_mode) == none ]] || exit 6
+) || fail "The Oathweave key store threshold is not one number read from the release (status $?)"
+
+# Beside an Oathweave without the key store (the pinned 2.9.3, or no release read) every backup
+# command is what it was before signing: nothing is signed, demanded, read or recorded about
+# signatures, Oathweave is never asked, and no override is needed.
+for before in 2.9.3 no-release; do
+(
+  load; setup
+  if [[ "$before" == no-release ]]; then unset HIVE_MANIFEST; else HIVE_MANIFEST=$(release "$before"); fi
+  calls=$(wc -l < "$HIVE_TEST_DOCKER_LOG"); record=$(sha256sum "$state_file" | cut -d ' ' -f1)
+  mv "$temporary/a/keystore" "$temporary/keystore.aside"
+  mkdir -p "$temporary/before-$before"
+  # Oathweave is not asked, so it may as well be down: the scheduled copy keeps working.
+  FAKE_OATHWEAVE_DOWN=1 HIVE_BACKUP_TO=$temporary/before-$before hive_backups_export manual-one > "$temporary/before.out" 2> "$temporary/before.err" || { cat "$temporary/before.err" >&2; exit 1; }
+  plain=$temporary/before-$before/hive-backup-example-suite-manual-one
+  [[ $(ls -A "$plain" | LC_ALL=C sort | tr '\n' ' ') == 'a.tar b.tar manifest.json ' ]] || exit 2
+  # The manifest, the controller's record of the export and the output have their earlier shape.
+  jq -e '(keys==["archive","encrypted","exportedAt","hosts","installation","installationRelease","kind","recipient","schema"]) and all(.hosts[]; keys==["bytes","file","sha256"])' "$plain/manifest.json" >/dev/null || { cat "$plain/manifest.json" >&2; exit 3; }
+  tail -1 "$XDG_STATE_HOME/hive/example-suite/exports.jsonl" | jq -e 'keys==["archive","at","destination","encrypted","hosts","verified"]' >/dev/null || exit 4
+  hive_backup_exports_print | tail -1 | grep -q 'manual-one to .* at [0-9TZ:-]* (not encrypted)$' || exit 4
+  ! grep -qi 'sign' "$temporary/before.out" || exit 5
+  # One plain line says why, and names what the release pins.
+  [[ $(grep -c 'Hive: Backups are not signed until the suite pins an Oathweave with the key store (2.10.0 or later)' "$temporary/before.err") == 1 ]] || { cat "$temporary/before.err" >&2; exit 6; }
+  if [[ "$before" == no-release ]]; then grep -q 'this run read no signed release' "$temporary/before.err" || exit 6; else grep -q "this release pins Oathweave $before" "$temporary/before.err" || exit 6; fi
+  [[ $(grep -c . "$temporary/before.err") == 2 ]] && grep -q 'not encrypted and holds product secrets, keys and certificates. Keep it owner-only, or export again with --encrypt AGE_RECIPIENT.$' "$temporary/before.err" || { cat "$temporary/before.err" >&2; exit 6; }
+  # Import of that export: no override, and each host records it as it always did.
+  lose_backups manual-one
+  HIVE_BACKUP_FROM=$plain hive_backups_import > "$temporary/before-import.out" 2> "$temporary/before-import.err" || { cat "$temporary/before-import.err" >&2; exit 7; }
+  [[ ! -s "$temporary/before-import.err" ]] && grep -q 'Imported backup manual-one on 2 host(s)' "$temporary/before-import.out" || { cat "$temporary/before-import.err" >&2; exit 7; }
+  jq -e 'keys==["at","composeRunHere","composeSHA256","host","imported","schema","sha256"]' "$temporary/a"/retention/import-*.json >/dev/null || { cat "$temporary/a"/retention/import-*.json >&2; exit 8; }
+  # A signed export (here by a key this controller distrusted) imports as before: its signature
+  # file is not read, whatever it holds, and one line says it was not checked.
+  for variant in signed broken linked; do
+    rm -rf -- "$temporary/case"; cp -a "$export_dir" "$temporary/case"; lose_backups manual-one
+    case $variant in broken) printf 'not json\n' > "$temporary/case/signature.json";; linked) rm -f -- "$temporary/case/signature.json"; ln -s /etc/passwd "$temporary/case/signature.json";; esac
+    HIVE_BACKUP_FROM=$temporary/case hive_backups_import > /dev/null 2> "$temporary/before-signed.err" || { cat "$temporary/before-signed.err" >&2; exit 9; }
+    [[ $(grep -c . "$temporary/before-signed.err") == 1 ]] && grep -q 'this export carries a signature, which is not checked. Backups are not signed until' "$temporary/before-signed.err" || { cat "$temporary/before-signed.err" >&2; exit 9; }
+    jq -e 'has("export")|not' "$temporary/b"/retention/import-*.json >/dev/null && [[ -f "$temporary/b/backups/manual-one/state.tar.gz" ]] || exit 10
+  done
+  # The overrides and the signer variable mean nothing here, and change nothing.
+  lose_backups manual-one
+  HIVE_BACKUP_TRUST_SIGNER=nonsense HIVE_BACKUP_ACCEPT_UNSIGNED=another HIVE_BACKUP_FROM=$plain hive_backups_import > /dev/null 2>&1 || exit 11
+  # A rehearsal or restore checks nothing about signatures, even of a backup whose record would stop it otherwise.
+  printf 'changed after import\n' >> "$temporary/b/backups/manual-one/state.tar.gz"
+  hive_backup_signing_restore_check manual-one > "$temporary/before-restore.out" 2>&1 && [[ ! -s "$temporary/before-restore.out" ]] || { cat "$temporary/before-restore.out" >&2; exit 12; }
+  # backups signing answers in one sentence; nothing is created, rotated or distrusted.
+  hive_backups_command signing status > "$temporary/before-status" 2>&1 || { cat "$temporary/before-status" >&2; exit 13; }
+  grep -q 'Backups are not signed until the suite pins an Oathweave with the key store (2.10.0 or later); .* Until then export, import, rehearse and restore work as before, and this record is not used.' "$temporary/before-status" && ! grep -q 'backups signing init' "$temporary/before-status" || { cat "$temporary/before-status" >&2; exit 13; }
+  for subcommand in init rotate "distrust $fingerprint"; do
+    # shellcheck disable=SC2086
+    if hive_backups_command signing $subcommand > "$temporary/before-command" 2>&1; then exit 14; fi
+    grep -q "^Hive: Backups are not signed until the suite pins an Oathweave with the key store (2.10.0 or later); .* backups signing ${subcommand%% *} has nothing to act on until then; nothing was changed$" "$temporary/before-command" || { cat "$temporary/before-command" >&2; exit 14; }
+  done
+  if hive_backups_command signing unknown > /dev/null 2>&1; then exit 14; fi
+  # A host refuses a signing request this release should never send.
+  if hive_backup_signing_action backup-signing-sign "$(jq -nc --arg digest "$(printf '%064d' 1)" '{signing:{key:"hive-backup-example-suite",context:"hive-backup-export-manifest/v1",digest:$digest}}')" > /dev/null 2> "$temporary/before-host.err"; then exit 15; fi
+  grep -q 'This release does not sign backups: it pins an Oathweave without the key store' "$temporary/before-host.err" || { cat "$temporary/before-host.err" >&2; exit 15; }
+  # Copies an earlier, signing release left at the destination are still pruned whole.
+  mkdir -p "$temporary/before-copies-$before"
+  for name in scheduled-20260301000000-0000000a scheduled-20260302000000-0000000b; do
+    for host in a b; do backup "$host" "$name"; done
+    HIVE_BACKUP_TO=$temporary/before-copies-$before hive_backups_export "$name" > /dev/null 2>&1 || exit 16
+  done
+  printf '{}\n' > "$temporary/before-copies-$before/hive-backup-example-suite-scheduled-20260301000000-0000000a/signature.json"
+  hive_backup_exports_prune "$temporary/before-copies-$before" 1 > /dev/null 2>&1 && [[ ! -e "$temporary/before-copies-$before/hive-backup-example-suite-scheduled-20260301000000-0000000a" ]] || exit 16
+  # Throughout: Oathweave was never asked, no key file was made, and the record of keys is untouched.
+  [[ $(wc -l < "$HIVE_TEST_DOCKER_LOG") == "$calls" && ! -e "$temporary/a/keystore" && $(sha256sum "$state_file" | cut -d ' ' -f1) == "$record" ]] || exit 17
+  mv "$temporary/keystore.aside" "$temporary/a/keystore"
+) || fail "Beside an Oathweave without the key store ($before) backups were not what they were before signing (status $?)"
+done
+
+# Across the threshold. An export made below it is unsigned: at or above it, it needs the named
+# override like any export from before signing. And a release that pins an Oathweave with the key
+# store while the one running has none (not yet upgraded, or the key store shipped under another
+# version) exports unsigned as before instead of failing, and says so.
+(
+  load; setup
+  plain=$temporary/before-2.9.3/hive-backup-example-suite-manual-one
+  lose_backups manual-one
+  if (HIVE_BACKUP_FROM=$plain hive_backups_import) > /dev/null 2> "$temporary/across.err"; then exit 1; fi
+  grep -q 'is not signed (it has no signature.json); nothing was imported' "$temporary/across.err" && grep -q "run: HIVE_BACKUP_ACCEPT_UNSIGNED=manual-one ./hive.sh backups import --from $plain" "$temporary/across.err" || { cat "$temporary/across.err" >&2; exit 1; }
+  HIVE_BACKUP_ACCEPT_UNSIGNED=manual-one HIVE_BACKUP_FROM=$plain hive_backups_import > /dev/null 2>&1 || exit 2
+  # The running Oathweave does not know the keys command.
+  setup; mv "$temporary/a/keystore" "$temporary/keystore.aside"; mkdir -p "$temporary/early"
+  count=$(jq '.keys|length' "$state_file")
+  FAKE_OATHWEAVE_OLD=1 HIVE_BACKUP_TO=$temporary/early hive_backups_export manual-one > "$temporary/early.out" 2> "$temporary/early.err" || { cat "$temporary/early.err" >&2; exit 3; }
+  early=$temporary/early/hive-backup-example-suite-manual-one
+  [[ $(ls -A "$early" | LC_ALL=C sort | tr '\n' ' ') == 'a.tar b.tar manifest.json ' ]] || exit 4
+  grep -q 'the Oathweave running on this installation has no key store, although this release pins one that does; the export is NOT signed' "$temporary/early.err" && ! grep -q 'Signed by' "$temporary/early.out" || { cat "$temporary/early.err" >&2; exit 5; }
+  tail -1 "$XDG_STATE_HOME/hive/example-suite/exports.jsonl" | jq -e '.signed==false and .verified==true' >/dev/null || exit 6
+  # Nothing was created for a key store that is not there.
+  [[ ! -e "$temporary/a/keystore" && $(jq '.keys|length' "$state_file") == "$count" ]] || exit 7
+  FAKE_OATHWEAVE_OLD=1 hive_backup_signing_command status > "$temporary/early-status" 2>&1 || exit 8
+  grep -q 'The Oathweave running on this installation has no key store, although this release pins one that does' "$temporary/early-status" || { cat "$temporary/early-status" >&2; exit 8; }
+  for subcommand in init rotate; do
+    if FAKE_OATHWEAVE_OLD=1 hive_backup_signing_command "$subcommand" > "$temporary/early-command" 2>&1; then exit 9; fi
+    grep -q 'Oathweave refused: The Oathweave running on this host has no key store .* (NO_KEY_STORE)' "$temporary/early-command" && [[ ! -e "$temporary/a/keystore" ]] || { cat "$temporary/early-command" >&2; exit 9; }
+  done
+  mv "$temporary/keystore.aside" "$temporary/a/keystore"
+  # Its import by this release is refused like any unsigned export, with the override named.
+  lose_backups manual-one
+  if (HIVE_BACKUP_FROM=$early hive_backups_import) > /dev/null 2>&1; then exit 10; fi
+  # Every other failure to sign still stops the export: a usage error of a key store that is there is not "no key store".
+  mv "$temporary/bin/docker" "$temporary/bin/docker.real"
+  printf '#!/usr/bin/env bash\nprintf "hive-iam-server: keys sign does not take --rotate-if-sealed. Run --help for usage.\\n" >&2\nexit 2\n' > "$temporary/bin/docker"; chmod 700 "$temporary/bin/docker"
+  setup; mkdir -p "$temporary/usage"
+  if (HIVE_BACKUP_TO=$temporary/usage hive_backups_export manual-one) > /dev/null 2> "$temporary/usage.err"; then mv "$temporary/bin/docker.real" "$temporary/bin/docker"; exit 11; fi
+  mv "$temporary/bin/docker.real" "$temporary/bin/docker"
+  grep -q 'could not be signed; nothing was exported' "$temporary/usage.err" && [[ -z $(ls -A "$temporary/usage") ]] || { cat "$temporary/usage.err" >&2; exit 11; }
+) || fail "An export from before the threshold, or an Oathweave without the key store beside a release that pins one, was not handled as documented (status $?)"
+
+# Through hive.sh itself: export, import and signing read the signed release when there is one
+# (the --manifest given, or the installation's release in the checkout), verified like every
+# release, and follow the Oathweave it pins; without one they run as before signing.
+(
+  e2e=$temporary/e2e; mkdir -p "$e2e/install/config" "$e2e/home"
+  jq --arg base "$e2e/install" '.hosts.control={target:"local",directory:$base} | .console.runtimeFile=($base+"/config/runtime.json") | .components|=with_entries(.key as $name|if .value.envFile then .value.envFile=($base+"/config/"+$name+".env") else . end|if .value.configDirectory then .value.configDirectory=($base+"/config/"+$name) else . end)' "$ROOT/examples/installation.json" > "$e2e/config.json"
+  installation=$(jq -r .installation "$e2e/config.json")
+  jq -nc --arg id "$installation" '{installation:$id,host:"control",uuid:"fixture-uuid"}' > "$e2e/install/installation.json"
+  printf '%s\n' "$compose_fixture" > "$e2e/install/compose.json"
+  openssl genpkey -algorithm ED25519 -out "$e2e/publisher.key" 2>/dev/null; openssl pkey -in "$e2e/publisher.key" -pubout -out "$e2e/publisher.pub"
+  source "$ROOT/scripts/suite/test-catalog.sh"
+  signed_release() { # OATHWEAVE_VERSION
+    jq -n --slurpfile config "$e2e/config.json" --arg user "$(id -u):$(id -g)" --arg oathweave "$1" '$config[0] as $c | {schema:1,version:$c.release,profiles:{core:($c.components|keys),full:($c.components|keys)},
+      components:($c.components|keys|map({key:.,value:{image:("example.com/"+.+"@sha256:"+("0"*64)),service:{user:$user,healthcheck:{test:["CMD","true"]}}}})|from_entries)} |
+      .components.hivexui.kind="static-ui" | .components.ingress.kind="ingress" | .components.oathweave.version=$oathweave' > "$e2e/release-$1.json"
+    hive_test_catalog "$e2e/release-$1.json"
+    openssl pkeyutl -sign -inkey "$e2e/publisher.key" -rawin -in "$e2e/release-$1.json" -out "$e2e/release-$1.json.sig"
+  }
+  signed_release 2.9.3; signed_release 2.10.0
+  hive() { HOME=$e2e/home "$ROOT/hive.sh" backups "$@" --config "$e2e/config.json" --non-interactive; }
+  hive signing status --manifest "$e2e/release-2.9.3.json" --trust-key "$e2e/publisher.pub" > "$e2e/below" 2>&1 || { cat "$e2e/below" >&2; exit 1; }
+  grep -q 'Backups are not signed until the suite pins an Oathweave with the key store (2.10.0 or later); this release pins Oathweave 2.9.3' "$e2e/below" || { cat "$e2e/below" >&2; exit 1; }
+  hive signing status --manifest "$e2e/release-2.10.0.json" --trust-key "$e2e/publisher.pub" > "$e2e/above" 2>&1 || { cat "$e2e/above" >&2; exit 2; }
+  grep -q "Oathweave holds no key hive-backup-$installation yet" "$e2e/above" && ! grep -q 'not signed until' "$e2e/above" || { cat "$e2e/above" >&2; exit 2; }
+  # No release in the checkout for this installation's version, and none given: as before signing.
+  [[ ! -e "$ROOT/releases/$(jq -r .release "$e2e/config.json").json" ]] || exit 3
+  hive signing status > "$e2e/none" 2>&1 && grep -q 'this run read no signed release' "$e2e/none" || { cat "$e2e/none" >&2; exit 3; }
+  if hive signing init > "$e2e/none-init" 2>&1; then exit 4; fi
+  grep -q 'backups signing init has nothing to act on until then; nothing was changed' "$e2e/none-init" || { cat "$e2e/none-init" >&2; exit 4; }
+  # A release is believed only with its publisher's signature.
+  jq '.components.oathweave.version="2.10.0"' "$e2e/release-2.9.3.json" > "$e2e/forged.json"; cp "$e2e/release-2.9.3.json.sig" "$e2e/forged.json.sig"
+  if hive signing status --manifest "$e2e/forged.json" --trust-key "$e2e/publisher.pub" > "$e2e/forged" 2>&1; then exit 5; fi
+  grep -q 'Release signature verification failed' "$e2e/forged" || { cat "$e2e/forged" >&2; exit 5; }
+) || fail "hive.sh backups did not follow the signed release for signing (status $?)"
 
 # A new controller machine: no record. The operator names the fingerprint; the export's own key is
 # trusted only if it has exactly that fingerprint, and is then recorded.
@@ -549,4 +726,4 @@ second_export=$temporary/out2/hive-backup-example-suite-manual-one
   if hive_backups_command signing unknown > /dev/null 2>&1; then exit 2; fi
   if (HIVE_BACKUP_TO=/tmp hive_backups_command signing status) > /dev/null 2>&1; then exit 3; fi
 ) || fail "The signing code is not part of the controller runtime, or its command accepts anything (status $?)"
-printf 'Passed: the first export creates the signing key and its key file and records the public key; exports are signed and imports verify with openssl and the controller record alone, with Oathweave down; changed, rebuilt, re-signed and unsigned exports are refused, with one named override that prints what it trusts; rotation keeps earlier keys, distrust stops them; a lost key file rotates the key visibly and a lost record takes the fingerprint from the operator only; rehearse and restore check an imported backup against its signed export; and an export of a real backup holds the sealed key but not the key-encryption key.\n'
+printf 'Passed: the first export creates the signing key and its key file and records the public key; exports are signed and imports verify with openssl and the controller record alone, with Oathweave down; changed, rebuilt, re-signed and unsigned exports are refused, with one named override that prints what it trusts; rotation keeps earlier keys, distrust stops them; a lost key file rotates the key visibly and a lost record takes the fingerprint from the operator only; rehearse and restore check an imported backup against its signed export; an export of a real backup holds the sealed key but not the key-encryption key; and beside an Oathweave without the key store, or with no release read, every backup command is what it was before signing, while an Oathweave that turns out to have no key store beside a release that pins one exports unsigned and says so.\n'
