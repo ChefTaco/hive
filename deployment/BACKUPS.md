@@ -637,7 +637,7 @@ an export of this installation with exactly its hosts, checks every file against
 controller lock before the backup appears in `backups/`. It never replaces an existing backup: when
 a host already holds the same verified archive, as after an import that stopped at a later host, it
 accepts that copy, so repeating the import completes every host.
-From a suite release that pins Oathweave 2.10.0 or later, an export is signed (see
+From suite 3.23.0, the first release that pins Oathweave 2.10.0, an export is signed (see
 [Signed exports](#signed-exports)): `import` verifies the signature over the manifest before it
 reads any file, so a copy that was changed where it is kept, with its checksums recomputed, is
 refused. Before that, an export is not signed: its manifest, receipts and checksums are stored
@@ -667,8 +667,8 @@ so whoever can write the destination could change a copy and recompute every che
 export closes that: it is signed with a key that only the installation holds, and `import`,
 `rehearse` and `restore` verify the signature.
 
-**When signing begins.** With the first suite release that pins **Oathweave 2.10.0 or later**,
-the first Oathweave with the key store that holds the signing key. The controller reads the
+**When signing begins.** With suite 3.23.0, the first release that pins **Oathweave 2.10.0 or
+later**, the first Oathweave with the key store that holds the signing key. The controller reads the
 pinned version from the signed release manifest it runs for (one number,
 `hive_oathweave_key_store` in `scripts/suite/controller.sh`; if the key store ships in an
 Oathweave of another number, that number and this paragraph change together). It does not

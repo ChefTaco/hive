@@ -293,6 +293,13 @@
       "when": "Studio is installed and its data is on the earlier format",
       "note": "Oathweave 2.9.3 stops returning TOTP secrets from its user routes; re-enroll authenticator apps afterwards. No migration from 3.22.0 or 3.22.1.",
       "upgrading": "suite-3222-oathweave-293"
+    },
+    {
+      "to": "3.23.0",
+      "from": "3.21.3, 3.22.0, 3.22.1 or 3.22.2",
+      "flag": "always",
+      "note": "Security releases of every product. Oathweave 2.10.0 migrates its store (the key store, `oathweave-managed-format-3`), and full installations also apply one Magnus 4.5.0 and one Embermend 0.8.0 migration; the way back is the pre-upgrade backup. Backup exports are signed from this release. With an external Magnus, upgrade it to 4.5.0 first. Run `post-upgrade` afterwards for the Magnus 4.5.0 host agent, which stages Ardent 3.10.0. From 3.21.3 with Studio, the upgrade also crosses the Studio schema 17 boundary of 3.22.0.",
+      "upgrading": "suite-3230-product-security-releases-the-oathweave-key-store-and-signed-backups"
     }
   ]
 }
