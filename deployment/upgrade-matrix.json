@@ -285,6 +285,14 @@
       "when": "Studio is installed and its data is on the earlier format",
       "note": "HiveXUI 0.21.1 adds Danger Operations. Magnus 4.4.1 supports unenrolling retired nodes. No migration from 3.22.0.",
       "upgrading": "suite-3221-node-unenrollment"
+    },
+    {
+      "to": "3.22.2",
+      "from": "3.21.3, 3.22.0 or 3.22.1",
+      "flag": "when",
+      "when": "Studio is installed and its data is on the earlier format",
+      "note": "Oathweave 2.9.3 stops returning TOTP secrets from its user routes; re-enroll authenticator apps afterwards. No migration from 3.22.0 or 3.22.1.",
+      "upgrading": "suite-3222-oathweave-293"
     }
   ]
 }
