@@ -22,7 +22,9 @@ data formats; see [Suite 3.15.0](#suite-3150-product-security-round)), and an in
 a suite-managed Magnus moving from a release before 3.15.2 to 3.15.2 or later (one Magnus
 migration; see [Suite 3.15.2](#suite-3152-emberpath-client-keys-for-agents-and-step-up-only-before-a-change)), and
 every installation moving from a release before 3.17.0 to 3.17.0 or later (HiveSkills 1.12.0's data
-format; see [Suite 3.17.0](#suite-3170-hiveskills-format-6-cindertraces-magnus-inventory-and-embermend-jobsrecover)). An
+format; see [Suite 3.17.0](#suite-3170-hiveskills-format-6-cindertraces-magnus-inventory-and-embermend-jobsrecover)), and
+every installation moving from a release before 3.23.0 to 3.23.0 or later (Oathweave 2.10.0's key
+store; see [Suite 3.23.0](#suite-3230-product-security-releases-the-oathweave-key-store-and-signed-backups)). An
 installation that runs Magnus moves to 3.9.0 or later (Magnus 3) from 3.8.1 only, after its nodes
 have their keys; see [Suite 3.9.0](#suite-390-magnus-301-node-keys-only). An installation that runs
 Magnus moves to a release pinning Magnus 4.0.0 only from one whose Magnus is 3.7.0 or later (suite
@@ -32,64 +34,132 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
-## Unreleased: installer verification and ingress hardening
+## Suite 3.23.0: product security releases, the Oathweave key store and signed backups
 
-- **Oathweave 2.10.0 migrates its database: `--allow-migrations`, and no code-only rollback.** A
-  release that pins Oathweave 2.10.0 or later moves Oathweave's store from
-  `oathweave-managed-format-2` to `oathweave-managed-format-3` (the key store: two new tables and
-  one new permission on three system roles). The upgrade needs `--allow-migrations`; without it
-  the compatibility step stops before anything changes ("Storage transition needs
-  --allow-migrations"). Oathweave 2.9.3 and older refuse the migrated database, so a rollback to
-  an earlier release is the rehearsed restore of the pre-upgrade backup: keep that backup. An
-  installation still on `oathweave-v1` (a release before 3.15.0) upgrades through a release from
-  3.15.0 to 3.22.2 first.
-- **Magnus 4.5.0 and Embermend after 0.7.2 each add one database migration.** They need no
-  storage transition of their own: the upgrade runs each product's exact verifier on the restored
-  copy, finds the migration pending and, with `--allow-migrations`, runs the product's `migrate`.
-  The earlier Magnus and Embermend would start on the migrated databases, but their own verifiers
-  refuse them, so a later change of the rolled-back installation would be held: roll back by
-  restoring the pre-upgrade backup, as for Oathweave.
-- **Operators lose reach into the Magnus host's own node (Magnus 4.5.0).** On an installation whose
-  Magnus the suite runs on the console host, the upgrade adds
-  `MAGNUS_CONTROL_HOST_NODES=CONSOLE_HOST_NAME` to `config/magnus.env`, unless the setting is
-  already there. From then on commands, file access, schedules and the like on that node need a
-  Magnus administrator; an operator, a viewer and a service credential below administrator get
-  `403 CONTROL_HOST_ADMIN_ONLY`. Check afterwards that the name is the one Magnus shows for that
-  node; with a Magnus on another host, or a node registered under another name, set the node's id
-  yourself. See [The node Magnus itself runs on](deployment/FULL.md#the-node-magnus-itself-runs-on).
+3.23.0 pins Oathweave 2.10.0, Emberpath 2.14.0, HiveMem 1.14.0, HiveSkills 1.13.0, HiveXUI 0.22.0,
+Magnus 4.5.0 (server, fleet gateway and host agent, which stages Ardent 3.10.0), Cindertrace
+0.13.0, ChatterMost 0.13.0, Emberfold 0.8.0, Ardent Project Studio 0.13.0, Embermend 0.8.0 and the
+Hive Registry 1.7.0 (image 2.0.17). The ingress image and the datastore profile are those of
+3.22.2. The controller changes. Read all of this before you run `plan`: the upgrade cannot be
+undone without the backup, and several products change what people and clients may do.
 
-- **Ardent Project Studio acts for people through Oathweave token exchange.** Studio releases
-  after 0.12.0 no longer tell Magnus who a person is: they exchange the person's own token at
-  Oathweave for one addressed to Magnus. For that, Oathweave needs one entry in
-  `IAM_TOKEN_EXCHANGE_POLICIES` (`config/oathweave.env`), under Studio's Magnus client:
+Upgrade from 3.21.3, 3.22.0, 3.22.1 or 3.22.2. From 3.21.3 with Studio installed, the same upgrade
+crosses the [Studio schema 17 boundary](#suite-3220-reviewed-agent-workflows-and-studio-schema-17).
+From an earlier release, the conditions of the releases in between apply as well: a suite-managed
+Magnus must already be 4.0.0 or later (suite 3.18.0 or later), and an installation whose Oathweave
+store is still `oathweave-v1` (a release before 3.15.0) upgrades through a release from 3.15.0 to
+3.22.2 first.
+
+**Every upgrade to 3.23.0 needs `--allow-migrations`, and its way back is the pre-upgrade backup:**
+
+- Oathweave 2.10.0 moves its store from `oathweave-managed-format-2` to
+  `oathweave-managed-format-3` (the key store: two new tables and one new permission on three
+  system roles). Without the flag the compatibility step stops before anything changes ("Storage
+  transition needs --allow-migrations"). The upgrade rehearses Oathweave's `migrate` on the
+  restored backup, then runs it once on the stopped store. Oathweave 2.9.3 and older refuse the
+  migrated database, so a code-only `rollback` from 3.23.0 is refused.
+- On a full installation, Magnus 4.5.0 (`20261203120000_hermes_registry_slug_owners`, one small
+  table) and Embermend 0.8.0 (`20261203000000_ingesting_actor`, four nullable columns) add one
+  database migration each. They need no storage transition of their own: the upgrade runs each
+  product's exact verifier on the restored copy, finds the migration pending and runs the
+  product's `migrate`. The earlier Magnus and Embermend would start on the migrated databases,
+  but the suite's exact verifiers for them refuse those databases, so the way back is the same
+  backup.
+- No other product migrates data. Emberpath, HiveMem, HiveSkills, Cindertrace, ChatterMost and
+  Studio keep their formats (Studio stays on schema 17).
+
+**Before the upgrade.** Check these on the running installation; each one is quick.
+
+1. **An external Magnus is upgraded first.** With `external.magnus` in `installation.json`, the
+   suite cannot see which Magnus runs. Upgrade that Magnus to 4.5.0 or later on its own host
+   before you upgrade the suite (or add Studio). On an installation with Studio the upgrade
+   writes the token-exchange entry described below, and an earlier Magnus would take a token
+   Studio exchanged for the person's own sign-in on every route; Studio 0.13.0 also no longer
+   sends the header an earlier Magnus reads. If you cannot upgrade Magnus first, keep the suite
+   on its current release. Without Studio an earlier external Magnus keeps working, and the
+   console's captured-skills page says that this Magnus does not offer the review.
+2. **The name of the node Magnus runs on.** Where the suite runs Magnus on the console host, the
+   upgrade writes that host's name as the node Magnus itself runs on (see "What the upgrade
+   writes by itself"): the name `./hive.sh magnus-agent install` registers the host's agent under,
+   which `./hive.sh magnus-agent status --config FILE` prints as `hostFqdn`. Check in Magnus that
+   the node of that host carries this name. If it carries another, or Magnus runs on another
+   host, set `MAGNUS_CONTROL_HOST_NODES` yourself as described in
+   [The node Magnus itself runs on](deployment/FULL.md#the-node-magnus-itself-runs-on).
+3. **Oathweave's audit history.** From this release Oathweave deletes database audit rows older
+   than `AUDIT_MAX_AGE_DAYS` (default 365), a bounded number each hour, beginning about a minute
+   after it starts. To keep more history in the database, set a larger value in
+   `config/oathweave.env` before the upgrade; a value below 1 prunes nothing. The audit files were
+   already pruned this way.
+4. **Embermend approvals older than 72 hours.** An approval given more than 72 hours before the
+   upgrade stops working at the upgrade, and a plan whose window opens more than 72 hours after
+   its approval needs approving again. Let waiting plans run first, approve them again after the
+   upgrade, or set a longer `EMBERMEND_APPROVAL_MAX_HOURS` before the upgrade, the same value in
+   `config/embermend.env` and `config/embermend-worker.env`.
+5. **ChatterMost's File upload switch.** If **System > File upload** was ever switched off,
+   uploads kept working until now and stop with this release. Switch it on before the upgrade if
+   people upload files.
+6. **Settings you changed yourself.** What the suite writes passes every new start check. If you
+   set one of these by hand, review it first:
+   - `HIVE_SKILLS_TRUSTED_PROXIES` in `config/hiveskills.env` (it applies only where the
+     controller sets none: a HiveSkills with its own published endpoint, or on another host than
+     the ingress). A range written as an IPv4-mapped IPv6 address (`::ffff:10.0.0.0/8`) now
+     stops HiveSkills at start: write `10.0.0.0/8`. An IPv6 range such as `::/0` no longer
+     trusts IPv4 peers: list the IPv4 range as well.
+   - `HIVE_SKILLS_CANARY_PROMOTE_AFTER=1` now behaves as `2` (see HiveSkills below).
+   - Oathweave behind a reverse proxy of your own that sends `X-Real-IP` but no
+     `X-Forwarded-For`: have it send `X-Forwarded-For`, or set `TRUST_X_REAL_IP=true`; otherwise
+     every client is seen as the proxy. The suite ingress sends `X-Forwarded-For`.
+   - Cindertrace: collector secrets (`SECURITY_FUSION_COLLECTOR_CREDENTIALS_JSON`,
+     `SECURITY_FUSION_INGEST_SECRET`) of at least 32 characters, and `SECURITY_FUSION_UDP_SENDERS`
+     when UDP input is on with a bind that is not loopback; otherwise the collector does not
+     start. The suite's secrets are longer and it keeps UDP off.
+   - Emberpath: a plain-HTTP `HIVEMEM_INTERNAL_URL` to an address that is not loopback stops the
+     start while a HiveMem credential is set. The suite's value is unaffected.
+   - Product body limits raised above the ingress ceilings (for example
+     `ARDENT_STUDIO_MAX_BLOB_BYTES` over 64 MiB, Emberpath's `MAX_REQUEST_BODY_BYTES` over 64 MiB
+     or `MAX_ADMIN_BODY_BYTES` over 4 MiB, or `HIVEMEM_MAX_BODY_BYTES` over 64 MiB): add the
+     matching `HIVE_INGRESS_MAX_BODY_*` line to `config/ingress.env`, as
+     [Request limits at the ingress](deployment/README.md#request-limits-at-the-ingress) lists.
+   - ChatterMost: `RATE_LIMIT_LOGIN_ACCOUNT_MAX` and `RATE_LIMIT_LOGIN_SOURCE_MAX` keep their
+     names and change their meaning (see sign-in limits below).
+7. **Two deprecated switches stay unset.** `IAM_LEGACY_ROUTER_OPERATOR_HEADER=true` (Oathweave)
+   and `MAGNUS_ARDENT_ACTING_SUBJECT_HEADER=legacy` (Magnus) bring back the headers this release
+   stops believing. Both exist for installations that upgrade one product at a time, log a
+   warning at start, and are to be removed in their product's next release (Oathweave's next
+   minor release). The suite upgrades the products together and sets neither; do not add them.
+
+**The upgrade.**
+
+```bash
+./hive.sh plan    --config ~/.config/hive/ID/installation.json --release 3.23.0 --allow-migrations
+./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release 3.23.0 --allow-migrations
+```
+
+Keep the pre-upgrade backup the upgrade takes, with its rehearsal, until you are sure you stay on
+3.23.0.
+
+**What the upgrade writes by itself**, after the pre-change backup and before any service starts:
+
+- **`MAGNUS_CONTROL_HOST_NODES` in `config/magnus.env`**, where the suite runs Magnus on the
+  console host: the console's host name, under which `./hive.sh magnus-agent install` registers
+  that host's agent (`Magnus control host: ... now names NAME in MAGNUS_CONTROL_HOST_NODES`). It
+  writes nothing when the setting is already there, an empty one included (it says so when the
+  value does not name that node), when Magnus runs on another host than the console, and for an
+  external Magnus. A name that no node has is ignored by Magnus without a warning, which is why
+  step 2 above matters.
+- **The Studio token-exchange entry in `config/oathweave.env`**, on an installation that runs
+  Studio (`Studio token exchange: … now has the ardentstudio-magnus entry`):
 
   ```json
   {"ardentstudio-magnus":{"subjectAudiences":["ardentstudio"],"audiences":{"magnus":{"permissions":["magnus:view","magnus:operate","magnus:admin"],"lifetimeSeconds":120}}}}
   ```
 
-  Nothing is for you to do on an installation whose Magnus the suite runs. Fresh setup and
-  `add ardentstudio` write the entry, and `upgrade` merges it into an installation that already
-  runs Studio, after the pre-change backup and before any service starts (it prints
-  `Studio token exchange: … now has the ardentstudio-magnus entry`). Entries you wrote for other
-  clients stay as they are, an entry under `ardentstudio-magnus` that differs from the one above
-  is kept and reported, and a repeat changes nothing. The entry is all Oathweave needs: from the
-  Oathweave release after 2.9.3, Oathweave exchanges for a client it manages through
-  `IAM_MACHINE_CLIENT_SECRETS`, as this one is, while its entry exists, and stores nothing on
-  the client's record. Oathweave 2.9.3 and earlier ignore the entry for such
-  a client, so beside one a Studio release that exchanges tokens answers
-  `409 TOKEN_EXCHANGE_NOT_CONFIGURED` for agent changes, previews, development notes, studies and
-  New Agent; projects, team turns, reviews and reads keep working.
-
-  The suite writes the entry only beside a Magnus that accepts an exchanged token on its Ardent
-  bridge alone, because an earlier Magnus would take such a token for the person's own sign-in on
-  every route: a release that pins Magnus 4.5.0 or later, or an installation whose Magnus is
-  external. A release that pins an earlier Magnus writes and merges nothing.
-
-  **An external Magnus is upgraded first.** With `external.magnus` in `installation.json`, the
-  suite cannot see which Magnus runs. Upgrade that Magnus to 4.5.0 or later on its own host
-  before you upgrade the suite (or add Studio); the suite upgrade then merges the entry, and
-  Oathweave grants the exchange at its next start. If you cannot upgrade Magnus first, keep the
-  suite on its current release.
+  It is merged into `IAM_TOKEN_EXCHANGE_POLICIES`. Entries you wrote for other clients stay as
+  they are, and a repeat changes nothing. It writes nothing when an entry under
+  `ardentstudio-magnus` is already there and differs from the one above: yours is kept and
+  reported, and Studio works only if it grants the same exchange. The entry is all Oathweave
+  2.10.0 needs: it exchanges for a client it manages through `IAM_MACHINE_CLIENT_SECRETS`, as
+  this one is, while the entry exists, and stores nothing on the client's record.
 
   To check after the upgrade:
 
@@ -105,14 +175,216 @@ delete transaction or runtime receipts to force another attempt. See also
   The compatibility check of an upgrade or rollback refuses an `IAM_TOKEN_EXCHANGE_POLICIES` that
   is not a JSON object, before anything stops.
 
-  **Rolling back across this change.** A restore of the pre-upgrade backup brings the old
-  `oathweave.env` and Oathweave's database back. A code-only `rollback` keeps the entry, which is
-  harmless: Oathweave stores nothing on the client for it, and Oathweave 2.9.3 and earlier ignore
-  the entry. A Studio release that exchanges tokens then answers
-  `409 TOKEN_EXCHANGE_NOT_CONFIGURED` for person actions until Oathweave is upgraded again. As after
-  any change of a pinned environment file, a rollback can stop at staging with "Deployment input
-  artifacts changed for this plan": set a new `configurationRevision` in `installation.json`
-  first.
+The upgrade also rebinds an existing certificate renewal service to the new checkout and records
+that checkout's controller files (see "Controller changes" below). It does not rewrite the native
+console routes of a migrated installation, and it creates no backup signing key: both are steps
+below.
+
+**After the upgrade.**
+
+1. **Install the Magnus 4.5.0 host agent**: run `./hive.sh post-upgrade` from the new checkout,
+   and upgrade the agents of your other nodes as you usually do. For every agent on 4.5.0:
+   - **The agent takes its install directory for root at its first start.** A root agent whose
+     install directory (`/opt/magnus-agent`) holds anything that belongs to another account, or
+     that group or others can write, makes the whole tree `root:root` once, removes that write
+     access, logs `INSTALL DIRECTORY TAKEN FOR ROOT`, keeps a record in
+     `.magnus/install-ownership.json` and starts as usual; Magnus stores it with the node and
+     writes one `agent.install_ownership_taken` audit event. Nothing is needed beforehand, and a
+     managed upgrade is confirmed as usual. Afterwards a deploy account that owned the directory
+     can no longer write there, or read its private files: scripts of yours that install, stage
+     or edit files in it (certificates, `.env`, staged packages) or read them need `sudo`. The
+     agent does not start, and names the paths and the fix, when a directory above its own
+     belongs to another account or is open to every account, when a link in it points outside
+     to something that is not root's, or when the file system is read-only; a managed upgrade of
+     such a node is reverted and the node stays on its previous version.
+     `MAGNUS_AGENT_INSTALL_OWNERSHIP=refuse` makes the agent stop with the fix instead of taking
+     the directory.
+   - The account that owns a managed Hermes or Ardent home must be able to run Node.js: the
+     agent tries its own, then `/usr/bin/node` and `/usr/local/bin/node`. A root agent whose only
+     Node.js lives under `/root` reports `No Node.js program that ACCOUNT can run` on those
+     actions until one of the two system paths exists.
+   - Commands and tools the agent starts no longer inherit its whole environment. Name a
+     variable they relied on (`DOCKER_HOST` or `KUBECONFIG`, for example) in
+     `MAGNUS_AGENT_CHILD_ENV_ALLOW`.
+   - An Ardent profile's management token is read from the profile's `.env`. With the token only
+     in the agent's environment under a name that does not begin with `ARDENT_`, the profile
+     reads as not running.
+   - On a node where a root agent managed Codex without `CODEX_USER`, `HERMES_USER` or
+     `HERMES_OWNER`, Codex reads as not installed until `CODEX_USER` is set (`CODEX_USER=root`
+     keeps root's). Codex updates need npm 8.15 or later.
+   - A remote `/ping` no longer reports the agent's version: read it from Magnus, or on the node
+     against `127.0.0.1`.
+2. **Update the Ardent packages to 3.10.0**, as after earlier releases (Magnus > Ardent >
+   Installations: stop the profiles, Update package, start them). The reviewed Lucent stays
+   0.3.0. Four changes of Ardent 3.10.0 can stop a profile, its team missions or its Codex tasks;
+   read its upgrade notes first:
+   - a profile that receives team missions needs a `mission` ceiling for each peer in
+     `peers.yaml`, added after the package update (3.9.0 rejects a file that has it);
+   - the management token must be at least 32 characters (those Ardent and Magnus write are
+     longer), and the profile `.env` a regular file of the account that runs Ardent with no group
+     or other access (`chmod 600`);
+   - A2A on a `listen_host` that is not loopback needs `a2a.tls_terminated: true`, and a peer with
+     an `http://` URL outside loopback needs `https://` or `allow_cleartext: true`;
+   - Codex tasks fail with `CODEX_TOOL_ISOLATION_FAILED` while Codex's `config.toml` enables an
+     MCP server.
+3. **Migrated installations: regenerate the native console routes.** The cookie and prefix change
+   is in `config/ingress/native-routes.caddy`, which an upgrade does not rewrite. Run
+   `./hive.sh migrate-native tls-refresh --config FILE` once (or let the scheduled refresh
+   run): it backs up the old file, writes the new one and restarts the ingress. A client that
+   sent another product's session cookie to the native Emberpath admin paths and relied on it
+   there has to send Emberpath's own session or a bearer token instead.
+4. **Create the backup signing key and write its fingerprint down.** Backup signing begins with
+   this release (see "Backup exports are signed" below). Run
+   `./hive.sh backups signing init --config FILE`, or let the first `backups export` (the
+   scheduled copy included) do it, and keep the fingerprint it prints where the installation file
+   is kept: a new controller machine needs it.
+5. **Authenticator apps, if you have not done this since 3.22.2.** Oathweave 2.9.3 (suite 3.22.2)
+   stopped returning the stored authenticator secret from its user routes, and its notes asked
+   every account that signs in with an authenticator app to set it up again (turn two-step
+   sign-in off and on for that account), because a secret that was read before still produces
+   valid codes until it is replaced. An installation that comes from 3.22.1 or earlier gets that
+   fix with this upgrade and does it now. Accounts that enrolled again after 3.22.2 need not
+   repeat it: Oathweave 2.10.0 changes nothing about these secrets.
+
+**What changes for people and clients.** Announce these; none needs a setting on a suite
+installation.
+
+- **Operators lose reach into the Magnus host's own node (Magnus 4.5.0).** Commands and quick
+  commands, file access, cron jobs, roles, rollouts, skill pushes, Linux users, system updates
+  and changes to that node's record need a Magnus administrator there; an operator, a viewer and
+  a service credential mapped to one of them (the Hermes plugin operator credential, for one) get
+  `403 CONTROL_HOST_ADMIN_ONLY`. Status reads, the Ardent bridge and plans approved through the
+  signed approval bridge are unchanged, and cron jobs and roles already installed there keep
+  running. Fleet-wide scans leave that node out.
+- **Magnus, below administrator.** The file browser no longer reads system paths (`/etc`,
+  `/root`, `/var/lib`, any `.ssh` directory and the like: `403 SENSITIVE_PATH_ADMIN_ONLY`). The
+  Hermes plugin operator credential dispatches only `/usr/bin/uptime` and
+  `systemctl status magnus-agent --no-pager` (`403 COMMAND_NOT_REVIEWED` otherwise).
+- **Magnus's own email-and-password sessions end once** with the upgrade: sign in again. Sign-in
+  through Oathweave, the API secret and service credentials are not affected.
+- **Captured Hermes skills wait for an administrator (Magnus 4.5.0, HiveXUI 0.22.0).** A skill a
+  Hermes agent learns or edits on one host is used there at once and reaches no other host
+  until a Magnus administrator approves it under **Magnus > Hermes Agent > Captured skills**.
+  Revisions published before the upgrade and existing targets stay as they are. Only
+  installations that use the Hermes registry sync are affected.
+- **Sign-in limits no longer lock an account out, in Oathweave, Cindertrace and ChatterMost.**
+  Only failed sign-ins count, and they refuse the client address they came from, not the account:
+  - Oathweave refuses one address for one account after the password policy's `lockoutAttempts`
+    failures, for `lockoutDurationMin` minutes; failures from other addresses only delay that
+    account's next password sign-ins, by at most 3 seconds. An account that was locked before the
+    upgrade stays locked until that lock runs out (15 minutes by default, one day at most) or an
+    administrator unlocks it. A consumer of the `auth.lockout` event now receives it when one
+    address becomes refused for an account.
+  - Cindertrace's local sign-in refuses a client address after 5 failures for one account or 20
+    in all, as before; failures from other addresses add a wait of at most 2 seconds.
+  - ChatterMost: `RATE_LIMIT_LOGIN_ACCOUNT_MAX` (20) is now failed sign-ins for one account from
+    one client address in 15 minutes, and `RATE_LIMIT_LOGIN_SOURCE_MAX` (20) failed sign-ins from
+    one address in a minute. Failures from other addresses space an account's password checks by
+    at most 5 seconds.
+- **Emberpath forwards only known request headers to providers, and has limits.** A client that
+  relies on another header reaching its provider needs that name in
+  `EMBERPATH_UPSTREAM_REQUEST_HEADER_ALLOW`, or `EMBERPATH_UPSTREAM_REQUEST_HEADERS=passthrough`
+  for the old behaviour. One key has at most 64 requests in flight (`429` with `retry-after: 1`),
+  a provider queues at most 512 (the request tries the next provider or gets `503`), and a client
+  stream that stalls for 120 seconds is cut. Each is a setting, and `0` restores unlimited. A
+  body declared as something other than JSON answers `415`, and wrong keys are throttled. Check
+  after the upgrade that your agents' model calls still work.
+- **Embermend approvals last 72 hours** (step 4 above), and a plan approved by someone who has
+  since lost `approve` over its scope no longer dispatches (`AUTHORIZER_AUTHORITY_REVOKED`).
+- **HiveSkills promotes automatically only with two canary targets** that have reported the
+  release activated for at least ten minutes. A fleet with a single canary target is promoted by
+  hand. OS-account sign-in (source installs) asks PAM only for the accounts in
+  `HIVE_SKILLS_ADMIN_USERS`. Leave `HIVE_SKILLS_REQUIRE_ENROLLED_TARGET` unset: turning it on
+  refuses every bridge and reader without an enrollment.
+- **HiveMem credential operations.** A caller that holds `admin:agents` without the admin role
+  (a fleet manager such as Magnus) rotates, renews or disables only an agent it enrolled, or
+  rotated or renewed before, under the same identity. Agents it enrolled stay manageable. An
+  agent registered another way, or enrolled under a different operator identity, answers `403`:
+  an administrator runs the operation, or the operator's credential gets `admin:all` for one
+  rotation or renewal. Check after the upgrade that Magnus still renews its agents' HiveMem
+  credentials. Non-administrators no longer read `metadata` from `GET /v1/agents`.
+- **Studio acts for people with their own token (Studio 0.13.0).** New Agent, agent definitions,
+  Apply, catalog skill installs, Cognitive Lab operator actions, previews, development notes,
+  studies and challenges need the person's own Magnus access: the Magnus account link and a
+  Magnus permission in Oathweave, `magnus:admin` for the administrator actions and any Magnus
+  permission for previews, development notes and studies (`403 MAGNUS_ACCESS_REQUIRED` without).
+  Projects, team turns, reviews, recovery, imports and reads keep working with Studio's own
+  identity. Agent routes need a role in a project where the agent holds a role: people who used
+  Agent Studio on an agent of a members-only project they do not belong to lose that access.
+  Hand-offs are capped at 20 from one agent turn and 50 that follow from one task a person
+  started (`ARDENT_STUDIO_MAX_HANDOFFS_PER_TASK`, `ARDENT_STUDIO_MAX_HANDOFF_CHAIN`).
+- **ChatterMost.** A channel name must be unique in its team, ignoring case; after the first
+  start look for `channels_share_a_name` in its log. The Hermes bot token works only on a bot
+  account: `hermes_bot_username_taken` in the log means a person holds the bot's name. Other
+  members no longer read a post's edit history. Cindertrace wraps the title and summary of its
+  case notifications in backticks; anything that reads those two lines from the channel should
+  strip them.
+- **An Emberpath console that administers identity.** HiveXUI with Oathweave sign-in, the suite
+  default, is not affected. An Emberpath whose own console is used for identity administration:
+  - in OS sign-in mode (`HIVE_ROUTER_AUTH_MODE=os`), console operators act with the
+    `hive-router` client's own permissions and are no longer treated as `SUPER_ADMIN`. They still
+    read everything and create or change users, service accounts, groups and roles within the
+    seeded `IAM_ADMIN`, `OPERATOR`, `VIEWER` and `SERVICE` roles. They can no longer grant
+    `SUPER_ADMIN`, `DEPLOY_AGENT` or a role with a permission outside the client's policy,
+    change, lock, unlock, reset, delete or sign out an account that holds one, or manage sign-in
+    and token-exchange clients. Do those as a `SUPER_ADMIN` signed in to Oathweave (HiveXUI, or
+    the API).
+  - in `iam-oidc` mode, each call is made as the signed-in operator, who needs the Oathweave
+    permission for it and signs in again after an Emberpath restart before administering
+    identity (`403 STEP_UP_REQUIRED`, reason `IAM_SESSION_REQUIRED`).
+- **Oathweave, smaller changes.** The Swagger page at `/api/docs` answers 404 in production
+  (`IAM_API_DOCS_UI=true` keeps it; `/api/docs/openapi.json` is unchanged). Turning sudo on for a
+  system login needs `iam:system:sudo`, and managing a token-exchange client needs `SUPER_ADMIN`.
+- **The setup checklist in the UI needs a signed-in read.** The Registry omits `setup` from
+  `GET /api/registry/v1/installation` without a credential, and HiveXUI 0.22.0 reads it with the
+  signed-in administrator's `hivexui-registry` token. `./hive.sh setup`, `status` and
+  `post-upgrade` read the checklist with the installer credential and are unchanged.
+- **Paths the ingress now refuses.** A client that sent `//`, a `.` or `..` segment, a
+  backslash or `%2f` in the path of a product request through the console port gets 404. The
+  suite UI never sends such a path. Send ids that contain a slash in the query or the body.
+- **Request body ceilings at the ingress.** Requests through the console port and the Magnus
+  host agent port are refused with 413 above a ceiling per product, listed in
+  [Request limits at the ingress](deployment/README.md#request-limits-at-the-ingress). The
+  defaults cover every product's default limits (step 6 above for limits you raised).
+
+**Backup exports are signed, from this release.** The controller switches signing on by the
+Oathweave version in the signed release manifest, and 3.23.0 is the first release that pins an
+Oathweave with the key store. There is nothing to do at upgrade time: the first `backups export`
+(the scheduled copy included) creates the installation's signing key in Oathweave and its
+key-encryption key in `DIRECTORY/keystore/` on the Oathweave host, and prints the key's
+fingerprint (step 4 above does it at a time of your choosing). **Write the fingerprint down.** What
+changes:
+
+- `backups export` needs Oathweave running. When it cannot sign it exports nothing;
+  `HIVE_BACKUP_EXPORT_UNSIGNED=ARCHIVE` exports that archive unsigned.
+- `backups import` refuses an export without a signature, which is every export made before
+  the upgrade. `HIVE_BACKUP_ACCEPT_UNSIGNED=ARCHIVE` imports one and prints what it trusts.
+  Export again after the upgrade to have signed copies; older copies stay as they are.
+- An export signed with a key this machine has no record of (a new controller machine) needs
+  `HIVE_BACKUP_TRUST_SIGNER=FINGERPRINT` once.
+- `rehearse --archive` and `restore --archive` check an imported backup against its signed
+  export first. Backups made on their host, `upgrade` and `rollback` are unchanged.
+- `DIRECTORY/keystore/` is not in any backup, on purpose. After a restore onto a rebuilt
+  Oathweave host the next export rotates the signing key and prints the new fingerprint.
+- A scheduled copy pruned by `retention.backup.copy.keep` goes with its `signature.json`.
+- If the running Oathweave turns out to have no key store although the release pins one that
+  does, `export` does not fail: it exports unsigned and says so.
+- Going back to a release that pins an earlier Oathweave (the restore below) turns signing off
+  again; see [when signing begins](deployment/BACKUPS.md#signed-exports).
+
+See [Signed exports](deployment/BACKUPS.md#signed-exports).
+
+**Rolling back.** There is no code-only way back from 3.23.0: `./hive.sh rollback` is refused,
+because the earlier Oathweave cannot read the migrated store. Restore the verified pre-upgrade
+backup, as [restoring a backup](deployment/BACKUPS.md#preparing-a-restore-approval) describes.
+The upgrade wrote settings into `config/` after that backup, so the restore first reports
+"Secrets/configuration changed since backup": put the archive's `config` back as that section
+describes, then apply the restore. It brings back the earlier environment files and every
+database, so the settings the upgrade wrote go with it, and backups are unsigned again under the
+earlier release. Host agents are not part of the backup: an agent already on 4.5.0 stays on it,
+and an install directory it took for root stays root's.
+
+**Controller changes that are not tied to a product.**
 
 - **`--release latest` has a floor.** A launcher checkout that already holds a signed manifest
   newer than the release the index reports as latest refuses `--release latest` and prints both
@@ -127,29 +399,6 @@ delete transaction or runtime receipts to force another attempt. See also
   `git`, `jq`, `openssl`, `flock`, `cmp`, `sed` and `sha256sum` already installed; when one is
   missing, setup stops and names the packages. Without `--release`, such a checkout asks for one.
   Saved configurations, `--non-interactive` and custom `--manifest` runs are unchanged.
-- **Migrated installations: regenerate the native console routes.** The cookie and prefix change
-  is in `config/ingress/native-routes.caddy`, which an upgrade does not rewrite. After upgrading,
-  run `./hive.sh migrate-native tls-refresh --config FILE` once (or let the scheduled refresh
-  run): it backs up the old file, writes the new one and restarts the ingress. A client that
-  sent another product's session cookie to the native Emberpath admin paths and relied on it
-  there has to send Emberpath's own session or a bearer token instead.
-- **Request body ceilings at the ingress.** Requests through the console port and the Magnus
-  host agent port are now refused with 413 above a ceiling per product, listed in
-  [Request limits at the ingress](deployment/README.md#request-limits-at-the-ingress). The
-  defaults cover every product's default limits. If you raised a product's own body limit above
-  its ceiling (for example `ARDENT_STUDIO_MAX_BLOB_BYTES` over 64 MiB, Emberpath's
-  `MAX_REQUEST_BODY_BYTES` over 64 MiB or `MAX_ADMIN_BODY_BYTES` over 4 MiB, or
-  `HIVEMEM_MAX_BODY_BYTES` over 64 MiB), add the matching `HIVE_INGRESS_MAX_BODY_*` line to
-  `config/ingress.env` before the upgrade.
-- **Paths the ingress now refuses.** A client that sent `//`, a `.` or `..` segment, a
-  backslash or `%2f` in the path of a product request through the console port gets 404. The
-  suite UI never sends such a path. Send ids that contain a slash in the query or the body.
-- **The setup checklist in the UI needs a signed-in read.** The Registry now omits `setup` from
-  `GET /api/registry/v1/installation` without a credential. A HiveXUI that reads the installation
-  summary anonymously keeps working and shows no checklist; one that sends the administrator's
-  `hivexui-registry` token shows it again. `./hive.sh setup`, `status` and `post-upgrade` read
-  the checklist with the installer credential and are unchanged. Pin this Registry together with
-  a HiveXUI that reads the checklist signed in.
 - **Certificate renewal timer.** A successful upgrade rebinds an existing
   `hive-console-certificate.service` to the new release checkout, as before, and now also records
   that checkout's controller files in `/etc/systemd/system/hive-console-certificate.sha256`. From
@@ -164,37 +413,6 @@ delete transaction or runtime receipts to force another attempt. See also
   have read that file. An installation with `retention.backup.copy.encrypt` needs
   `HIVE_BACKUP_ACCEPT_PLAINTEXT=ARCHIVE` to import an export made without `--encrypt`. Backups
   already on a host, and `restore`, `rehearse`, `upgrade` and `rollback`, are unchanged.
-- **Backup exports are signed, from the release that pins Oathweave 2.10.0 or later.** The
-  controller of this release can sign, and switches signing on by the Oathweave version in the
-  signed release manifest, not by its own version. Beside an earlier Oathweave (2.9.3, for
-  example) nothing changes at all: `backups export`, `import`, `rehearse` and `restore` behave
-  exactly as before, scheduled copies keep running, no variable is needed, and `export` prints one
-  line, `Backups are not signed until the suite pins an Oathweave with the key store`. The rest of
-  this entry applies from the first release that pins Oathweave 2.10.0 or later (that upgrade also
-  carries Oathweave's key store migration and needs `--allow-migrations`). Then there is nothing
-  to do at upgrade time: the first
-  `backups export` (the scheduled copy included) creates the installation's signing key in
-  Oathweave and its key-encryption key in `DIRECTORY/keystore/` on the Oathweave host, and prints
-  the key's fingerprint. To do it at a time of your choosing, run
-  `./hive.sh backups signing init --config FILE` after the upgrade. **Write the fingerprint down**
-  where the installation file is kept: a new controller machine needs it. What changes:
-  - `backups export` needs Oathweave running. When it cannot sign it exports nothing;
-    `HIVE_BACKUP_EXPORT_UNSIGNED=ARCHIVE` exports that archive unsigned.
-  - `backups import` refuses an export without a signature, which is every export made before
-    the upgrade. `HIVE_BACKUP_ACCEPT_UNSIGNED=ARCHIVE` imports one and prints what it trusts.
-    Export again after the upgrade to have signed copies; older copies stay as they are.
-  - An export signed with a key this machine has no record of (a new controller machine) needs
-    `HIVE_BACKUP_TRUST_SIGNER=FINGERPRINT` once.
-  - `rehearse --archive` and `restore --archive` check an imported backup against its signed
-    export first. Backups made on their host, `upgrade` and `rollback` are unchanged.
-  - `DIRECTORY/keystore/` is not in any backup, on purpose. After a restore onto a rebuilt
-    Oathweave host the next export rotates the signing key and prints the new fingerprint.
-  - A scheduled copy pruned by `retention.backup.copy.keep` goes with its `signature.json`.
-  - If the running Oathweave turns out to have no key store although the release pins one that
-    does, `export` does not fail: it exports unsigned and says so.
-  - A rollback to a release that pins an earlier Oathweave turns signing off again; see
-    [when signing begins](deployment/BACKUPS.md#signed-exports).
-  See [Signed exports](deployment/BACKUPS.md#signed-exports).
 
 ## Suite 3.22.2: Oathweave 2.9.3
 

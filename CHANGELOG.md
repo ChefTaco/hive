@@ -4,31 +4,124 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [3.23.0] - 2026-12-03
 
-### Changed
+A security release of every product, with the controller changes below. It pins Oathweave 2.10.0,
+Emberpath 2.14.0, HiveMem 1.14.0, HiveSkills 1.13.0, HiveXUI 0.22.0, Magnus 4.5.0 (server, fleet
+gateway and host agent package, which stages Ardent 3.10.0), Cindertrace 0.13.0, ChatterMost 0.13.0
+(application and migrator), Emberfold 0.8.0, Ardent Project Studio 0.13.0, Embermend 0.8.0 and the
+Hive Registry 1.7.0 (image `hive-registry` 2.0.17). All of them are on `@hivemagnus/hive-common`
+0.12.1. The ingress image (`hive-ingress` 2.0.8) and the datastore profile
+(`runtime-2026-12-openssl404`) are those of 3.22.2.
 
-- Releases that pin Oathweave 2.10.0 or later declare the storage format
-  `oathweave-managed-format-3` (from `oathweave-managed-format-2`): that Oathweave adds its key
-  store migration, refuses to start while it is pending, and Oathweave 2.9.3 and older refuse a
-  database that has it. An upgrade into such a release therefore needs `--allow-migrations`,
-  rehearses Oathweave's `migrate` on the restored backup and runs it once on the stopped store; a
-  code-only rollback across it is refused. Releases pinning an older Oathweave are unchanged.
-- With a release that pins Magnus 4.5.0 or later, the controller tells a Magnus on the console
-  host which node is its own host (`MAGNUS_CONTROL_HOST_NODES` in `config/magnus.env`, the
-  console's host name, under which `magnus-agent install` registers that host's agent). That
-  Magnus lets only an administrator reach into its own host's node and, in a container, cannot
-  recognise the host itself. Fresh setup writes the setting; an upgrade adds it where it is
-  absent and keeps a value that is already there. See
-  [The node Magnus itself runs on](deployment/FULL.md#the-node-magnus-itself-runs-on).
-- The manifest builder refuses product pins that work only together when they are apart:
-  Emberpath after 2.13.2 and Ardent Project Studio after 0.12.0 need Oathweave 2.10.0 or newer,
-  that Studio and Magnus 4.5.0 or newer need each other, and a controller whose ingress allows
-  the captured-skill review routes needs Magnus 4.5.0 or newer.
-- Hive Registry 1.7.0 (image `hive-registry` 2.0.17, from 1.6.1 and 2.0.16) carries the change
-  listed under Security below: the setup checklist only for an authenticated caller.
+**Every upgrade to 3.23.0 needs `--allow-migrations`, and its way back is the pre-upgrade backup.**
+Oathweave 2.10.0 migrates its store (the key store), and on a full installation Magnus 4.5.0 and
+Embermend 0.8.0 add one database migration each. Several products change what people and clients
+may do; read [the upgrade notes](UPGRADING.md#suite-3230-product-security-releases-the-oathweave-key-store-and-signed-backups)
+before `plan`.
 
 ### Security
+
+Product releases. Each product's own changelog has the detail; the upgrade notes say what to check
+before and announce after.
+
+- Oathweave 2.10.0.
+  - A key store holds named Ed25519 signing keys with versions (migration
+    `20261203000000_key_store`). The suite signs backup exports with it.
+  - Failed sign-ins no longer lock an account. They are counted for each account and client
+    address: that address is refused for that account, and failures from other addresses only
+    delay the account's next password sign-ins, by at most 3 seconds.
+  - The `x-hive-operator` header no longer decides who acts on a request of the `hive-router`
+    client. Emberpath administers identity with the signed-in operator's own exchanged token, and
+    the client's own token carries the client policy's permissions and no more.
+  - A client managed through `IAM_MACHINE_CLIENT_SECRETS` may exchange tokens while it has an
+    entry in `IAM_TOKEN_EXCHANGE_POLICIES`.
+  - Audit rows older than `AUDIT_MAX_AGE_DAYS` (default 365) are deleted from the database, hourly.
+    `X-Real-IP` is believed only with `TRUST_X_REAL_IP=true`, the Swagger page answers 404 in
+    production, and password checks are bounded (4 at a time, 64 waiting, then `503 SERVER_BUSY`).
+- Emberpath 2.14.0.
+  - Console identity administration (`/api/iam/*`) acts as the signed-in operator, through token
+    exchange at Oathweave.
+  - Only known request headers are forwarded to model providers.
+  - New default limits: 64 requests in flight for one key (`429`), a provider queue of 512 (`503`,
+    or the next provider) and a client stream that stalls for 120 seconds is cut. `0` restores
+    unlimited.
+  - Wrong keys are throttled, a body declared as something other than JSON answers `415`,
+    `/api-docs` needs `router:admin:read`, a spend budget charges an estimate when the provider
+    reports no usage, and in production Emberpath does not start with a plain-HTTP
+    `HIVEMEM_INTERNAL_URL` beyond loopback while a HiveMem credential is set.
+- HiveMem 1.14.0. A caller that holds `admin:agents` without the admin role rotates, renews or
+  disables only an agent it ran a credential operation for under the same identity, and `enroll`
+  answers `403` for an ID that is already an identity. Each account has quotas (1,000 stored
+  multimodal references, 20 pending or running negotiations; `429` beyond). `content_kind`,
+  `instruction_authority` and `publication_origin` are written by the server only (`422`).
+  `GET /v1/agents` returns `metadata` to administrators only.
+- HiveSkills 1.13.0. Automatic promotion needs two canary targets that have reported the release
+  activated for at least ten minutes (`HIVE_SKILLS_CANARY_PROMOTE_AFTER=1` behaves as `2`).
+  OS-account sign-in asks PAM only for the accounts in `HIVE_SKILLS_ADMIN_USERS`. In
+  `HIVE_SKILLS_TRUSTED_PROXIES`, IPv4 and IPv6 ranges match their own family only, and a range
+  written as an IPv4-mapped IPv6 address stops the start. The new
+  `HIVE_SKILLS_REQUIRE_ENROLLED_TARGET` is off by default, and the suite leaves it off.
+- Magnus 4.5.0, server and fleet gateway.
+  - A linked service (Ardent Project Studio) acts for a person only with that person's own
+    exchanged token; the `x-acting-subject` header is no longer read.
+  - Only an administrator may reach into the node Magnus itself runs on
+    (`403 CONTROL_HOST_ADMIN_ONLY` below administrator).
+  - The Hermes plugin operator credential dispatches two reviewed quick commands and nothing else
+    (`403 COMMAND_NOT_REVIEWED`).
+  - A skill captured by a host's Hermes registry sync waits for an administrator's approval
+    before any other installation receives it (migration
+    `20261203120000_hermes_registry_slug_owners`).
+  - Locally issued user tokens must carry the server's issuer and audience, failed local sign-ins
+    are throttled, a caller below administrator no longer reads system paths through the file
+    browser, and the assistant runs only tools on its policy lists and never stores a memory
+    without approval.
+- Magnus 4.5.0, host agent.
+  - A root agent no longer reads or writes by path inside a home another account owns: it works
+    there as that account.
+  - A root agent whose install directory belongs to another account takes it for root at its
+    first start.
+  - Processes the agent starts inherit an allowlisted environment, a profile's management token
+    is read from the profile's `.env`, Codex is managed only for the account that `CODEX_USER`,
+    `HERMES_USER` or `HERMES_OWNER` names, and a remote `/ping` no longer reports the version.
+  - The agent stages Ardent 3.10.0: a per-peer ceiling for team missions, checks of the management
+    token and the profile `.env`, no cleartext A2A by default, and every Codex run isolated. The
+    reviewed Lucent stays 0.3.0.
+- Ardent Project Studio 0.13.0. Studio exchanges a person's own token at Oathweave for every action
+  it takes for that person in Magnus, and fails closed when it cannot
+  (`409 TOKEN_EXCHANGE_NOT_CONFIGURED`, `403 MAGNUS_ACCESS_REQUIRED`, `409 TOKEN_EXCHANGE_REFUSED`,
+  `503 TOKEN_EXCHANGE_UNAVAILABLE`). Agent routes need a role in a project where the agent holds a
+  role. Hand-offs are capped (20 from one agent turn, 50 that follow from one task a person started).
+  Avatar uploads no longer take SVG, a PDF over 512 MiB, 120 seconds or 5,000 pages is stored and
+  reported as `unsupported`, and a deliverable's media type is checked. No database migration.
+- Cindertrace 0.13.0. Only failed sign-ins count towards the local sign-in limit, and failures from
+  other addresses add a wait of at most 2 seconds to an account's sign-ins and never refuse them.
+  Collector secrets must be at least 32 characters, UDP input on a non-loopback bind needs
+  `SECURITY_FUSION_UDP_SENDERS`, and the title and summary of a case notification to ChatterMost
+  are wrapped in backticks. No database migration.
+- Embermend 0.8.0. An approval stops working 72 hours after it was given
+  (`EMBERMEND_APPROVAL_MAX_HOURS`), and a plan approved by someone who has since lost `approve`
+  over its scope no longer dispatches. A coordinator or integration whose grant holds `ingest`
+  together with `propose`, `execute` or `publish-explanation` is refused at sign-in; the grants a
+  suite installation writes are unaffected. A grants file that stays invalid for 5 minutes stops
+  all authorization (`EMBERMEND_AUTHORITY_RELOAD_GRACE_SECONDS`). One database migration
+  (`20261203000000_ingesting_actor`).
+- ChatterMost 0.13.0 (application and migrator). The sign-in limits count failed attempts only and
+  refuse a client address only for its own failures; failures from other addresses space an
+  account's password checks by at most 5 seconds and never refuse a sign-in. The **File upload**
+  switch is enforced, a channel name must be unique in its team (ignoring case), the Hermes bot
+  token works only on a bot account, and other members no longer read a post's edit history. No
+  migration and no new setting.
+- Emberfold 0.8.0. `serve` refuses a bind that is not loopback unless
+  `EMBERFOLD_ALLOW_NON_LOOPBACK=true` or `--allow-non-loopback` says so (the image sets it), and the
+  token settings have upper bounds.
+- HiveXUI 0.22.0. Sign-out shows the sign-in form only after the identity service confirms that
+  the session is over, the sign-in portal refuses a link that names the console's own origin or
+  one of its own clients, the Content Security Policy is stricter, and API answers are not kept in
+  the browser's cache. It reads the setup checklist with the signed-in administrator's Registry
+  token (see the Registry entry below).
+
+Controller, ingress and Registry.
 
 - The Hive Registry reads its identity provider's key set with a bound, on
   `@hivemagnus/hive-common` 0.12.1 (from 0.7.0). A key set over 256 KiB, or an answer that is not a
@@ -38,7 +131,7 @@ All notable changes to this project are documented in this file. The format is b
   transport no longer collects an identity answer before handing it on: it stops reading where
   the verifier stops (256 KiB for keys, 64 KiB for the session check) and closes the connection,
   where it used to read up to 1 MiB first. Part of Hive Registry 1.7.0 (image `hive-registry`
-  2.0.17), which is not published yet. Nothing to configure.
+  2.0.17). Nothing to configure.
 
 - Ardent Project Studio gets an Oathweave token-exchange policy (`IAM_TOKEN_EXCHANGE_POLICIES` in
   `config/oathweave.env`): its Magnus client `ardentstudio-magnus` may exchange a signed-in
@@ -51,9 +144,9 @@ All notable changes to this project are documented in this file. The format is b
   `remove ardentstudio` takes it out. Policies of other clients in the same setting are kept, an
   entry under Studio's client that differs from this one is kept as written, and an upgrade or
   rollback now checks before anything stops that the setting is a JSON object. The entry is all
-  Oathweave needs from the release after 2.9.3 on, which exchanges for a client it manages through
-  `IAM_MACHINE_CLIENT_SECRETS` while its entry exists; 2.9.3 and earlier
-  ignore it. The suite writes the entry only beside a Magnus that accepts an exchanged token on
+  Oathweave needs from 2.10.0 on, which exchanges for a client it manages through
+  `IAM_MACHINE_CLIENT_SECRETS` while its entry exists; 2.9.3 and earlier refuse the exchange for
+  such a client. The suite writes the entry only beside a Magnus that accepts an exchanged token on
   its Ardent bridge alone: a suite Magnus of 4.5.0 or later, or an external Magnus, which you
   upgrade first. See the upgrade notes for that order and for rolling back.
 
@@ -100,44 +193,72 @@ All notable changes to this project are documented in this file. The format is b
   SHA-256, which `HIVE_BACKUP_ACCEPT_COMPOSE` accepts after review.
 - `backups import` refuses an export that is not encrypted on an installation whose
   `retention.backup.copy.encrypt` is set, unless `HIVE_BACKUP_ACCEPT_PLAINTEXT` names the archive.
-- Backup exports are signed, and imports verify them, from the first suite release that pins
-  Oathweave 2.10.0 or later (the first with the key store). Beside an earlier Oathweave this
-  controller signs nothing and demands nothing: exports, imports, rehearsals, restores and
-  scheduled copies are exactly as before, and `backups export` says in one line that backups are
-  not signed yet. Until now an export carried only hashes
-  of its own contents, so whoever could write the place it was kept could change it and recompute
-  them. `backups export` now has the installation's key in Oathweave's key store sign the
-  manifest (`signature.json`), which names the installation, the archive, the export time and
-  every host's file and backup by SHA-256. `backups import` verifies that signature with
-  `openssl` against public keys the controller recorded itself
-  (`~/.local/state/hive/ID/backup-signing-keys.json`), before it reads any file and without
-  Oathweave running; `rehearse` and `restore` check an imported backup against its signed export
-  again. An export that is unsigned, changed, or signed by a key the controller has no record of
-  is refused. The key that opens the signing key stays in `DIRECTORY/keystore/` on the Oathweave
-  host and is never part of a backup. `backups signing status|init|rotate|distrust` manages the
-  key; `HIVE_BACKUP_TRUST_SIGNER`, `HIVE_BACKUP_ACCEPT_UNSIGNED` and `HIVE_BACKUP_EXPORT_UNSIGNED`
-  are the explicit overrides. When the release pins an Oathweave with the key store and the one
-  running has none, the export goes unsigned, as before, and says so. See
+- Backup exports are signed, and imports verify them, from this release: the first that pins
+  Oathweave 2.10.0, the first Oathweave with the key store. The controller decides by the Oathweave
+  version the signed manifest pins, so beside an earlier Oathweave (after a rollback, or when it
+  runs for an earlier release) it signs nothing and demands nothing: exports, imports, rehearsals,
+  restores and scheduled copies are exactly as before, and `backups export` says in one line that
+  backups are not signed yet. Until now an export carried only hashes of its own contents, so
+  whoever could write the place it was kept could change it and recompute them. `backups export`
+  now has the installation's key in Oathweave's key store sign the manifest (`signature.json`),
+  which names the installation, the archive, the export time and every host's file and backup by
+  SHA-256. `backups import` verifies that signature with `openssl` against public keys the
+  controller recorded itself (`~/.local/state/hive/ID/backup-signing-keys.json`), before it reads
+  any file and without Oathweave running; `rehearse` and `restore` check an imported backup against
+  its signed export again. An export that is unsigned, changed, or signed by a key the controller
+  has no record of is refused. The key that opens the signing key stays in `DIRECTORY/keystore/` on
+  the Oathweave host and is never part of a backup. `backups signing status|init|rotate|distrust`
+  manages the key; `HIVE_BACKUP_TRUST_SIGNER`, `HIVE_BACKUP_ACCEPT_UNSIGNED` and
+  `HIVE_BACKUP_EXPORT_UNSIGNED` are the explicit overrides. When the release pins an Oathweave with
+  the key store and the one running has none, the export goes unsigned, as before, and says so. See
   [Signed exports](deployment/BACKUPS.md#signed-exports).
 - `backups import` checks and uses one private copy of the manifest and of each host's file. It
   hashed a file where the export lay and read it again to import it, so a file changed in between
   on a share another account can write was imported unchecked.
 
-### Changed
+### Added
 
+- A review of captured Hermes skills in the console: **Magnus > Hermes Agent > Captured skills**
+  (HiveXUI 0.22.0) lists the captures that wait for approval, and a Magnus administrator reads,
+  approves or rejects each one. It needs Magnus 4.5.0 and the ingress routes of the next entry,
+  both part of this release.
 - The console ingress lets four Magnus browser routes through, for the console's review of
   captured skills: `GET /api/magnus/hermes-registry/held-captures` (the captures that wait),
   `GET /api/magnus/hermes-registry/revisions/KIND/SLUG/REVISION` (one revision to read),
   `POST /api/magnus/hermes-registry/revisions/KIND/SLUG/REVISION/consent` and
   `POST /api/magnus/hermes-registry/revisions/skill/SLUG/REVISION/reject` (an administrator's
-  decision). The Magnus release that publishes their contracts reclassifies them from machine to
-  browser, for administrators only; they answered 404 at the ingress, and a release has to pin
-  that Magnus for the page to work. They take a person's bearer token like every other Magnus
-  browser route, and the two decisions a request body of at most 16 KiB. Every other
+  decision). Magnus 4.5.0 publishes their contracts and classes them as browser routes, for
+  administrators only; they answered 404 at the ingress before, and the manifest builder refuses a
+  release that allows them beside an older Magnus. They take a person's bearer token like every
+  other Magnus browser route, and the two decisions a request body of at most 16 KiB. Every other
   `/api/magnus/hermes-registry/*` route, the registry status included, still answers 404 on the
   console port, a registry client's token is still never passed on from it, and the Magnus host
   agent port does not serve the four routes. The Caddyfile is part of the controller, so this
   changes the controller digest, not an image.
+
+### Changed
+
+- This release declares the Oathweave storage format `oathweave-managed-format-3` (from
+  `oathweave-managed-format-2`), as every release that pins Oathweave 2.10.0 or later does: that
+  Oathweave adds its key store migration, refuses to start while it is pending, and Oathweave 2.9.3
+  and older refuse a database that has it. An upgrade into such a release therefore needs
+  `--allow-migrations`, rehearses Oathweave's `migrate` on the restored backup and runs it once on
+  the stopped store; a code-only rollback across it is refused. Releases pinning an older Oathweave
+  are unchanged.
+- With a release that pins Magnus 4.5.0 or later, the controller tells a Magnus on the console
+  host which node is its own host (`MAGNUS_CONTROL_HOST_NODES` in `config/magnus.env`, the
+  console's host name, under which `magnus-agent install` registers that host's agent). That
+  Magnus lets only an administrator reach into its own host's node and, in a container, cannot
+  recognise the host itself. Fresh setup writes the setting; an upgrade adds it where it is
+  absent and keeps a value that is already there. See
+  [The node Magnus itself runs on](deployment/FULL.md#the-node-magnus-itself-runs-on).
+- The manifest builder refuses product pins that work only together when they are apart:
+  Emberpath after 2.13.2 and Ardent Project Studio after 0.12.0 need Oathweave 2.10.0 or newer,
+  that Studio and Magnus 4.5.0 or newer need each other, and a controller whose ingress allows
+  the captured-skill review routes needs Magnus 4.5.0 or newer.
+- Hive Registry 1.7.0 (image `hive-registry` 2.0.17, from 1.6.1 and 2.0.16) carries the change
+  listed under Security above: the setup checklist only for an authenticated caller, and the
+  bounded read of the identity provider's key set.
 
 ## [3.22.2] - 2026-12-03
 

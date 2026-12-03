@@ -587,11 +587,30 @@ done
   grep -q 'Backups are not signed until the suite pins an Oathweave with the key store (2.10.0 or later); this release pins Oathweave 2.9.3' "$e2e/below" || { cat "$e2e/below" >&2; exit 1; }
   hive signing status --manifest "$e2e/release-2.10.0.json" --trust-key "$e2e/publisher.pub" > "$e2e/above" 2>&1 || { cat "$e2e/above" >&2; exit 2; }
   grep -q "Oathweave holds no key hive-backup-$installation yet" "$e2e/above" && ! grep -q 'not signed until' "$e2e/above" || { cat "$e2e/above" >&2; exit 2; }
-  # No release in the checkout for this installation's version, and none given: as before signing.
-  [[ ! -e "$ROOT/releases/$(jq -r .release "$e2e/config.json").json" ]] || exit 3
-  hive signing status > "$e2e/none" 2>&1 && grep -q 'this run read no signed release' "$e2e/none" || { cat "$e2e/none" >&2; exit 3; }
-  if hive signing init > "$e2e/none-init" 2>&1; then exit 4; fi
+  # Without --manifest the controller reads the release it would install: the installation's
+  # release in its own checkout. Which releases this repository holds must not decide these
+  # cases (a release checkout's controller is its own newest release), so they run from a copy
+  # of the controller files with a releases/ directory of their own.
+  bare=$e2e/bare
+  while IFS= read -r file; do install -D -m "$(stat -c %a "$ROOT/$file")" "$ROOT/$file" "$bare/$file"; done < <(source "$ROOT/scripts/suite/controller.sh"; hive_runtime_files)
+  mkdir -p "$bare/releases" "$bare/trust"
+  bare_hive() { HOME=$e2e/home "$bare/hive.sh" backups "$@" --config "$e2e/config.json" --non-interactive; }
+  version=$(jq -r .release "$e2e/config.json")
+  # No release there for this installation's version, and none given: as before signing.
+  bare_hive signing status > "$e2e/none" 2>&1 && grep -q 'this run read no signed release' "$e2e/none" || { cat "$e2e/none" >&2; exit 3; }
+  if bare_hive signing init > "$e2e/none-init" 2>&1; then exit 4; fi
   grep -q 'backups signing init has nothing to act on until then; nothing was changed' "$e2e/none-init" || { cat "$e2e/none-init" >&2; exit 4; }
+  # The installation's release there, signed by the checkout's publisher key: followed, on either side of the threshold.
+  cp "$e2e/publisher.pub" "$bare/trust/publisher.pub"
+  cp "$e2e/release-2.9.3.json" "$bare/releases/$version.json"; cp "$e2e/release-2.9.3.json.sig" "$bare/releases/$version.json.sig"
+  bare_hive signing status > "$e2e/own-below" 2>&1 && grep -q 'this release pins Oathweave 2.9.3' "$e2e/own-below" || { cat "$e2e/own-below" >&2; exit 6; }
+  cp "$e2e/release-2.10.0.json" "$bare/releases/$version.json"; cp "$e2e/release-2.10.0.json.sig" "$bare/releases/$version.json.sig"
+  bare_hive signing status > "$e2e/own-above" 2>&1 || { cat "$e2e/own-above" >&2; exit 7; }
+  grep -q "Oathweave holds no key hive-backup-$installation yet" "$e2e/own-above" && ! grep -q 'not signed until' "$e2e/own-above" || { cat "$e2e/own-above" >&2; exit 7; }
+  # ... and not when its signature is another release's.
+  cp "$e2e/release-2.9.3.json.sig" "$bare/releases/$version.json.sig"
+  if bare_hive signing status > "$e2e/own-forged" 2>&1; then exit 8; fi
+  grep -q 'Release signature verification failed' "$e2e/own-forged" || { cat "$e2e/own-forged" >&2; exit 8; }
   # A release is believed only with its publisher's signature.
   jq '.components.oathweave.version="2.10.0"' "$e2e/release-2.9.3.json" > "$e2e/forged.json"; cp "$e2e/release-2.9.3.json.sig" "$e2e/forged.json.sig"
   if hive signing status --manifest "$e2e/forged.json" --trust-key "$e2e/publisher.pub" > "$e2e/forged" 2>&1; then exit 5; fi
