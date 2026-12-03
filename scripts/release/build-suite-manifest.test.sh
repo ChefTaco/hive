@@ -16,6 +16,11 @@ while IFS= read -r file; do
   cp "$root/$file" "$fixture/$file"
 done < <({ hive_runtime_files; printf '%s\n' scripts/release/build-suite-manifest.mjs scripts/release/check-suite-release.sh \
   scripts/suite/release-contracts.mjs scripts/suite/suite-catalog.mjs scripts/suite/suite-catalog.json examples/installation.json; })
+# The fixture controller's ingress does not allow the captured-skill review routes: the builder
+# ships those only with Magnus 4.5.0 or newer, and most builds below pin an older Magnus on
+# purpose. The pairing rule is tested further down by adding the route to this copy.
+grep -q '"/api/v1/hermes-registry/held-captures"' "$fixture/deployment/Caddyfile" || { echo 'The ingress no longer names the captured-skill review route; update this fixture' >&2; exit 1; }
+sed -i '\#"/api/v1/hermes-registry/held-captures"#d' "$fixture/deployment/Caddyfile"
 git -C "$fixture" init -q
 git -C "$fixture" add .
 git -C "$fixture" -c user.name='Synthetic Test' -c user.email=test@example.com commit -qm 'Synthetic release fixture'

@@ -478,6 +478,15 @@ gateway.listen(4310,'0.0.0.0');
     ['/api/magnus/hermes/summary', '/api/v1/hermes/summary'],
     ['/api/magnus/heartbeat/stream/stats', '/api/v1/heartbeat/stream/stats'],
     ['/api/magnus/discovery/scan', '/api/v1/discovery/scan', 'POST', '{"synthetic":true}'],
+    // The console's review of captured skills: the captures that wait, one revision to read, and
+    // an administrator's decision (browser routes from the Magnus release that publishes their
+    // contracts). Consent is recorded for any kind of revision; only a skill can be refused.
+    ['/api/magnus/hermes-registry/held-captures', '/api/v1/hermes-registry/held-captures'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3', '/api/v1/hermes-registry/revisions/skill/example-skill/3'],
+    ['/api/magnus/hermes-registry/revisions/plugin/example-plugin/12', '/api/v1/hermes-registry/revisions/plugin/example-plugin/12'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3/consent', '/api/v1/hermes-registry/revisions/skill/example-skill/3/consent', 'POST', '{"evidence":"Synthetic evidence of a review."}'],
+    ['/api/magnus/hermes-registry/revisions/plugin/example-plugin/12/consent', '/api/v1/hermes-registry/revisions/plugin/example-plugin/12/consent', 'POST', '{"evidence":"Synthetic evidence of a review."}'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3/reject', '/api/v1/hermes-registry/revisions/skill/example-skill/3/reject', 'POST', '{"reason":"Synthetic reason."}'],
   ]) {
     const result = await request(input, magnusHeaders, method, payload);
     assert.equal(result.status, 200, input);
@@ -513,8 +522,84 @@ gateway.listen(4310,'0.0.0.0');
       assert.equal(JSON.parse((await request(content, { ...magnusHeaders, Range: 'bytes=0-1', 'If-Range': '"x"' })).body).headers[name], undefined, 'A range request forwarded ' + name);
   }
   assert.equal((await request('/api/magnus/console/session', { Authorization: 'Basic b2JfdmlvdXNseQ==' })).status, 401, 'Non-bearer Authorization reached Magnus');
+  // The review routes are browser routes like any other: a person's bearer token or nothing. A
+  // registry client's own token is never passed on from this port, so it opens nothing here, and
+  // these routes are not on the port where that token is passed on (checked with the agent port).
+  const reviewed = '/api/magnus/hermes-registry/revisions/skill/example-skill/3';
+  for (const [path, method, payload] of [
+    ['/api/magnus/hermes-registry/held-captures'], [reviewed],
+    [reviewed + '/consent', 'POST', '{"evidence":"Synthetic evidence of a review."}'], [reviewed + '/reject', 'POST', '{}'],
+  ]) {
+    const registryToken = { 'X-Hermes-Registry-Token': 'obviously-fake-registry-token', 'Content-Type': 'application/json' };
+    const machine = JSON.parse((await request(path, registryToken, method, payload)).body);
+    assert.equal(machine.headers['x-hermes-registry-token'], undefined, path + ' passed a registry token on from the console port');
+    assert(!machine.authorization, path + ' invented a credential for a registry token');
+    const person = JSON.parse((await request(path, { ...magnusHeaders, ...registryToken }, method, payload)).body);
+    assert.equal(person.headers['x-hermes-registry-token'], undefined, path + ' passed a registry token on beside a bearer token');
+    assert.equal(person.authorization, headers.Authorization);
+    for (const authorization of ['Basic b2JfdmlvdXNseQ==', 'Bearer two words', 'obviously-fake-registry-token'])
+      assert.equal((await request(path, { ...registryToken, Authorization: authorization }, method, payload)).status, 401, path + ' took a credential that is not a bearer token');
+  }
+  // A decision is a short text. Its largest form, 2,000 characters of evidence that each need
+  // escaping, passes whole; nothing much larger does, while other Magnus routes keep their ceiling.
+  const evidence = JSON.stringify({ evidence: '\u0001'.repeat(2000) });
+  const longest = await request(reviewed + '/consent', magnusHeaders, 'POST', evidence);
+  assert.equal(longest.status, 200, 'The longest consent was refused');
+  assert.equal(JSON.parse(longest.body).body, evidence, 'The longest consent did not arrive whole');
+  for (const decision of ['/consent', '/reject']) {
+    assert.equal((await post(reviewed + decision, 16 * 1024)).status, 200, decision + ' refused a body at its limit');
+    assert.equal((await post(reviewed + decision, 16 * 1024 + 1)).status, 413, decision + ' accepted a body over its limit');
+  }
+  assert.equal((await post('/api/magnus/commands', 16 * 1024 + 1)).status, 200, 'The decision limit reached another Magnus route');
   for (const [input, method] of [
     ['/api/magnus/heartbeat', 'POST'],
+    // The review routes take their own methods and shapes only, and only a skill can be refused.
+    ['/api/magnus/hermes-registry/held-captures', 'POST'],
+    ['/api/magnus/hermes-registry/held-captures', 'DELETE'],
+    ['/api/magnus/hermes-registry/held-captures/extra'],
+    ['/api/magnus/hermes-registry/held-captures/'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3', 'POST'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3', 'PUT'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3', 'PATCH'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3', 'DELETE'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3/extra'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3/'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill'],
+    ['/api/magnus/hermes-registry/revisions/skill'],
+    ['/api/magnus/hermes-registry/revisions'],
+    ['/api/magnus/hermes-registry/revisions/skill/example%2Fskill/3'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3/consent'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3/consent', 'PUT'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3/consent', 'DELETE'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3/consent/extra', 'POST'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/consent', 'POST'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3/approve', 'POST'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3/reject'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3/reject/extra', 'POST'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/reject', 'POST'],
+    ['/api/magnus/hermes-registry/revisions/plugin/example-plugin/12/reject', 'POST'],
+    ['/api/magnus/Hermes-Registry/held-captures'],
+    // The rest of the registry stays machine-only for a browser: its status, publishing and
+    // assignment, and every route a registry client calls with its own token.
+    ['/api/magnus/hermes-registry/status'],
+    ['/api/magnus/hermes-registry'],
+    ['/api/magnus/hermes-registry/'],
+    ['/api/magnus/hermes-registry/revisions', 'POST'],
+    ['/api/magnus/hermes-registry/clients', 'POST'],
+    ['/api/magnus/hermes-registry/sources/refresh', 'POST'],
+    ['/api/magnus/hermes-registry/targets', 'POST'],
+    ['/api/magnus/hermes-registry/profile-groups/profile-1', 'PUT'],
+    ['/api/magnus/hermes-registry/manifest'],
+    ['/api/magnus/hermes-registry/profiles'],
+    ['/api/magnus/hermes-registry/policy'],
+    ['/api/magnus/hermes-registry/artifacts/skill/example-skill/3'],
+    ['/api/magnus/hermes-registry/core/slot', 'POST'],
+    ['/api/magnus/hermes-registry/core/receipts', 'POST'],
+    ['/api/magnus/hermes-registry/tool-surface', 'POST'],
+    ['/api/magnus/hermes-registry/policy/receipts', 'POST'],
+    ['/api/magnus/hermes-registry/capture', 'POST'],
+    ['/api/magnus/hermes-registry/receipts', 'POST'],
+    ['/api/magnus/hermes-registry/inventory', 'POST'],
     // The agent-facing enrollment routes and token issuing are not browser routes.
     ['/api/magnus/node-enrollment/server-key'],
     ['/api/magnus/node-enrollment/enroll', 'POST'],
@@ -992,6 +1077,11 @@ gateway.listen(4310,'0.0.0.0');
     ['POST', '/api/v1/hermes-registry/clients'],
     ['POST', '/api/v1/hermes-registry/revisions'],
     ['GET', '/api/v1/hermes-registry/status'],
+    // A person reviews captured skills in the console: a registry token gains none of it here.
+    ['GET', '/api/v1/hermes-registry/held-captures'],
+    ['GET', '/api/v1/hermes-registry/revisions/skill/example-skill/3'],
+    ['POST', '/api/v1/hermes-registry/revisions/skill/example-skill/3/consent'],
+    ['POST', '/api/v1/hermes-registry/revisions/skill/example-skill/3/reject'],
     ['POST', '/api/v1/cron/sync'],
     ['GET', '/api/v1/heartbeat'],
     ['GET', '/api/v1/resource-leases/enrollment/terminal-claim'],
@@ -1087,7 +1177,7 @@ gateway.listen(4310,'0.0.0.0');
   }
   passed = true;
   console.log(
-    'PASS: non-root static UI/Caddy, verified upstream TLS rejection, explicit mappings, product cookie isolation, native sessions, streaming, WebSocket transport, the Magnus route allowlist with machine credentials and acting subjects stripped, the optional Ardent Project Studio route with its prefix kept, no cookies and unbuffered streams, the exact fleet gateway browser routes with Origin and Sec-Fetch-Site intact, an external Magnus verified against the system trust store on its own name while every other product keeps the suite authority, and the Magnus host agent port with its own allowlist and no client-asserted identity, without the shared node secret for Magnus 3, a migrated console port that keeps product cookies and prefixes apart, ambiguous product paths refused under every prefix, caller Forwarded and X-Real-IP headers dropped, the fallback content policy on API answers, and a request body ceiling per route.',
+    'PASS: non-root static UI/Caddy, verified upstream TLS rejection, explicit mappings, product cookie isolation, native sessions, streaming, WebSocket transport, the Magnus route allowlist with machine credentials and acting subjects stripped, the optional Ardent Project Studio route with its prefix kept, no cookies and unbuffered streams, the exact fleet gateway browser routes with Origin and Sec-Fetch-Site intact, an external Magnus verified against the system trust store on its own name while every other product keeps the suite authority, and the Magnus host agent port with its own allowlist and no client-asserted identity, without the shared node secret for Magnus 3, a migrated console port that keeps product cookies and prefixes apart, ambiguous product paths refused under every prefix, caller Forwarded and X-Real-IP headers dropped, the fallback content policy on API answers, and a request body ceiling per route, and the captured-skill review routes for a bearer token only.',
   );
 } catch (error) {
   for (const container of containers) {

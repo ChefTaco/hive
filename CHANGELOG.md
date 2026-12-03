@@ -113,6 +113,22 @@ All notable changes to this project are documented in this file. The format is b
   hashed a file where the export lay and read it again to import it, so a file changed in between
   on a share another account can write was imported unchecked.
 
+### Changed
+
+- The console ingress lets four Magnus browser routes through, for the console's review of
+  captured skills: `GET /api/magnus/hermes-registry/held-captures` (the captures that wait),
+  `GET /api/magnus/hermes-registry/revisions/KIND/SLUG/REVISION` (one revision to read),
+  `POST /api/magnus/hermes-registry/revisions/KIND/SLUG/REVISION/consent` and
+  `POST /api/magnus/hermes-registry/revisions/skill/SLUG/REVISION/reject` (an administrator's
+  decision). The Magnus release that publishes their contracts reclassifies them from machine to
+  browser, for administrators only; they answered 404 at the ingress, and a release has to pin
+  that Magnus for the page to work. They take a person's bearer token like every other Magnus
+  browser route, and the two decisions a request body of at most 16 KiB. Every other
+  `/api/magnus/hermes-registry/*` route, the registry status included, still answers 404 on the
+  console port, a registry client's token is still never passed on from it, and the Magnus host
+  agent port does not serve the four routes. The Caddyfile is part of the controller, so this
+  changes the controller digest, not an image.
+
 ## [3.22.2] - 2026-12-03
 
 - Oathweave 2.9.3 (security): replies of `GET /users/:id`, `POST /users` and `PATCH /users/:id` returned the stored user row with only the password hash removed, so a caller with `iam:users:read` received the account's TOTP secret, its backup-code hashes, its sign-in address allowlist and its last sign-in address. Those columns are no longer returned to anyone. No other product changes.
