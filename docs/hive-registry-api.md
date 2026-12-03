@@ -26,12 +26,16 @@ already publishes: product names, same-origin paths and public links.
 
 | Public | Needs a credential |
 | --- | --- |
-| Installation ID, installed product IDs and the [setup checklist](#setup-checklist) | Origin, profile, release version and digests, revision, inventory hosts |
+| Installation ID and installed product IDs | Origin, profile, release version and digests, revision, inventory hosts, the [setup checklist](#setup-checklist) |
 | Product ID, display name, description, repository, documentation and license links | Product version, image reference and digest, storage format, version history |
 | Console section, required flag, dependencies, `installed`, capabilities | Kind, source, status, install and update times, release |
 | Console path, browser prefix, native API URLs on the console origin, documentation, capabilities | Inventory host, internal endpoints, [service capabilities](#service-capabilities) |
 
-The setup checklist's `updatedAt` is the one timestamp the public view carries.
+The setup checklist says what is unfinished on an installation, so the public view never carries
+it. A signed-in administrator reads it too: `GET /v1/installation` with an Oathweave token for
+the `hive-registry` audience that carries `registry:inventory` (the token HiveXUI's
+`hivexui-registry` client holds, as for the [inventory](#inventory)) returns the public fields
+and the checklist, and nothing else of the private view.
 
 Datastores and externally managed products without `"public": true` do not appear in the
 public view at all. `installed` is true only after activation is recorded, not while a
@@ -46,7 +50,7 @@ Every response is JSON with `Cache-Control: no-store`. Paths are native; add the
 | --- | --- |
 | `GET /health/live` | `{"status":"live"}`. Not served by the ingress |
 | `GET /health/ready` | `{"status":"ready","readOnly":false}` |
-| `GET /v1/installation` | Installation summary, with the [setup checklist](#setup-checklist) once one is recorded |
+| `GET /v1/installation` | Installation summary. With a credential or an administrator's Oathweave token, also the [setup checklist](#setup-checklist) once one is recorded |
 | `GET /v1/products` | Catalog. `?installed=true` or `?installed=false` filters it; with a credential, `?capability=NAME` keeps the products offering that [service capability](#service-capabilities) |
 | `GET /v1/products/{id}` | One product |
 | `GET /v1/products/{id}/connection` | Console path, browser prefix, native API URLs, documentation and [capabilities](#capabilities); with a credential also the inventory host, internal endpoints and [service capabilities](#service-capabilities), which `?capability=NAME` narrows to one |
@@ -198,8 +202,11 @@ are kept in the stored connection like capabilities, so no migration is involved
 
 The installation summary carries an optional `setup` object: the steps after an install or
 upgrade that still need a person, such as installing the Magnus host agent or scheduling the
-certificate renewal. HiveXUI shows it to administrators. A registry that never received a
-checklist (from a controller or registry before 1.3.0) omits the field.
+certificate renewal. HiveXUI shows it to administrators, reading it with the signed-in
+administrator's token: without a credential the field is omitted, as it is by a registry that
+never received a checklist (from a controller or registry before 1.3.0). A token the registry
+does not accept answers 401, or 403 without `registry:inventory`, never a summary without the
+field.
 
 ```json
 {

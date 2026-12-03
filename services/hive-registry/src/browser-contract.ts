@@ -54,7 +54,11 @@ export const registrySetupItemSchema = z.object({
 });
 export type RegistrySetupItem = z.infer<typeof registrySetupItemSchema>;
 
-/** The setup checklist on the installation. Absent when the controller never recorded one. */
+/**
+ * The setup checklist on the installation. Absent when the controller never recorded one, and
+ * for a caller that is not signed in: the registry returns it with an administrator's Oathweave
+ * token for the `hive-registry` audience that carries `registry:inventory`, as for the inventory.
+ */
 export const registrySetupSchema = z.object({
   items: z.array(registrySetupItemSchema).max(32),
   updatedAt: z.iso.datetime(),

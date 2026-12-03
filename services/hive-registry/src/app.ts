@@ -5,11 +5,14 @@ import type { InventoryAuthorizer } from './identity.js';
 import { capabilityName, externalProduct, observationsRequest, productId, setupItemId, setupItemUpdate, syncRequest } from './schema.js';
 import { findSecret } from './secrets.js';
 import { Conflict, Missing, type RegistryStore } from './store.js';
-import { historyView, inventoryView, privateConnection, privateInstallation, privateProduct, publicConnection, publicInstallation, publicProduct, publicProductVisible, serviceCapabilitiesOf } from './views.js';
+import { historyView, inventoryView, privateConnection, privateInstallation, privateProduct, publicConnection, publicInstallation, publicProduct, publicProductVisible, serviceCapabilitiesOf, signedInInstallation } from './views.js';
 
 export type AppOptions = {
   store: RegistryStore; installation: string; readToken: string; writeToken: string; readOnly: boolean; log?: (line: string) => void;
-  /** Oathweave sign-in for GET /v1/inventory. Without it, only the shared credentials read it. */
+  /**
+   * Oathweave sign-in for GET /v1/inventory and for the setup checklist on GET /v1/installation.
+   * Without it, only the shared credentials read them.
+   */
   inventoryAuthorizer?: InventoryAuthorizer;
 };
 type Access = 'public' | 'read' | 'write' | 'invalid';
@@ -154,6 +157,14 @@ export function createApp(options: AppOptions): RequestListener {
       const verdict = await options.inventoryAuthorizer(request.headers.authorization ?? '');
       if (!verdict.ok) return failure(verdict.status, verdict.code, verdict.message, verdict.status === 401 ? { 'WWW-Authenticate': 'Bearer' } : undefined);
       return { status: 200, body: inventoryView(store.installation(), options.installation, store) };
+    }
+    // The installation summary is public, without its setup checklist. A signed-in administrator
+    // (the same Oathweave token as for the inventory) reads the same summary with the checklist;
+    // the shared credentials keep reading the private view, which carries it too.
+    if (route.length === 1 && route[0] === 'installation' && method === 'GET' && level === 'invalid' && options.inventoryAuthorizer) {
+      const verdict = await options.inventoryAuthorizer(request.headers.authorization ?? '');
+      if (!verdict.ok) return failure(verdict.status, verdict.code, verdict.message, verdict.status === 401 ? { 'WWW-Authenticate': 'Bearer' } : undefined);
+      return { status: 200, body: signedInInstallation(store.installation(), options.installation, store) };
     }
     if (level === 'invalid') return failure(401, 'invalid_credential', 'Registry credential was not accepted');
     if (method === 'GET') return read(route, url, level);

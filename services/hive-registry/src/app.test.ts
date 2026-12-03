@@ -533,23 +533,28 @@ describe('Hive Registry API', () => {
     const settle = (id: string, status: string, token = writeToken) => call('PUT', `/v1/setup/items/${id}`, { token, body: { status } });
     const setupHistory = async () => (await call('GET', '/v1/history', { token: readToken })).body.entries.filter((entry: any) => entry.subject === 'setup');
 
-    it('publishes the recorded checklist with the installation, publicly and privately', async () => {
+    it('publishes the recorded checklist with the installation to the installer credentials only', async () => {
       assert.equal((await sync(withSetup([agent, certificate]))).status, 200);
-      const summary = (await call('GET', '/v1/installation')).body;
+      // Without a credential the summary keeps its shape and says nothing about unfinished setup.
+      const anonymous = (await call('GET', '/v1/installation')).body;
+      assert.deepEqual(anonymous, { schema: 1, id: 'fixture', products: ['emberpath', 'hive-registry'] });
+      assert.equal(registryInstallationSchema.parse(anonymous).setup, undefined);
+      assert.doesNotMatch(JSON.stringify(anonymous), /setup|pending|magnus-agent-enrolled/);
+      const summary = (await call('GET', '/v1/installation', { token: readToken })).body;
       assert.deepEqual(summary.setup.items, [agent, certificate]);
       assert.match(summary.setup.updatedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/);
-      assert.deepEqual(Object.keys(summary).sort(), ['id', 'products', 'schema', 'setup']);
-      assert.deepEqual((await call('GET', '/v1/installation', { token: readToken })).body.setup, summary.setup);
+      assert.deepEqual((await call('GET', '/v1/installation', { token: writeToken })).body.setup, summary.setup);
       const parsed = registryInstallationSchema.parse(summary);
       assert.equal(parsed.setup?.items[1]?.check, undefined);
       assert.equal(registryBrowserContractVersion, 5);
     });
     it('keeps the recorded checklist when a sync omits it, and a retried sync adds no history', async () => {
       await sync(withSetup([agent]));
-      const before = (await call('GET', '/v1/installation')).body.setup;
+      const before = (await call('GET', '/v1/installation', { token: readToken })).body.setup;
+      assert.deepEqual(before.items, [agent]);
       assert.equal((await sync(withSetup([agent]))).body.changes, 0);
       assert.equal((await sync()).body.changes, 0);
-      assert.deepEqual((await call('GET', '/v1/installation')).body.setup, before);
+      assert.deepEqual((await call('GET', '/v1/installation', { token: readToken })).body.setup, before);
       assert.equal((await setupHistory()).length, 1);
       // A new list replaces the old one, as one recorded change with both lists.
       assert.equal((await sync(withSetup([{ ...agent, status: 'done' }, certificate]))).body.changes, 1);
@@ -578,7 +583,7 @@ describe('Hive Registry API', () => {
       for (const token of [undefined, readToken]) assert.equal((await call('PUT', '/v1/setup/items/certificate-renewal', { ...(token ? { token } : {}), body: { status: 'done' } })).status, 401);
       assert.equal((await settle('certificate-renewal', 'skipped')).body.changes, 1);
       assert.equal((await settle('certificate-renewal', 'skipped')).body.changes, 0);
-      const items = (await call('GET', '/v1/installation')).body.setup.items;
+      const items = (await call('GET', '/v1/installation', { token: readToken })).body.setup.items;
       assert.deepEqual(items.map((item: any) => [item.id, item.status]), [['magnus-agent-enrolled', 'pending'], ['certificate-renewal', 'skipped']]);
       const entry = (await setupHistory()).at(-1);
       assert.equal(entry.actor, 'hive.sh setup');
@@ -605,7 +610,7 @@ describe('Hive Registry API', () => {
     it('accepts unknown item ids and checks, which readers show generically', async () => {
       const later = { id: 'some-future-step', title: 'A step a newer controller knows', status: 'pending', command: './hive.sh post-upgrade', docs: 'README.md', check: 'future.probe' };
       assert.equal((await sync(withSetup([later]))).status, 200);
-      assert.deepEqual(registryInstallationSchema.parse((await call('GET', '/v1/installation')).body).setup?.items, [later]);
+      assert.deepEqual(registryInstallationSchema.parse((await call('GET', '/v1/installation', { token: readToken })).body).setup?.items, [later]);
     });
   });
 

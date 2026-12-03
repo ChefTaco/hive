@@ -34,6 +34,11 @@ All notable changes to this project are documented in this file. The format is b
   at or above the product's largest request (see
   [Request limits at the ingress](deployment/README.md#request-limits-at-the-ingress)). The
   agent port now answers 413 for a body over its ceiling.
+- The Hive Registry no longer tells anonymous callers what is unfinished on an installation.
+  `GET /v1/installation` keeps its public shape but carries the setup checklist only for an
+  authenticated caller: the installer credentials, as before, or a signed-in administrator's
+  Oathweave token for the `hive-registry` audience with `registry:inventory`, which gets the
+  public fields and the checklist. Other routes still refuse that token.
 
 ## [3.22.2] - 2026-12-03
 

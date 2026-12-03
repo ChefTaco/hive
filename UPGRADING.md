@@ -64,6 +64,12 @@ delete transaction or runtime receipts to force another attempt. See also
 - **Paths the ingress now refuses.** A client that sent `//`, a `.` or `..` segment, a
   backslash or `%2f` in the path of a product request through the console port gets 404. The
   suite UI never sends such a path. Send ids that contain a slash in the query or the body.
+- **The setup checklist in the UI needs a signed-in read.** The Registry now omits `setup` from
+  `GET /api/registry/v1/installation` without a credential. A HiveXUI that reads the installation
+  summary anonymously keeps working and shows no checklist; one that sends the administrator's
+  `hivexui-registry` token shows it again. `./hive.sh setup`, `status` and `post-upgrade` read
+  the checklist with the installer credential and are unchanged. Pin this Registry together with
+  a HiveXUI that reads the checklist signed in.
 
 ## Suite 3.22.2: Oathweave 2.9.3
 
