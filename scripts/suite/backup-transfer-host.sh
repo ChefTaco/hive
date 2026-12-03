@@ -64,13 +64,28 @@ case "$action" in
       jq -nc --arg host "$host" --arg archive "$archive" --arg sha "$(jq -r .sha256 "$backup/receipt.json")" '{host:$host,archive:$archive,imported:true,alreadyPresent:true,sha256:$sha}'
       exit 0
     fi
+    # A restore starts the archive's Compose definition. An export can be changed where it is
+    # kept, receipt and checksums included, so that definition must be one this host has run: the
+    # active one, or one kept with a release this host activated from its signed manifest. Any
+    # other is imported only when the controller names its SHA-256 as reviewed.
+    compose_sha=$( set -o pipefail; tar -xOzf "$staging/content/$archive/state.tar.gz" compose.json 2>/dev/null | sha256sum | cut -d ' ' -f1 ) ||
+      die "The imported backup $archive holds no Compose definition; nothing was imported"
+    compose_known=false
+    for reference in "$directory/compose.json" "$directory"/releases/*/compose.json; do
+      [[ -f "$reference" && ! -L "$reference" ]] || continue
+      if [[ $(digest "$reference") == "$compose_sha" ]]; then compose_known=true; break; fi
+    done
+    if [[ "$compose_known" != true ]] && ! jq -e --arg sha "$compose_sha" '(.backupTransfer.acceptCompose // []) | index($sha) != null' <<< "$input" >/dev/null; then
+      die "The Compose definition in the imported backup $archive is not one host $host has run (SHA-256 $compose_sha); nothing was imported. A restore would start it, and an export that was changed after it was made can name other software. If you have read compose.json in this export's state.tar.gz and it is this installation's, repeat the import with HIVE_BACKUP_ACCEPT_COMPOSE=$compose_sha"
+    fi
     chmod -R go-rwx -- "$staging/content/$archive"
     mv -T -- "$staging/content/$archive" "$backup"
     [[ ! -L "$directory/retention" ]] || die 'Unsafe retention record directory'
     install -d -m 700 "$directory/retention"
     record="$directory/retention/import-$(date -u +%Y%m%dT%H%M%SZ)-$(openssl rand -hex 4).json"
     jq -n --arg archive "$archive" --arg at "$(date -u +%FT%TZ)" --arg host "$host" --arg sha "$(jq -r .sha256 "$backup/receipt.json")" \
-      '{schema:1,at:$at,host:$host,imported:$archive,sha256:$sha}' > "$record.tmp"
+      --arg compose "$compose_sha" --argjson known "$compose_known" \
+      '{schema:1,at:$at,host:$host,imported:$archive,sha256:$sha,composeSHA256:$compose,composeRunHere:$known}' > "$record.tmp"
     chmod 600 "$record.tmp"; mv -T -- "$record.tmp" "$record"
     jq -nc --arg host "$host" --arg archive "$archive" --arg sha "$(jq -r .sha256 "$backup/receipt.json")" '{host:$host,archive:$archive,imported:true,sha256:$sha}'
     ;;

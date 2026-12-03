@@ -77,6 +77,13 @@ delete transaction or runtime receipts to force another attempt. See also
   checkout was changed. Do not edit a release checkout; if you must, run
   `sudo ./scripts/console-certificate.sh schedule --config FILE --refresh-existing` afterwards.
   A customized service file is left alone, as before, and keeps running unchecked.
+- **Importing backups.** `backups import` now refuses two kinds of export it took before; see
+  [Off-host copies](deployment/BACKUPS.md#off-host-copies). A copy whose `compose.json` is neither
+  the host's active one nor one kept under `releases/` (for example a copy from before a
+  configuration change of the same release) needs `HIVE_BACKUP_ACCEPT_COMPOSE=SHA256` after you
+  have read that file. An installation with `retention.backup.copy.encrypt` needs
+  `HIVE_BACKUP_ACCEPT_PLAINTEXT=ARCHIVE` to import an export made without `--encrypt`. Backups
+  already on a host, and `restore`, `rehearse`, `upgrade` and `rollback`, are unchanged.
 
 ## Suite 3.22.2: Oathweave 2.9.3
 

@@ -636,6 +636,26 @@ an export of this installation with exactly its hosts, checks every file against
 controller lock before the backup appears in `backups/`. It never replaces an existing backup: when
 a host already holds the same verified archive, as after an import that stopped at a later host, it
 accepts that copy, so repeating the import completes every host.
+An export is not signed: its manifest, receipts and checksums are stored beside the data they
+describe, so whoever can write the destination can change a copy and recompute them. Two checks
+limit what such a copy can do, and neither proves that its data is unchanged:
+
+- **The Compose definition must be one the host has run.** A restore starts the archive's
+  `compose.json`. Each host imports a backup only when that file is byte for byte its active
+  `compose.json` or one it kept under `releases/VERSION/` when it activated that release from a
+  signed manifest. Otherwise the import stops before anything is placed and prints the file's
+  SHA-256. A copy from before a configuration change of the same release is refused this way too:
+  read `compose.json` in that host's `state.tar.gz`, and if it is this installation's, repeat the
+  import with `HIVE_BACKUP_ACCEPT_COMPOSE=SHA256` (several hosts: their digests separated by one
+  space). The import record in `retention/` keeps the digest and whether the host had run it.
+- **An installation that encrypts its copies takes back encrypted exports only.** With
+  `retention.backup.copy.encrypt` set, `import` refuses an export that is not encrypted. To
+  import one you made on purpose without `--encrypt`, set `HIVE_BACKUP_ACCEPT_PLAINTEXT=ARCHIVE`.
+  Encryption to a recipient does not show who wrote a file: anyone who knows the recipient can
+  encrypt to it.
+
+Keep the destination writable only by the account that exports.
+
 An imported backup has no rehearsal: run `./hive.sh rehearse --archive ARCHIVE` before
 `restore`. Retention treats it like any backup without a rehearsal and keeps it. Copies kept
 outside the installation, by `export` or otherwise, are never touched by retention.

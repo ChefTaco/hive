@@ -44,6 +44,13 @@ All notable changes to this project are documented in this file. The format is b
   controller file in a root-owned file, and the service verifies them before each run; a changed
   file fails the renewal before anything from the checkout runs. A renewal service installed by
   an earlier release gets the check when a successful upgrade rebinds it.
+- `backups import` no longer takes a backup whose Compose definition the host has never run. A
+  restore starts the archive's `compose.json`, and an export can be changed where it is kept with
+  its receipt and checksums recomputed. Each host now imports a backup only when that file equals
+  its active definition or one kept with a release it activated; any other is refused with its
+  SHA-256, which `HIVE_BACKUP_ACCEPT_COMPOSE` accepts after review.
+- `backups import` refuses an export that is not encrypted on an installation whose
+  `retention.backup.copy.encrypt` is set, unless `HIVE_BACKUP_ACCEPT_PLAINTEXT` names the archive.
 
 ## [3.22.2] - 2026-12-03
 
