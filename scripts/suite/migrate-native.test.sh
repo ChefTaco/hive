@@ -249,6 +249,21 @@ for path in /v1/models /v1/chat/completions /v1/completions /v1/embeddings /v1/r
   /v1/traits/fast/chat/completions /v1/audio/transcriptions /v1/images/generations /v1/moderations /v1/unknown; do
   ! memory_route "$path" || fail "Model API route $path on the console port must fall through to Emberpath"
 done
+# Emberpath's native console routes carry Emberpath's own session only, exactly as its suite
+# prefix does, and every prefix the Caddyfile gives to a product is kept away from them.
+emberpath_cookies=$(sed -n '/handle_path \/api\/emberpath\/\* {/,/^\t}/s/.*import product_backend {\$EMBERPATH_TLS_NAME[^}]*} //p' "$ROOT/deployment/Caddyfile")
+[[ $emberpath_cookies == '"__Host-oathweave_sso|'*'"' ]] || fail 'The Caddyfile no longer names the cookies kept from Emberpath'
+for route in '@native_health' '@native_admin'; do
+  grep -A3 "^handle $route {" "$config/native-routes.caddy" | grep -Fq "import product_backend {\$EMBERPATH_TLS_NAME} $emberpath_cookies" || fail "$route forwards other products' session cookies to Emberpath"
+done
+! grep -q 'import verified_backend' "$config/native-routes.caddy" || fail 'A native console route forwards every cookie'
+native_admin_exclusions=$(sed -n '/^@native_admin {/,/^}/s/^\tnot path //p' "$config/native-routes.caddy")
+while IFS= read -r prefix; do
+  [[ " $native_admin_exclusions " == *" $prefix "* ]] || fail "The native admin route takes $prefix from its product"
+done < <(grep -oP '^\t((handle|handle_path) /api/[a-z0-9/-]+/\*(?= \{$)|\tpath /api/[a-z0-9-]+/\*$)' "$ROOT/deployment/Caddyfile" | awk '{print $2}' | sort -u)
+for prefix in '/api/ardentstudio/*' '/api/embermend/*'; do
+  [[ " $native_admin_exclusions " == *" $prefix "* ]] || fail "The native admin route takes $prefix"
+done
 grep -q 'import /config/native-routes\*.caddy' "$ROOT/deployment/Caddyfile" && grep -q 'import /config/native-listeners\*.caddy' "$ROOT/deployment/Caddyfile" || fail 'Fresh installs import nothing extra; migrated ones import these'
 [[ $(stat -c %a "$config/native/4200.key") == 600 ]] || fail 'Private keys stay owner-only'
 source "$ROOT/scripts/suite/controller.sh"

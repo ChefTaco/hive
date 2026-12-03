@@ -966,9 +966,44 @@ gateway.listen(4310,'0.0.0.0');
     assert.equal(body.headers['x-log-token'], 'obviously-fake-log-token');
   }
   assert.equal((await request('/api/v1/node-enrollment/legacy-upgrade', forged, 'POST', '{}', keysOnly)).status, 404, 'The Magnus 3 agent port routed the legacy upgrade');
+  // A migrated installation (hive.sh migrate-native) adds the native console paths on this port.
+  // Emberpath's native routes carry Emberpath's own session only, in both directions, and a
+  // prefix that belongs to a product stays that product's while the product is not installed.
+  const migratedDirectory = join(temporary, 'migrated');
+  mkdirSync(migratedDirectory, { mode: 0o700 });
+  const nativeRoutes = execFileSync('bash', ['-c', 'source <(sed -n "/^native_routes_caddy() {$/,/^}$/p" "$1/scripts/suite/migrate-native-host.sh"); native_routes_caddy', 'routes', root], { encoding: 'utf8' });
+  writeFileSync(join(migratedDirectory, 'native-routes.caddy'), nativeRoutes, { mode: 0o600 });
+  const migratedCaddyfile = readFileSync(join(root, 'deployment/Caddyfile'), 'utf8').replace('import /config/native-routes*.caddy', 'import /migrated/native-routes*.caddy');
+  assert.match(migratedCaddyfile, /import \/migrated\/native-routes/);
+  writeFileSync(join(migratedDirectory, 'Caddyfile'), migratedCaddyfile, { mode: 0o600 });
+  const migratedName = network + '-edge-migrated';
+  containers.push(migratedName);
+  const migrated = { ...options, port: await startIngress(migratedName, env, join(temporary, 'state-migrated'), [], [`${migratedDirectory}:/migrated:ro`], '/migrated/Caddyfile') };
+  await waitReady(migrated);
+  for (const [input, expected, allowed] of [
+    ['/api/providers?limit=1', '/api/providers?limit=1', ['hive_router_admin']],
+    ['/health/ready', '/health/ready', ['hive_router_admin']],
+    ['/api/emberpath/providers', '/api/providers', ['hive_router_admin']],
+    ['/v1/memories', '/v1/memories', ['hivemem_dash']],
+    ['/v1/models', '/v1/models', []],
+    ['/api/oathweave/users', '/api/v1/users', ['__Host-oathweave_sso', 'iam_refresh']],
+  ]) {
+    const result = await request(input, headers, 'GET', undefined, migrated);
+    assert.equal(result.status, 200, 'migrated ' + input);
+    const body = JSON.parse(result.body);
+    assert.equal(body.path, expected, 'migrated ' + input);
+    assert.deepEqual(cookieKeys(body.cookie), [...allowed].sort(), 'migrated ' + input + ' forwarded another product session');
+    assert.deepEqual((result.cookies || []).filter(Boolean).map(cookie => cookie.split('=')[0]).sort(), [...allowed].sort(), 'migrated ' + input + ' accepted another product Set-Cookie');
+  }
+  for (const path of ['/api/ardentstudio/v1/projects', '/api/embermend/v1/jobs', '/api/unknown-product/x']) {
+    const result = await request(path, headers, 'GET', undefined, migrated);
+    if (path.startsWith('/api/unknown-product/')) { assert.equal(JSON.parse(result.body).path, path, 'An unclaimed native path no longer reaches the native admin API'); continue; }
+    assert.equal(result.status, 404, 'migrated ' + path + ' without its product was served: ' + result.body.slice(0, 200));
+    assert.doesNotMatch(result.body, /"path"/, 'migrated ' + path + ' reached another product');
+  }
   passed = true;
   console.log(
-    'PASS: non-root static UI/Caddy, verified upstream TLS rejection, explicit mappings, product cookie isolation, native sessions, streaming, WebSocket transport, the Magnus route allowlist with machine credentials and acting subjects stripped, the optional Ardent Project Studio route with its prefix kept, no cookies and unbuffered streams, the exact fleet gateway browser routes with Origin and Sec-Fetch-Site intact, an external Magnus verified against the system trust store on its own name while every other product keeps the suite authority, and the Magnus host agent port with its own allowlist and no client-asserted identity, without the shared node secret for Magnus 3.',
+    'PASS: non-root static UI/Caddy, verified upstream TLS rejection, explicit mappings, product cookie isolation, native sessions, streaming, WebSocket transport, the Magnus route allowlist with machine credentials and acting subjects stripped, the optional Ardent Project Studio route with its prefix kept, no cookies and unbuffered streams, the exact fleet gateway browser routes with Origin and Sec-Fetch-Site intact, an external Magnus verified against the system trust store on its own name while every other product keeps the suite authority, and the Magnus host agent port with its own allowlist and no client-asserted identity, without the shared node secret for Magnus 3, and a migrated console port that keeps product cookies and prefixes apart.',
   );
 } catch (error) {
   for (const container of containers) {

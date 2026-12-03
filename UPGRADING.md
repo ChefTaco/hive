@@ -47,6 +47,12 @@ delete transaction or runtime receipts to force another attempt. See also
   `git`, `jq`, `openssl`, `flock`, `cmp`, `sed` and `sha256sum` already installed; when one is
   missing, setup stops and names the packages. Without `--release`, such a checkout asks for one.
   Saved configurations, `--non-interactive` and custom `--manifest` runs are unchanged.
+- **Migrated installations: regenerate the native console routes.** The cookie and prefix change
+  is in `config/ingress/native-routes.caddy`, which an upgrade does not rewrite. After upgrading,
+  run `./hive.sh migrate-native tls-refresh --config FILE` once (or let the scheduled refresh
+  run): it backs up the old file, writes the new one and restarts the ingress. A client that
+  sent another product's session cookie to the native Emberpath admin paths and relied on it
+  there has to send Emberpath's own session or a bearer token instead.
 
 ## Suite 3.22.2: Oathweave 2.9.3
 

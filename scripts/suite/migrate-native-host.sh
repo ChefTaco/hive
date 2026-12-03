@@ -321,7 +321,9 @@ internal_certificates() {
 native_routes_caddy() {
   local prefix
   local proxy_memory='import product_backend {$HIVEMEM_TLS_NAME} "__Host-oathweave_sso|iam_refresh|hive_router_admin|hive_skills_session|cindertrace_session|MMSID|MMUSERID|MMCSRF"'
-  local proxy_models='import verified_backend {$EMBERPATH_TLS_NAME}'
+  # Emberpath's native console routes get the same cookies as /api/emberpath/* in the Caddyfile:
+  # its own session, never another product's, in both directions.
+  local proxy_models='import product_backend {$EMBERPATH_TLS_NAME} "__Host-oathweave_sso|iam_refresh|hivemem_dash|hive_skills_session|cindertrace_session|MMSID|MMUSERID|MMCSRF"'
   # Every top-level /v1 route HiveMem serves. None of them is a model API route.
   local native_memory_prefixes=(actor-credentials admin agents archive audit auth backup capabilities conclusions conflicts
     consolidation context embed episodes graph health knowledge lifecycle memories peers profile queue reasoning restore
@@ -338,7 +340,9 @@ native_routes_caddy() {
     printf 'handle /dashboard {\n\treverse_proxy {$HIVEMEM_ENDPOINT} {\n\t\t%s\n\t}\n}\n' "$proxy_memory"
     printf '@native_health path /health /health/live /health/ready /health/dependencies\n'
     printf 'handle @native_health {\n\treverse_proxy {$EMBERPATH_ENDPOINT} {\n\t\t%s\n\t}\n}\n' "$proxy_models"
-    printf '@native_admin {\n\tpath /api/*\n\tnot path /api/oathweave/* /api/emberpath/* /api/hivemem/* /api/hiveskills/* /api/cindertrace/* /api/chattermost/* /api/magnus/* /api/registry/* /api/emberfold/* /api/v4/* /api/v1/security-fusion/*\n}\n'
+    # Every prefix the Caddyfile gives to a product stays that product's, also while the product
+    # is not installed: an optional product's unconfigured prefix answers 404 there.
+    printf '@native_admin {\n\tpath /api/*\n\tnot path /api/oathweave/* /api/emberpath/* /api/hivemem/* /api/hiveskills/* /api/cindertrace/* /api/chattermost/* /api/magnus/* /api/registry/* /api/ardentstudio/* /api/embermend/* /api/emberfold/* /api/v4/* /api/v1/security-fusion/*\n}\n'
     printf 'handle @native_admin {\n\treverse_proxy {$EMBERPATH_ENDPOINT} {\n\t\t%s\n\t}\n}\n' "$proxy_models"
   }
 }

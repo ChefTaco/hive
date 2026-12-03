@@ -17,6 +17,11 @@ All notable changes to this project are documented in this file. The format is b
   hands setup to its signed controller, which then offers the same preparation. Before, the
   launcher checkout ran its own prerequisite, directory, certificate and terminal helpers with
   `sudo` ahead of every signature check.
+- On an installation migrated from native services, the native console paths that reach Emberpath
+  (`/api/*` outside the product prefixes, and `/health*`) now carry Emberpath's own session cookie
+  only, in both directions, as `/api/emberpath/*` does; before, every product's session cookie
+  was forwarded. `/api/ardentstudio/*` and `/api/embermend/*` no longer fall through to Emberpath
+  while those products are not installed: they answer 404, as on a fresh installation.
 
 ## [3.22.2] - 2026-12-03
 
