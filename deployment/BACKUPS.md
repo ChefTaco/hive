@@ -582,8 +582,8 @@ also copy each scheduled backup off the host, with `retention.backup.copy`:
   at the destination and removes older ones. A copy counts only when it is a directory named
   `hive-backup-ID-scheduled-*` whose manifest names this installation and that backup and this
   controller recorded it as verified after the copy; a broken, partial or foreign copy is neither
-  counted nor removed. An older copy goes by the files its manifest lists only; one holding
-  anything else is kept, with a warning. Without `keep` copies are never removed. Manual exports
+  counted nor removed. An older copy goes by the files its manifest lists and its signature only;
+  one holding anything else is kept, with a warning. Without `keep` copies are never removed. Manual exports
   and anything else there are never touched.
 
 Every copy is written as `NAME.partial`, read back where it landed and compared, file by file, with
@@ -618,7 +618,8 @@ lost with that host. From 3.15.0:
 
 `export` checks each host's backup against its receipt and checksum, copies it from every host
 into a new owner-only directory `hive-backup-INSTALLATION-ARCHIVE` (one `HOST.tar`, or
-`HOST.tar.age` with `--encrypt`, per host) and writes `manifest.json` with each file's SHA-256.
+`HOST.tar.age` with `--encrypt`, per host) and writes `manifest.json` with each file's SHA-256 and
+`signature.json`, the installation's [signature](#signed-exports) over that manifest.
 `--encrypt` takes an [age](https://age-encryption.org) recipient (`age1...`) or an SSH public key
 and needs `age` on the controller; without it the copy is not encrypted, and `export` says so.
 Over SSH the destination path is created with fixed commands and the files travel on standard
@@ -636,9 +637,9 @@ an export of this installation with exactly its hosts, checks every file against
 controller lock before the backup appears in `backups/`. It never replaces an existing backup: when
 a host already holds the same verified archive, as after an import that stopped at a later host, it
 accepts that copy, so repeating the import completes every host.
-An export is not signed: its manifest, receipts and checksums are stored beside the data they
-describe, so whoever can write the destination can change a copy and recompute them. Two checks
-limit what such a copy can do, and neither proves that its data is unchanged:
+An export is signed (see [Signed exports](#signed-exports)): `import` verifies the signature
+over the manifest before it reads any file, so a copy that was changed where it is kept, with its
+checksums recomputed, is refused. Two older checks still apply, to signed exports as well:
 
 - **The Compose definition must be one the host has run.** A restore starts the archive's
   `compose.json`. Each host imports a backup only when that file is byte for byte its active
@@ -655,6 +656,120 @@ limit what such a copy can do, and neither proves that its data is unchanged:
   encrypt to it.
 
 Keep the destination writable only by the account that exports.
+
+### Signed exports
+
+An export's `manifest.json` and the receipts inside it are stored beside the data they describe,
+so whoever can write the destination could change a copy and recompute every checksum. From this
+release an export is signed with a key that only the installation holds, and `import`, `rehearse`
+and `restore` verify the signature.
+
+**What is signed.** `manifest.json`: the installation, the archive ID, the export time
+(`exportedAt`), and for every host the file's name, size and SHA-256, the SHA-256 of the backup's
+own `state.tar.gz` (`backupSHA256`) and the release that backup was taken from. The signature is
+`signature.json` beside it: an Ed25519 signature over a short text naming the key, the purpose
+(`hive-backup-export-manifest/v1`) and the manifest's SHA-256, with the key's name, version and
+fingerprint. A valid export of another installation, or of this one from another day, is
+recognisable: the installation, archive and time are signed, and `import` prints them.
+
+**Where the keys are.**
+
+| What | Where | In a backup? |
+|---|---|---|
+| Signing key (private), sealed | Oathweave's database, in its key store (`data/oathweave`) | yes, sealed |
+| Key-encryption key that opens it | `DIRECTORY/keystore/oathweave.kek` on the Oathweave host, owner-only | **no** |
+| Public keys the controller trusts | `~/.local/state/hive/ID/backup-signing-keys.json` on the controller machine, beside `exports.jsonl` | no |
+
+A backup archives `data/`, `config/`, `releases/` and a fixed list of files, and a restore refuses
+any other member, so `keystore/` is never in an archive: an archive holds the sealed signing key
+and must not hold what opens it. The controller signs through the Oathweave CLI in its container
+(`keys sign`), handing it the key-encryption key on standard input; it holds no network credential
+for this. Oathweave must be running to sign. It need not be running to verify: `import`,
+`rehearse` and `restore` use `openssl` and the controller's own record.
+
+The record holds every public key this controller saw its own Oathweave sign with, by fingerprint
+(the SHA-256 of the public key), with the time it was first seen. A key that arrives inside an
+export is never trusted for that reason.
+
+```bash
+./hive.sh backups signing status                 # the keys this machine trusts, and what Oathweave signs with
+./hive.sh backups signing init                   # create the key now instead of at the first export
+./hive.sh backups signing rotate                 # a new key version; earlier exports still verify
+./hive.sh backups signing distrust FINGERPRINT   # stop accepting exports signed by one key
+```
+
+**Write the fingerprint down.** `export`, `init` and `rotate` print the fingerprint whenever a
+key is new. Keep it with your own records (a password manager, the note where the installation
+file lives): it is what a new controller machine needs to verify an export.
+
+**What `import` does.**
+
+- A signed export whose key this controller recorded: verified, then imported. The output names
+  the installation, the archive, the export time, the release and the key.
+- A signed export whose key this controller has no record of (a new controller machine, or
+  another account's state directory): refused, with the fingerprint. Compare it with the one you
+  wrote down, and repeat with `HIVE_BACKUP_TRUST_SIGNER=FINGERPRINT` in front (the refusal prints
+  the whole command). The export's own copy of the public key is used only if it has exactly
+  that fingerprint, and is then recorded. Never take the fingerprint from the export itself.
+- An export without `signature.json` (made before this release, or with
+  `HIVE_BACKUP_EXPORT_UNSIGNED`): refused. `HIVE_BACKUP_ACCEPT_UNSIGNED=ARCHIVE` imports it and
+  prints what is being trusted: the SHA-256 of the manifest and of each host's file. Use it only
+  for a copy kept where you trust every account that could write it.
+- A signature that is present and does not verify is always refused; no override accepts it.
+
+Each host keeps the verified manifest and signature with its import record
+(`retention/import-*.json`). `rehearse --archive` and `restore --archive` check a backup that
+came in through `import` against that record again, with the keys trusted at that moment, and
+stop when its `state.tar.gz` is not the one the signed manifest names or its key was distrusted
+since. A backup made on its host never left it and is not checked.
+
+**When Oathweave cannot sign.** `export` stops and exports nothing; the scheduled copy fails and
+says so in its log. `HIVE_BACKUP_EXPORT_UNSIGNED=ARCHIVE` exports that one archive without a
+signature, for the day Oathweave itself is what is broken.
+
+**Rotation.** `backups signing rotate` adds a key version in Oathweave, which erases the private
+key of the version before, and records the new public key. Exports signed earlier still verify.
+After a suspected compromise, rotate and then `distrust` the earlier fingerprint.
+`./hive.sh backups signing status` shows both. Oathweave's `keys disable` retires a key name for
+good; choose another with `HIVE_BACKUP_SIGNING_KEY=NAME` on every export afterwards.
+
+**Restoring.**
+
+- *Same host, same controller machine.* Nothing to do. `import` verifies with the record,
+  `restore` brings back Oathweave's database, and `keystore/` was never touched, so the next
+  export signs as before. If the key was rotated after the restored backup was taken, the
+  restored database holds the earlier version again, and Oathweave signs with it. The controller
+  still trusts that key unless you distrusted it; if you did, the export stops and tells you to
+  run `backups signing rotate`. Versions are told apart by fingerprint, so a version number can
+  then appear twice in `backups signing status`.
+- *A new Oathweave host* (the installation directory rebuilt, `keystore/` gone). The restored
+  database holds a sealed key that this host cannot open. The first export afterwards creates a
+  new key-encryption key, rotates the signing key and prints
+  `THE BACKUP SIGNING KEY WAS ROTATED` with the new fingerprint: write it down. Earlier exports
+  still verify with the public keys the controller recorded. To keep the old key instead, copy
+  `keystore/oathweave.kek` from the old host before the first export; it is not in any backup.
+- *A new controller machine* (no record). Name the signer once, as above:
+
+  ```bash
+  HIVE_BACKUP_TRUST_SIGNER=FINGERPRINT ./hive.sh backups import --from /mnt/backup/hive-backup-ID-ARCHIVE --config FILE
+  ```
+
+  An import still needs the hosts to be this installation's: each host takes a backup only for
+  its own installation record (`installation.json`), as before.
+
+**What signing does not do.**
+
+- It does not hide anything. An export without `--encrypt` still holds product secrets in the
+  clear; encryption stays a separate option, and the manifest (host names, sizes, times) is
+  readable either way.
+- It does not protect backups on the host itself, the controller's record, or `keystore/`:
+  whoever can write those can already change the installation. The signature is about the copy
+  kept elsewhere.
+- It does not make an old export new: a valid export from last month verifies, and says it is
+  from last month. Look at the export time `import` prints.
+- It does not replace the rehearsal: `rehearse` the imported backup before a `restore`.
+- An export made with `HIVE_BACKUP_EXPORT_UNSIGNED`, or imported with
+  `HIVE_BACKUP_ACCEPT_UNSIGNED`, has none of this.
 
 An imported backup has no rehearsal: run `./hive.sh rehearse --archive ARCHIVE` before
 `restore`. Retention treats it like any backup without a rehearsal and keeps it. Copies kept
