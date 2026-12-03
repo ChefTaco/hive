@@ -6,7 +6,46 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- Releases that pin Oathweave 2.10.0 or later declare the storage format
+  `oathweave-managed-format-3` (from `oathweave-managed-format-2`): that Oathweave adds its key
+  store migration, refuses to start while it is pending, and Oathweave 2.9.3 and older refuse a
+  database that has it. An upgrade into such a release therefore needs `--allow-migrations`,
+  rehearses Oathweave's `migrate` on the restored backup and runs it once on the stopped store; a
+  code-only rollback across it is refused. Releases pinning an older Oathweave are unchanged.
+- With a release that pins Magnus 4.5.0 or later, the controller tells a Magnus on the console
+  host which node is its own host (`MAGNUS_CONTROL_HOST_NODES` in `config/magnus.env`, the
+  console's host name, under which `magnus-agent install` registers that host's agent). That
+  Magnus lets only an administrator reach into its own host's node and, in a container, cannot
+  recognise the host itself. Fresh setup writes the setting; an upgrade adds it where it is
+  absent and keeps a value that is already there. See
+  [The node Magnus itself runs on](deployment/FULL.md#the-node-magnus-itself-runs-on).
+- The manifest builder refuses product pins that work only together when they are apart:
+  Emberpath after 2.13.2 and Ardent Project Studio after 0.12.0 need Oathweave 2.10.0 or newer,
+  that Studio and Magnus 4.5.0 or newer need each other, and a controller whose ingress allows
+  the captured-skill review routes needs Magnus 4.5.0 or newer.
+- Hive Registry 1.7.0 (image `hive-registry` 2.0.17, from 1.6.1 and 2.0.16) carries the change
+  listed under Security below: the setup checklist only for an authenticated caller.
+
 ### Security
+
+- Ardent Project Studio gets an Oathweave token-exchange policy (`IAM_TOKEN_EXCHANGE_POLICIES` in
+  `config/oathweave.env`): its Magnus client `ardentstudio-magnus` may exchange a signed-in
+  person's Studio token (audience `ardentstudio`) for a 120-second token for the audience `magnus`
+  that carries at most `magnus:view`, `magnus:operate` and `magnus:admin`. Studio releases that act
+  for people with their own exchanged token need it, and Magnus then decides by the person's own
+  link and role instead of a header Studio wrote. Fresh setup and `add ardentstudio` write the
+  entry, an `upgrade` merges it into an installation that already runs Studio (after the
+  pre-change backup, staged and pinned like the other setting changes of an upgrade), and
+  `remove ardentstudio` takes it out. Policies of other clients in the same setting are kept, an
+  entry under Studio's client that differs from this one is kept as written, and an upgrade or
+  rollback now checks before anything stops that the setting is a JSON object. The entry is all
+  Oathweave needs from the release after 2.9.3 on, which exchanges for a client it manages through
+  `IAM_MACHINE_CLIENT_SECRETS` while its entry exists; 2.9.3 and earlier
+  ignore it. The suite writes the entry only beside a Magnus that accepts an exchanged token on
+  its Ardent bridge alone: a suite Magnus of 4.5.0 or later, or an external Magnus, which you
+  upgrade first. See the upgrade notes for that order and for rolling back.
 
 - `--release latest` no longer goes back to an older release. The launcher compares the release
   the index names with the newest signed release manifest in its own checkout and refuses an older
@@ -51,6 +90,28 @@ All notable changes to this project are documented in this file. The format is b
   SHA-256, which `HIVE_BACKUP_ACCEPT_COMPOSE` accepts after review.
 - `backups import` refuses an export that is not encrypted on an installation whose
   `retention.backup.copy.encrypt` is set, unless `HIVE_BACKUP_ACCEPT_PLAINTEXT` names the archive.
+- Backup exports are signed, and imports verify them, from the first suite release that pins
+  Oathweave 2.10.0 or later (the first with the key store). Beside an earlier Oathweave this
+  controller signs nothing and demands nothing: exports, imports, rehearsals, restores and
+  scheduled copies are exactly as before, and `backups export` says in one line that backups are
+  not signed yet. Until now an export carried only hashes
+  of its own contents, so whoever could write the place it was kept could change it and recompute
+  them. `backups export` now has the installation's key in Oathweave's key store sign the
+  manifest (`signature.json`), which names the installation, the archive, the export time and
+  every host's file and backup by SHA-256. `backups import` verifies that signature with
+  `openssl` against public keys the controller recorded itself
+  (`~/.local/state/hive/ID/backup-signing-keys.json`), before it reads any file and without
+  Oathweave running; `rehearse` and `restore` check an imported backup against its signed export
+  again. An export that is unsigned, changed, or signed by a key the controller has no record of
+  is refused. The key that opens the signing key stays in `DIRECTORY/keystore/` on the Oathweave
+  host and is never part of a backup. `backups signing status|init|rotate|distrust` manages the
+  key; `HIVE_BACKUP_TRUST_SIGNER`, `HIVE_BACKUP_ACCEPT_UNSIGNED` and `HIVE_BACKUP_EXPORT_UNSIGNED`
+  are the explicit overrides. When the release pins an Oathweave with the key store and the one
+  running has none, the export goes unsigned, as before, and says so. See
+  [Signed exports](deployment/BACKUPS.md#signed-exports).
+- `backups import` checks and uses one private copy of the manifest and of each host's file. It
+  hashed a file where the export lay and read it again to import it, so a file changed in between
+  on a share another account can write was imported unchecked.
 
 ### Changed
 

@@ -53,6 +53,27 @@ hive_full_machine_clients() {
     *) printf '{}\n';;
   esac
 }
+# The Oathweave token-exchange policies a product's configuration uses, as IAM_TOKEN_EXCHANGE_POLICIES
+# entries by client. Studio acts for a signed-in person in Magnus only with that person's own token:
+# as its Magnus client it exchanges the token the person presented (audience ardentstudio) for a
+# short-lived one addressed to Magnus, which names the person and that client as the actor. A
+# delegated token carries at most the three role permissions, never magnus:terminal. The entry is
+# all Oathweave needs: the client is one it manages through IAM_MACHINE_CLIENT_SECRETS, and from the
+# release after 2.9.3 it exchanges for such a client while its entry exists, with nothing stored
+# on the client's record (2.9.3 and earlier exchange nothing for it).
+# Only where the controller says so (studioTokenExchange, host-request.jq): beside a Magnus that
+# accepts an exchanged token on its Ardent bridge alone, or one the suite does not run. An upgrade
+# gives an installation that already runs Studio the same entry (hive_studio_exchange_stage in
+# initialize-migrations-host.sh, which repeats it: that file travels without this one).
+hive_full_exchange_policies() {
+  case $1 in
+    ardentstudio)
+      jq -e '.studioTokenExchange==true' <<< "$input" >/dev/null || { printf '{}\n'; return 0; }
+      jq -nc --arg magnus "$studio_magnus_client" '{
+      ($magnus):{subjectAudiences:["ardentstudio"],audiences:{magnus:{permissions:["magnus:view","magnus:operate","magnus:admin"],lifetimeSeconds:120}}}}';;
+    *) printf '{}\n';;
+  esac
+}
 # SECRETS-JSON with the secrets of CLIENTS-JSON (hive_full_machine_clients), read from $state/secrets.
 hive_full_machine_secrets() { # CLIENTS-JSON SECRETS-JSON
   local secrets=$2 id name
@@ -127,6 +148,13 @@ hive_full_configuration() {
       fi
       line RESOURCE_PARTICIPANT_RECONCILIATION_SECRET "$(secret magnus-resource-review)"
       line TLS_CERT_PATH /config/tls.crt; line TLS_KEY_PATH /config/tls.key; line CONTROL_API_BIND_HOST 0.0.0.0; line CONTROL_API_PORT 4000
+      # Only an administrator may reach into the node Magnus itself runs on. In a container Magnus
+      # cannot recognise its host, so the suite names that node where it knows the name
+      # (magnusControlHostNodes, host-request.jq). An upgrade writes the same setting
+      # (hive_magnus_control_host_stage in initialize-migrations-host.sh).
+      if jq -e '(.magnusControlHostNodes // [])|length>0' <<< "$input" >/dev/null; then
+        line MAGNUS_CONTROL_HOST_NODES "$(jq -r '.magnusControlHostNodes|join(",")' <<< "$input")"
+      fi
       line CONTROL_API_URL "$(product_endpoint magnus https://magnus:4000)"; line CORS_ORIGIN "$origin"; line DASHBOARD_PUBLIC_ORIGIN "$origin"
       line SECURITY_FUSION_MODE off; line ENABLE_AGENT_DISCOVERY false
       line MAGNUS_CONSOLE_BASE_PATH /fleet; line MAGNUS_HERMES_ENABLED true

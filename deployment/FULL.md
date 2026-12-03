@@ -352,6 +352,14 @@ Oathweave supports browser-issued machine clients and whose Magnus links service
   the browser issuer) and `ardentstudio-hivemem` (audience `hivemem`, permissions
   `hivemem:workspaces:write` and `hivemem:memories:write`, tokens on the native issuer), each with
   a generated secret in `IAM_MACHINE_CLIENT_POLICIES` and `IAM_MACHINE_CLIENT_SECRETS`;
+- writes Oathweave's `IAM_TOKEN_EXCHANGE_POLICIES` entry for `ardentstudio-magnus`, so Studio can
+  act for a signed-in person in Magnus with that person's own token: it exchanges the person's
+  Studio token (audience `ardentstudio`) for a 120-second one for the audience `magnus` with at
+  most `magnus:view`, `magnus:operate` and `magnus:admin`. Magnus then decides by the person's own
+  link and role. The entry is all Oathweave needs for a client it manages (from the Oathweave
+  release after 2.9.3). It is written only beside a Magnus that accepts an exchanged token on its
+  Ardent bridge alone: a suite Magnus of 4.5.0 or later, or an external Magnus, which must be
+  upgraded to that release first ([upgrade notes](../UPGRADING.md));
 - links `ardentstudio-magnus` in Magnus's `MAGNUS_OATHWEAVE_IDENTITIES_JSON` with role
   `ARDENT_SERVICE`, and `ardentstudio-hivemem` in HiveMem's `HIVEMEM_OATHWEAVE_SERVICES_JSON` with
   the scopes `workspaces:write` and `memories:write`;
@@ -524,7 +532,12 @@ external Magnus; they match what fresh setup generates, entry for entry. Keep ev
      and `"ardentstudio-hivemem":{"audience":"hivemem","permissions":["hivemem:workspaces:write","hivemem:memories:write"],"lifetimeSeconds":300,"rotationOwner":"hive-suite"}`;
    - `IAM_MACHINE_CLIENT_SECRETS`: `"ardentstudio-magnus":"STUDIO_MAGNUS_CLIENT"` and
      `"ardentstudio-hivemem":"STUDIO_HIVEMEM_CLIENT"`, the contents of `studio-magnus-client` and
-     `studio-hivemem-client`.
+     `studio-hivemem-client`;
+   - `IAM_TOKEN_EXCHANGE_POLICIES` (create it as `'{…}'` when it is not there), once Magnus is
+     4.5.0 or later:
+     `"ardentstudio-magnus":{"subjectAudiences":["ardentstudio"],"audiences":{"magnus":{"permissions":["magnus:view","magnus:operate","magnus:admin"],"lifetimeSeconds":120}}}`.
+     Studio exchanges a signed-in person's token with it; the Oathweave release after 2.9.3
+     grants the exchange to this client from the entry alone.
 
    Leave `config/oathweave/suite-bootstrap.json` alone: Oathweave reads it only when it seeds an
    empty store.
@@ -929,6 +942,32 @@ client's address. The controller installs `deployment/Caddyfile` as it is for a 
 without the line that relays `x-node-token` on this port. Bind the console to an
 address that only your hosts can reach, or limit the port with your network's firewall: ports
 Docker publishes bypass ufw.
+
+### The node Magnus itself runs on
+
+From Magnus 4.5.0 only a Magnus administrator may reach into the node that Magnus itself runs
+on: commands, file reads and writes, schedules, roles, rollouts and the like on that node answer
+`403 CONTROL_HOST_ADMIN_ONLY` to an operator, a viewer and a service credential below
+administrator. A Magnus installed natively recognises its own host. The suite runs Magnus in a
+container, which cannot, so Magnus reads the node from `MAGNUS_CONTROL_HOST_NODES` in
+`config/magnus.env`: node ids, names or host names, separated by commas, compared without regard
+to case. A name that no node has is ignored, without a warning.
+
+With a release that pins Magnus 4.5.0 or later, the controller writes that setting itself where
+Magnus runs on the console host: `./hive.sh magnus-agent install` registers that host's agent
+under the console's host name, so the setting is that name. Fresh setup and `add magnus` write it,
+and an upgrade adds it to an installation that has no such setting, after the pre-change backup
+(`Magnus control host: ... now names NAME in MAGNUS_CONTROL_HOST_NODES`). A value already there,
+an empty one included, is yours and is kept; the upgrade says so when it does not name that node.
+
+Set it yourself, as a reviewed configuration change, when the controller cannot know the name:
+
+- Magnus runs on a host other than the console host. Its agent registers under that host's
+  Tailscale name (`./hive.sh magnus-agent status --config FILE` prints it as `hostFqdn`).
+- The node on the Magnus host was not installed by `hive.sh magnus-agent install`, or carries
+  another name. Use the node's id from Magnus, which never changes.
+
+An external Magnus is not the suite's to configure: see its own documentation.
 
 ### Installing the agent
 

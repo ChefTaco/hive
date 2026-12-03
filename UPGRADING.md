@@ -34,6 +34,86 @@ delete transaction or runtime receipts to force another attempt. See also
 
 ## Unreleased: installer verification and ingress hardening
 
+- **Oathweave 2.10.0 migrates its database: `--allow-migrations`, and no code-only rollback.** A
+  release that pins Oathweave 2.10.0 or later moves Oathweave's store from
+  `oathweave-managed-format-2` to `oathweave-managed-format-3` (the key store: two new tables and
+  one new permission on three system roles). The upgrade needs `--allow-migrations`; without it
+  the compatibility step stops before anything changes ("Storage transition needs
+  --allow-migrations"). Oathweave 2.9.3 and older refuse the migrated database, so a rollback to
+  an earlier release is the rehearsed restore of the pre-upgrade backup: keep that backup. An
+  installation still on `oathweave-v1` (a release before 3.15.0) upgrades through a release from
+  3.15.0 to 3.22.2 first.
+- **Magnus 4.5.0 and Embermend after 0.7.2 each add one database migration.** They need no
+  storage transition of their own: the upgrade runs each product's exact verifier on the restored
+  copy, finds the migration pending and, with `--allow-migrations`, runs the product's `migrate`.
+  The earlier Magnus and Embermend would start on the migrated databases, but their own verifiers
+  refuse them, so a later change of the rolled-back installation would be held: roll back by
+  restoring the pre-upgrade backup, as for Oathweave.
+- **Operators lose reach into the Magnus host's own node (Magnus 4.5.0).** On an installation whose
+  Magnus the suite runs on the console host, the upgrade adds
+  `MAGNUS_CONTROL_HOST_NODES=CONSOLE_HOST_NAME` to `config/magnus.env`, unless the setting is
+  already there. From then on commands, file access, schedules and the like on that node need a
+  Magnus administrator; an operator, a viewer and a service credential below administrator get
+  `403 CONTROL_HOST_ADMIN_ONLY`. Check afterwards that the name is the one Magnus shows for that
+  node; with a Magnus on another host, or a node registered under another name, set the node's id
+  yourself. See [The node Magnus itself runs on](deployment/FULL.md#the-node-magnus-itself-runs-on).
+
+- **Ardent Project Studio acts for people through Oathweave token exchange.** Studio releases
+  after 0.12.0 no longer tell Magnus who a person is: they exchange the person's own token at
+  Oathweave for one addressed to Magnus. For that, Oathweave needs one entry in
+  `IAM_TOKEN_EXCHANGE_POLICIES` (`config/oathweave.env`), under Studio's Magnus client:
+
+  ```json
+  {"ardentstudio-magnus":{"subjectAudiences":["ardentstudio"],"audiences":{"magnus":{"permissions":["magnus:view","magnus:operate","magnus:admin"],"lifetimeSeconds":120}}}}
+  ```
+
+  Nothing is for you to do on an installation whose Magnus the suite runs. Fresh setup and
+  `add ardentstudio` write the entry, and `upgrade` merges it into an installation that already
+  runs Studio, after the pre-change backup and before any service starts (it prints
+  `Studio token exchange: … now has the ardentstudio-magnus entry`). Entries you wrote for other
+  clients stay as they are, an entry under `ardentstudio-magnus` that differs from the one above
+  is kept and reported, and a repeat changes nothing. The entry is all Oathweave needs: from the
+  Oathweave release after 2.9.3, Oathweave exchanges for a client it manages through
+  `IAM_MACHINE_CLIENT_SECRETS`, as this one is, while its entry exists, and stores nothing on
+  the client's record. Oathweave 2.9.3 and earlier ignore the entry for such
+  a client, so beside one a Studio release that exchanges tokens answers
+  `409 TOKEN_EXCHANGE_NOT_CONFIGURED` for agent changes, previews, development notes, studies and
+  New Agent; projects, team turns, reviews and reads keep working.
+
+  The suite writes the entry only beside a Magnus that accepts an exchanged token on its Ardent
+  bridge alone, because an earlier Magnus would take such a token for the person's own sign-in on
+  every route: a release that pins Magnus 4.5.0 or later, or an installation whose Magnus is
+  external. A release that pins an earlier Magnus writes and merges nothing.
+
+  **An external Magnus is upgraded first.** With `external.magnus` in `installation.json`, the
+  suite cannot see which Magnus runs. Upgrade that Magnus to 4.5.0 or later on its own host
+  before you upgrade the suite (or add Studio); the suite upgrade then merges the entry, and
+  Oathweave grants the exchange at its next start. If you cannot upgrade Magnus first, keep the
+  suite on its current release.
+
+  To check after the upgrade:
+
+  ```bash
+  sudo grep -c '^IAM_TOKEN_EXCHANGE_POLICIES=.*"ardentstudio-magnus"' DIRECTORY/config/oathweave.env
+  ```
+
+  prints `1`. To add the entry by hand instead (an entry of your own under that client that you
+  want replaced, or a Studio client the suite did not declare): merge the JSON above into the
+  object of `IAM_TOKEN_EXCHANGE_POLICIES` in `config/oathweave.env`, keeping its other keys, on one
+  line in single quotes, and restart Oathweave
+  (`sudo docker compose -f DIRECTORY/compose.json up -d --no-deps --force-recreate oathweave`).
+  The compatibility check of an upgrade or rollback refuses an `IAM_TOKEN_EXCHANGE_POLICIES` that
+  is not a JSON object, before anything stops.
+
+  **Rolling back across this change.** A restore of the pre-upgrade backup brings the old
+  `oathweave.env` and Oathweave's database back. A code-only `rollback` keeps the entry, which is
+  harmless: Oathweave stores nothing on the client for it, and Oathweave 2.9.3 and earlier ignore
+  the entry. A Studio release that exchanges tokens then answers
+  `409 TOKEN_EXCHANGE_NOT_CONFIGURED` for person actions until Oathweave is upgraded again. As after
+  any change of a pinned environment file, a rollback can stop at staging with "Deployment input
+  artifacts changed for this plan": set a new `configurationRevision` in `installation.json`
+  first.
+
 - **`--release latest` has a floor.** A launcher checkout that already holds a signed manifest
   newer than the release the index reports as latest refuses `--release latest` and prints both
   versions. This happens in a checkout of `main` between the merge of a release and its
@@ -84,6 +164,37 @@ delete transaction or runtime receipts to force another attempt. See also
   have read that file. An installation with `retention.backup.copy.encrypt` needs
   `HIVE_BACKUP_ACCEPT_PLAINTEXT=ARCHIVE` to import an export made without `--encrypt`. Backups
   already on a host, and `restore`, `rehearse`, `upgrade` and `rollback`, are unchanged.
+- **Backup exports are signed, from the release that pins Oathweave 2.10.0 or later.** The
+  controller of this release can sign, and switches signing on by the Oathweave version in the
+  signed release manifest, not by its own version. Beside an earlier Oathweave (2.9.3, for
+  example) nothing changes at all: `backups export`, `import`, `rehearse` and `restore` behave
+  exactly as before, scheduled copies keep running, no variable is needed, and `export` prints one
+  line, `Backups are not signed until the suite pins an Oathweave with the key store`. The rest of
+  this entry applies from the first release that pins Oathweave 2.10.0 or later (that upgrade also
+  carries Oathweave's key store migration and needs `--allow-migrations`). Then there is nothing
+  to do at upgrade time: the first
+  `backups export` (the scheduled copy included) creates the installation's signing key in
+  Oathweave and its key-encryption key in `DIRECTORY/keystore/` on the Oathweave host, and prints
+  the key's fingerprint. To do it at a time of your choosing, run
+  `./hive.sh backups signing init --config FILE` after the upgrade. **Write the fingerprint down**
+  where the installation file is kept: a new controller machine needs it. What changes:
+  - `backups export` needs Oathweave running. When it cannot sign it exports nothing;
+    `HIVE_BACKUP_EXPORT_UNSIGNED=ARCHIVE` exports that archive unsigned.
+  - `backups import` refuses an export without a signature, which is every export made before
+    the upgrade. `HIVE_BACKUP_ACCEPT_UNSIGNED=ARCHIVE` imports one and prints what it trusts.
+    Export again after the upgrade to have signed copies; older copies stay as they are.
+  - An export signed with a key this machine has no record of (a new controller machine) needs
+    `HIVE_BACKUP_TRUST_SIGNER=FINGERPRINT` once.
+  - `rehearse --archive` and `restore --archive` check an imported backup against its signed
+    export first. Backups made on their host, `upgrade` and `rollback` are unchanged.
+  - `DIRECTORY/keystore/` is not in any backup, on purpose. After a restore onto a rebuilt
+    Oathweave host the next export rotates the signing key and prints the new fingerprint.
+  - A scheduled copy pruned by `retention.backup.copy.keep` goes with its `signature.json`.
+  - If the running Oathweave turns out to have no key store although the release pins one that
+    does, `export` does not fail: it exports unsigned and says so.
+  - A rollback to a release that pins an earlier Oathweave turns signing off again; see
+    [when signing begins](deployment/BACKUPS.md#signed-exports).
+  See [Signed exports](deployment/BACKUPS.md#signed-exports).
 
 ## Suite 3.22.2: Oathweave 2.9.3
 

@@ -95,6 +95,8 @@ case "$action" in
     if [[ "$clients" != '[]' ]]; then
       shrink "$oathweave" IAM_MACHINE_CLIENT_POLICIES '{}' object 'with_entries(select(.key as $key|$clients|index($key)|not))' --argjson clients "$clients"
       shrink "$oathweave" IAM_MACHINE_CLIENT_SECRETS '{}' object 'with_entries(select(.key as $key|$clients|index($key)|not))' --argjson clients "$clients"
+      # A removed client may no longer exchange tokens either; other clients' policies stay.
+      shrink "$oathweave" IAM_TOKEN_EXCHANGE_POLICIES '{}' object 'with_entries(select(.key as $key|$clients|index($key)|not))' --argjson clients "$clients"
       shrink "$memory" HIVEMEM_OATHWEAVE_SERVICES_JSON '[]' array 'map(select(.clientId as $id|$clients|index($id)|not))' --argjson clients "$clients"
     fi
     case "$product" in
