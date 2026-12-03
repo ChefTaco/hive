@@ -32,6 +32,14 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Unreleased: installer verification and ingress hardening
+
+- **`--release latest` has a floor.** A launcher checkout that already holds a signed manifest
+  newer than the release the index reports as latest refuses `--release latest` and prints both
+  versions. This happens in a checkout of `main` between the merge of a release and its
+  publication, or after a release was unpublished. Pass the exact version instead
+  (`--release X.Y.Z`); nothing else changes.
+
 ## Suite 3.22.2: Oathweave 2.9.3
 
 Upgrading from 3.22.0 or 3.22.1 requires no data migration or environment change: only the

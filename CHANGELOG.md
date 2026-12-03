@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Security
+
+- `--release latest` no longer goes back to an older release. The launcher compares the release
+  the index names with the newest signed release manifest in its own checkout and refuses an older
+  one, naming both versions. An exact `--release X.Y.Z` still selects any signed release.
+
 ## [3.22.2] - 2026-12-03
 
 - Oathweave 2.9.3 (security): replies of `GET /users/:id`, `POST /users` and `PATCH /users/:id` returned the stored user row with only the password hash removed, so a caller with `iam:users:read` received the account's TOTP secret, its backup-code hashes, its sign-in address allowlist and its last sign-in address. Those columns are no longer returned to anyone. No other product changes.
