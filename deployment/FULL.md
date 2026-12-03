@@ -352,6 +352,11 @@ Oathweave supports browser-issued machine clients and whose Magnus links service
   the browser issuer) and `ardentstudio-hivemem` (audience `hivemem`, permissions
   `hivemem:workspaces:write` and `hivemem:memories:write`, tokens on the native issuer), each with
   a generated secret in `IAM_MACHINE_CLIENT_POLICIES` and `IAM_MACHINE_CLIENT_SECRETS`;
+- writes Oathweave's `IAM_TOKEN_EXCHANGE_POLICIES` entry for `ardentstudio-magnus`, so Studio can
+  act for a signed-in person in Magnus with that person's own token: it exchanges the person's
+  Studio token (audience `ardentstudio`) for a 120-second one for the audience `magnus` with at
+  most `magnus:view`, `magnus:operate` and `magnus:admin`. Magnus then decides by the person's own
+  link and role;
 - links `ardentstudio-magnus` in Magnus's `MAGNUS_OATHWEAVE_IDENTITIES_JSON` with role
   `ARDENT_SERVICE`, and `ardentstudio-hivemem` in HiveMem's `HIVEMEM_OATHWEAVE_SERVICES_JSON` with
   the scopes `workspaces:write` and `memories:write`;

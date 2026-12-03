@@ -34,6 +34,25 @@ delete transaction or runtime receipts to force another attempt. See also
 
 ## Unreleased: installer verification and ingress hardening
 
+- **Ardent Project Studio acts for people through Oathweave token exchange.** Fresh setup and
+  `add ardentstudio` now write `IAM_TOKEN_EXCHANGE_POLICIES` in `config/oathweave.env` with one
+  entry, for Studio's Magnus client (earlier releases never wrote that setting):
+
+  ```json
+  {"ardentstudio-magnus":{"subjectAudiences":["ardentstudio"],"audiences":{"magnus":{"permissions":["magnus:view","magnus:operate","magnus:admin"],"lifetimeSeconds":120}}}}
+  ```
+
+  An upgrade does not rewrite `config/oathweave.env`. On an existing installation with Studio, add
+  that entry yourself once every product below is on its new release, keeping any entries you
+  already have in the same JSON object, then restart Oathweave. Order matters when Magnus is
+  external: upgrade Magnus first, to the release that accepts an exchanged token on its Ardent
+  bridge only. An earlier Magnus would take such a token for the person's own sign-in on every
+  route. Until the entry is in place, and the client `ardentstudio-magnus` holds Oathweave's
+  token-exchange grant, a Studio release that exchanges tokens answers
+  `409 TOKEN_EXCHANGE_NOT_CONFIGURED` for agent changes, previews, development notes, studies and
+  New Agent; projects, team turns, reviews and reads keep working. The compatibility check of an
+  upgrade or rollback now also refuses an `IAM_TOKEN_EXCHANGE_POLICIES` that is not a JSON object.
+
 - **`--release latest` has a floor.** A launcher checkout that already holds a signed manifest
   newer than the release the index reports as latest refuses `--release latest` and prints both
   versions. This happens in a checkout of `main` between the merge of a release and its
