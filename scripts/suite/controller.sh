@@ -105,7 +105,7 @@ hive_runtime_files() {
     scripts/suite/retention.sh scripts/suite/retention-host.sh scripts/suite/retention-schedule.sh scripts/suite/rehearsal-copy-host.sh \
     scripts/suite/add-product.sh scripts/suite/add-product-host.sh scripts/suite/product-files-host.sh scripts/suite/remove-product-host.sh \
     scripts/suite/diagnostics.sh scripts/suite/diagnostics-host.sh \
-    scripts/suite/backup-transfer.sh scripts/suite/backup-transfer-host.sh \
+    scripts/suite/backup-transfer.sh scripts/suite/backup-transfer-host.sh scripts/suite/backup-signing.sh scripts/suite/backup-signing-host.sh \
     scripts/suite/uninstall.sh scripts/suite/uninstall-host.sh
 }
 hive_controller_digest() {
@@ -363,6 +363,12 @@ backup of every host into a new owner-only directory with a SHA-256 manifest; ba
 DIRECTORY [--identity FILE] puts it back on every host, which checks it first. With "retention":
 {"backup":{"keep":7}} the daily schedule takes an online backup (backups/scheduled-*) before it
 prunes, and keeps the newest 7. See deployment/BACKUPS.md#off-host-copies.
+An export is signed with the installation's key in Oathweave's key store, and import, rehearse and
+restore verify it against the public keys this machine recorded, without Oathweave. backups signing
+status | init | rotate | distrust FINGERPRINT shows, creates, rotates and stops trusting that key.
+HIVE_BACKUP_TRUST_SIGNER=FINGERPRINT names the signer on a machine without a record;
+HIVE_BACKUP_ACCEPT_UNSIGNED=ARCHIVE imports an export made before exports were signed. See
+deployment/BACKUPS.md#signed-exports.
 setup [list] | setup done ID | setup skip ID shows and settles the setup checklist: the steps after an
 install or upgrade that still need a person, recorded in the Hive Registry (1.3.0 and later) and shown
 in HiveXUI. status lists the pending ones. See deployment/FULL.md#setup-checklist.
