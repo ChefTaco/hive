@@ -53,6 +53,27 @@ hive_full_machine_clients() {
     *) printf '{}\n';;
   esac
 }
+# The Oathweave token-exchange policies a product's configuration uses, as IAM_TOKEN_EXCHANGE_POLICIES
+# entries by client. Studio acts for a signed-in person in Magnus only with that person's own token:
+# as its Magnus client it exchanges the token the person presented (audience ardentstudio) for a
+# short-lived one addressed to Magnus, which names the person and that client as the actor. A
+# delegated token carries at most the three role permissions, never magnus:terminal. The entry is
+# all Oathweave needs: the client is one it manages through IAM_MACHINE_CLIENT_SECRETS, and from the
+# release after 2.9.3 it exchanges for such a client while its entry exists, with nothing stored
+# on the client's record (2.9.3 and earlier exchange nothing for it).
+# Only where the controller says so (studioTokenExchange, host-request.jq): beside a Magnus that
+# accepts an exchanged token on its Ardent bridge alone, or one the suite does not run. An upgrade
+# gives an installation that already runs Studio the same entry (hive_studio_exchange_stage in
+# initialize-migrations-host.sh, which repeats it: that file travels without this one).
+hive_full_exchange_policies() {
+  case $1 in
+    ardentstudio)
+      jq -e '.studioTokenExchange==true' <<< "$input" >/dev/null || { printf '{}\n'; return 0; }
+      jq -nc --arg magnus "$studio_magnus_client" '{
+      ($magnus):{subjectAudiences:["ardentstudio"],audiences:{magnus:{permissions:["magnus:view","magnus:operate","magnus:admin"],lifetimeSeconds:120}}}}';;
+    *) printf '{}\n';;
+  esac
+}
 # SECRETS-JSON with the secrets of CLIENTS-JSON (hive_full_machine_clients), read from $state/secrets.
 hive_full_machine_secrets() { # CLIENTS-JSON SECRETS-JSON
   local secrets=$2 id name
