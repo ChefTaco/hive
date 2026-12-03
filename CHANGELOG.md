@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- The upgrade round trip between two releases (`scripts/suite/release-upgrade-roundtrip.sh`, the
+  job that runs after a release is published) accepts the setting an upgrade to 3.23.0 adds by
+  itself. With the full and Embermend profiles it required Magnus's environment after the upgrade
+  to be byte for byte what it was before, and stopped with "After the upgrade the Magnus
+  environment is not exactly its other lines" once the upgrade had written
+  `MAGNUS_CONTROL_HOST_NODES` there, so the steps after it did not run. It now expects the
+  earlier lines and exactly that one line, with the console's host name, under the controller's
+  own conditions (a release that pins Magnus 4.5.0 or later, Magnus on the console host, no such
+  setting yet); a second new line, another value or a changed line still fails, and without those
+  conditions the file must be unchanged as before. Only the test changes: no controller file and
+  no release is affected.
+
 ## [3.23.0] - 2026-12-03
 
 A security release of every product, with the controller changes below. It pins Oathweave 2.10.0,
