@@ -22,6 +22,18 @@ All notable changes to this project are documented in this file. The format is b
   only, in both directions, as `/api/emberpath/*` does; before, every product's session cookie
   was forwarded. `/api/ardentstudio/*` and `/api/embermend/*` no longer fall through to Emberpath
   while those products are not installed: they answer 404, as on a fresh installation.
+- The ingress refuses an ambiguous path under every product prefix, not only Magnus's and the
+  Registry's: an empty or dot segment (also encoded), a backslash, an encoded slash or an encoded
+  control byte under `/api/`, `/v1/` or `/memory/` answers 404 before any route sees it.
+- The ingress denies every Magnus `context-release*` path to browsers, not the exact path only.
+- The ingress drops `Forwarded` and `X-Real-IP` headers a caller sends, as it already replaces
+  `X-Forwarded-For`.
+- An answer under `/api/` without a `Content-Security-Policy` of its own gets
+  `default-src 'none'; frame-ancestors 'none'; sandbox`.
+- Every product route and the Magnus host agent port have a request body ceiling at the ingress,
+  at or above the product's largest request (see
+  [Request limits at the ingress](deployment/README.md#request-limits-at-the-ingress)). The
+  agent port now answers 413 for a body over its ceiling.
 
 ## [3.22.2] - 2026-12-03
 

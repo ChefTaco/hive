@@ -227,8 +227,8 @@ grep -q '^:4030 {' "$config/native-listeners.caddy" || fail 'Skills listener'
 ! grep -qE '^:(4100|9090) ' "$config/native-listeners.caddy" || fail 'Ports owned by other services are never taken'
 # The console port keeps HiveMem's own /v1 routes; the rest of /v1 is the model API, as on a fresh install.
 ! grep -q 'handle /v1/\*' "$config/native-routes.caddy" || fail 'The overlay must not shadow the model API at /v1'
-grep -A1 'handle @native_memory' "$config/native-routes.caddy" | grep -q HIVEMEM_ENDPOINT || fail 'HiveMem /v1 routes on the console port reach HiveMem'
-grep -A1 'handle /v1/\* {' "$ROOT/deployment/Caddyfile" | grep -q EMBERPATH_API_ENDPOINT || fail 'The base Caddyfile serves the model API at /v1'
+sed -n '/^handle @native_memory {$/,/^}$/p' "$config/native-routes.caddy" | grep -q 'reverse_proxy {$HIVEMEM_ENDPOINT}' || fail 'HiveMem /v1 routes on the console port reach HiveMem'
+sed -n '/^\thandle \/v1\/\* {$/,/^\t}$/p' "$ROOT/deployment/Caddyfile" | grep -q 'reverse_proxy {$EMBERPATH_API_ENDPOINT' || fail 'The base Caddyfile serves the model API at /v1'
 # Caddy path patterns here are exact or end in /*, which matches the prefix and anything under it.
 memory_route() {
   local line pattern patterns
@@ -254,9 +254,15 @@ done
 emberpath_cookies=$(sed -n '/handle_path \/api\/emberpath\/\* {/,/^\t}/s/.*import product_backend {\$EMBERPATH_TLS_NAME[^}]*} //p' "$ROOT/deployment/Caddyfile")
 [[ $emberpath_cookies == '"__Host-oathweave_sso|'*'"' ]] || fail 'The Caddyfile no longer names the cookies kept from Emberpath'
 for route in '@native_health' '@native_admin'; do
-  grep -A3 "^handle $route {" "$config/native-routes.caddy" | grep -Fq "import product_backend {\$EMBERPATH_TLS_NAME} $emberpath_cookies" || fail "$route forwards other products' session cookies to Emberpath"
+  sed -n "/^handle $route {\$/,/^}\$/p" "$config/native-routes.caddy" | grep -Fq "import product_backend {\$EMBERPATH_TLS_NAME} $emberpath_cookies" || fail "$route forwards other products' session cookies to Emberpath"
 done
 ! grep -q 'import verified_backend' "$config/native-routes.caddy" || fail 'A native console route forwards every cookie'
+# The native console paths take the same request body ceilings as the product prefixes.
+for pair in '@native_memory:HIVE_INGRESS_MAX_BODY_HIVEMEM:64MiB' '/dashboard:HIVE_INGRESS_MAX_BODY_HIVEMEM:64MiB' '@native_admin:HIVE_INGRESS_MAX_BODY_EMBERPATH:4MiB'; do
+  IFS=: read -r route variable size <<< "$pair"
+  sed -n "\\|^handle $route {\$|,/^}\$/p" "$config/native-routes.caddy" | grep -Fq "max_size {\$$variable:$size}" || fail "The native route $route has no request body ceiling"
+  grep -Fq "{\$$variable:$size}" "$ROOT/deployment/Caddyfile" || fail "The native route $route and the Caddyfile disagree on $variable"
+done
 native_admin_exclusions=$(sed -n '/^@native_admin {/,/^}/s/^\tnot path //p' "$config/native-routes.caddy")
 while IFS= read -r prefix; do
   [[ " $native_admin_exclusions " == *" $prefix "* ]] || fail "The native admin route takes $prefix from its product"

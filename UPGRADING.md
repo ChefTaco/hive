@@ -53,6 +53,17 @@ delete transaction or runtime receipts to force another attempt. See also
   run): it backs up the old file, writes the new one and restarts the ingress. A client that
   sent another product's session cookie to the native Emberpath admin paths and relied on it
   there has to send Emberpath's own session or a bearer token instead.
+- **Request body ceilings at the ingress.** Requests through the console port and the Magnus
+  host agent port are now refused with 413 above a ceiling per product, listed in
+  [Request limits at the ingress](deployment/README.md#request-limits-at-the-ingress). The
+  defaults cover every product's default limits. If you raised a product's own body limit above
+  its ceiling (for example `ARDENT_STUDIO_MAX_BLOB_BYTES` over 64 MiB, Emberpath's
+  `MAX_REQUEST_BODY_BYTES` over 64 MiB or `MAX_ADMIN_BODY_BYTES` over 4 MiB, or
+  `HIVEMEM_MAX_BODY_BYTES` over 64 MiB), add the matching `HIVE_INGRESS_MAX_BODY_*` line to
+  `config/ingress.env` before the upgrade.
+- **Paths the ingress now refuses.** A client that sent `//`, a `.` or `..` segment, a
+  backslash or `%2f` in the path of a product request through the console port gets 404. The
+  suite UI never sends such a path. Send ids that contain a slash in the query or the body.
 
 ## Suite 3.22.2: Oathweave 2.9.3
 

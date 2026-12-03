@@ -18,7 +18,8 @@
 # an idle keep-alive connection after 5 seconds; a connection kept longer can be reused at the
 # instant the backend closes it, and a request that is not retried (a POST) then fails.
 # Every product receives exactly one forwarded address, the client address this ingress
-# resolved, never a list a caller could have started.
+# resolved, never a list a caller could have started. Forwarded and X-Real-IP, which some
+# servers read for the same purpose, are never passed on.
 (verified_backend) {
 	flush_interval -1
 	transport http {
@@ -28,6 +29,8 @@
 		keepalive 2s
 	}
 	header_up X-Forwarded-For {client_ip}
+	header_up -Forwarded
+	header_up -X-Real-IP
 }
 
 # Plain HTTP upstreams on the private network, with the same idle limit.
@@ -36,6 +39,8 @@
 		keepalive 2s
 	}
 	header_up X-Forwarded-For {client_ip}
+	header_up -Forwarded
+	header_up -X-Real-IP
 }
 
 # Product session cookies stay within their owning API, including responses.
@@ -45,6 +50,15 @@
 	import verified_backend {args[0]}
 	header_up Cookie "(^|;)[ \t]*({args[1]})=[^;]*" "$1"
 	header_down Set-Cookie "^[ \t]*({args[1]})=.*$" ""
+}
+
+# The largest request body a route accepts. Each product still applies its own limits; these
+# are ceilings at or above the largest request the product takes with its default settings.
+# HIVE_INGRESS_MAX_BODY_* in config/ingress.env raises one for a product configured to take more.
+(body_limit) {
+	request_body {
+		max_size {args[0]}
+	}
 }
 
 (stateless_backend) {
@@ -141,6 +155,9 @@
 		))
 		CEL
 	handle @magnus_agent {
+		# Heartbeats and log batches stay under Magnus's 1 MiB default; a Hermes capture is
+		# at most 4.5 MB.
+		import body_limit {$HIVE_INGRESS_MAX_BODY_MAGNUS_AGENTS:8MiB}
 		reverse_proxy {$MAGNUS_ENDPOINT:https://unconfigured.invalid} {
 			import stateless_backend {$MAGNUS_TLS_NAME:unconfigured.invalid}
 			header_up -*
@@ -161,7 +178,13 @@
 		respond "API unavailable" 404
 	}
 	handle_errors {
-		respond "Service unavailable" 503
+		@body_too_large expression {err.status_code} == 413
+		handle @body_too_large {
+			respond "Request body too large" 413
+		}
+		handle {
+			respond "Service unavailable" 503
+		}
 	}
 }
 
@@ -203,8 +226,24 @@
 		?X-Content-Type-Options "nosniff"
 		?Referrer-Policy "strict-origin-when-cross-origin"
 	}
+	# An API answer is data for a script, never a page: unless the product sent its own policy,
+	# a browser that opens one as a document or in a frame renders it inert.
+	@api_response path /api/*
+	header @api_response ?Content-Security-Policy "default-src 'none'; frame-ancestors 'none'; sandbox"
 	handle /_hive/ready {
 		respond "ready" 200
+	}
+	# Routes match the decoded, cleaned path, while a product receives the path as it was sent.
+	# A product path that could read differently here and upstream never reaches a route: empty
+	# and dot segments (also encoded), backslashes, encoded slashes and control bytes are
+	# refused. Rewriting comes before every handle, so no route below sees such a request.
+	@unsafe_product_path {
+		path /api /api/* /api-docs /api-docs/* /v1 /v1/* /memory /memory/* /dashboard /dashboard/* /health /health/*
+		expression `{http.request.orig_uri}.matches(r"(?i)^[^?]*(//|/(\.|%2e)(\.|%2e)?(/|\?|$)|\\|%(2f|5c|[01][0-9a-f]|7f))")`
+	}
+	rewrite @unsafe_product_path /_hive/refused
+	handle /_hive/refused {
+		respond "API unavailable" 404
 	}
 	# Present only on an installation migrated from native services (hive.sh migrate-native):
 	# the paths its clients already use on this port. Imported first, so these win.
@@ -222,6 +261,7 @@
 		path /api/registry/health/ready
 	}
 	handle @registry_ready {
+		import body_limit 16KiB
 		rewrite * /health/ready
 		reverse_proxy http://hive-registry:8095 {
 			import plain_backend
@@ -231,47 +271,61 @@
 		}
 	}
 	handle /api/emberpath/health/ready {
+		import body_limit 16KiB
 		rewrite * /health/ready
 		reverse_proxy {$EMBERPATH_ENDPOINT:https://unconfigured.invalid} {
 			import stateless_backend {$EMBERPATH_TLS_NAME:unconfigured.invalid}
 		}
 	}
 	handle /api/cindertrace/health/ready {
+		import body_limit 16KiB
 		rewrite * /ready
 		reverse_proxy {$CINDERTRACE_ENDPOINT:https://unconfigured.invalid} {
 			import stateless_backend {$CINDERTRACE_TLS_NAME:unconfigured.invalid}
 		}
 	}
 	handle_path /api/emberpath/* {
+		# Emberpath's admin API takes 2 MiB (MAX_ADMIN_BODY_BYTES).
+		import body_limit {$HIVE_INGRESS_MAX_BODY_EMBERPATH:4MiB}
 		rewrite * /api{uri}
 		reverse_proxy {$EMBERPATH_ENDPOINT:https://unconfigured.invalid} {
 			import product_backend {$EMBERPATH_TLS_NAME:unconfigured.invalid} "__Host-oathweave_sso|iam_refresh|hivemem_dash|hive_skills_session|cindertrace_session|MMSID|MMUSERID|MMCSRF"
 		}
 	}
 	handle_path /api/oathweave/* {
+		# Oathweave takes 1 MiB, and at most 10 MiB when configured (MAX_REQUEST_BODY_BYTES).
+		import body_limit {$HIVE_INGRESS_MAX_BODY_OATHWEAVE:10MiB}
 		rewrite * /api/v1{uri}
 		reverse_proxy {$OATHWEAVE_ENDPOINT:https://unconfigured.invalid} {
 			import product_backend {$OATHWEAVE_TLS_NAME:unconfigured.invalid} "hive_router_admin|hivemem_dash|hive_skills_session|cindertrace_session|MMSID|MMUSERID|MMCSRF"
 		}
 	}
 	handle_path /api/hivemem/* {
+		# HiveMem takes 1 MiB (HIVEMEM_MAX_BODY_BYTES), and 64 MiB for a workspace import.
+		import body_limit {$HIVE_INGRESS_MAX_BODY_HIVEMEM:64MiB}
 		rewrite * /v1{uri}
 		reverse_proxy {$HIVEMEM_ENDPOINT:https://unconfigured.invalid} {
 			import product_backend {$HIVEMEM_TLS_NAME:unconfigured.invalid} "__Host-oathweave_sso|iam_refresh|hive_router_admin|hive_skills_session|cindertrace_session|MMSID|MMUSERID|MMCSRF"
 		}
 	}
 	handle_path /api/hiveskills/* {
+		# A skill release upload is at most 70 MiB (a 50 MiB archive as base64 JSON).
+		import body_limit {$HIVE_INGRESS_MAX_BODY_HIVESKILLS:70MiB}
 		reverse_proxy {$HIVESKILLS_ENDPOINT:https://unconfigured.invalid} {
 			import product_backend {$HIVESKILLS_TLS_NAME:unconfigured.invalid} "__Host-oathweave_sso|iam_refresh|hive_router_admin|hivemem_dash|cindertrace_session|MMSID|MMUSERID|MMCSRF"
 		}
 	}
 	handle_path /api/cindertrace/* {
+		# Cindertrace takes 256 KiB.
+		import body_limit {$HIVE_INGRESS_MAX_BODY_CINDERTRACE:1MiB}
 		rewrite * /api/v1{uri}
 		reverse_proxy {$CINDERTRACE_ENDPOINT:https://unconfigured.invalid} {
 			import product_backend {$CINDERTRACE_TLS_NAME:unconfigured.invalid} "__Host-oathweave_sso|iam_refresh|hive_router_admin|hivemem_dash|hive_skills_session|MMSID|MMUSERID|MMCSRF"
 		}
 	}
 	handle_path /api/chattermost/* {
+		# A ChatterMost file upload is at most 30 MiB.
+		import body_limit {$HIVE_INGRESS_MAX_BODY_CHATTERMOST:32MiB}
 		reverse_proxy {$CHATTERMOST_ENDPOINT:https://unconfigured.invalid} {
 			import product_backend {$CHATTERMOST_TLS_NAME:unconfigured.invalid} "__Host-oathweave_sso|iam_refresh|hive_router_admin|hivemem_dash|hive_skills_session|cindertrace_session"
 		}
@@ -280,6 +334,7 @@
 	# routes below are the browser-facing rows of Magnus's docs/console-api.md and
 	# nothing else: machine-only, excluded and retired routes answer 404 here.
 	handle @magnus_ready {
+		import body_limit 16KiB
 		rewrite * /api/v1/health
 		reverse_proxy {$MAGNUS_ENDPOINT:https://unconfigured.invalid} {
 			import magnus_backend {$MAGNUS_TLS_NAME:unconfigured.invalid}
@@ -287,12 +342,15 @@
 	}
 	# The one browser route outside /api/v1. It is public and has one exact target.
 	handle @magnus_docs {
+		import body_limit 16KiB
 		rewrite * /api/docs/openapi.json
 		reverse_proxy {$MAGNUS_ENDPOINT:https://unconfigured.invalid} {
 			import magnus_backend {$MAGNUS_TLS_NAME:unconfigured.invalid}
 		}
 	}
 	handle_path /api/magnus/* {
+		# Magnus's browser routes take 1 MiB (API_BODY_LIMIT_BYTES).
+		import body_limit {$HIVE_INGRESS_MAX_BODY_MAGNUS:4MiB}
 		rewrite * /api/v1{uri}
 		# Patterns match decoded paths, so refuse any request whose raw path could
 		# read differently here and upstream.
@@ -314,6 +372,8 @@
 			)
 			CEL
 		handle @magnus_terminal {
+			# Terminal input is at most 16 KiB of data per request.
+			import body_limit 256KiB
 			@magnus_terminal_not_bearer {
 				header Authorization *
 				not header_regexp Authorization "^Bearer [^ ,]+$"
@@ -362,7 +422,8 @@
 			path /api/v1/agents/upgrade/runs/latest
 			path /api/v1/nodes/compare /api/v1/nodes/scan-users /api/v1/nodes/tags
 			path /api/v1/ardent/installations/*/profiles/*/context-adoptions/*
-			path /api/v1/ardent/installations/*/profiles/*/context-release
+			path /api/v1/ardent/installations/*/profiles/*/context-release*
+			path /api/v1/ardent/installations/*/profiles/*/context-release*/*
 		}
 		handle @magnus_explicit_deny {
 			respond "API unavailable" 404
@@ -584,6 +645,7 @@
 		}
 	}
 	handle_path /api/registry/* {
+		import body_limit 16KiB
 		# Patterns match decoded paths, so refuse any request whose raw path could
 		# read differently here and upstream.
 		@registry_unsafe_path expression <<CEL
@@ -622,6 +684,8 @@
 		expression `"{$ARDENTSTUDIO_ENDPOINT:}" != ""`
 	}
 	handle @ardentstudio {
+		# A project file upload is at most 64 MiB (ARDENT_STUDIO_MAX_BLOB_BYTES).
+		import body_limit {$HIVE_INGRESS_MAX_BODY_ARDENTSTUDIO:64MiB}
 		reverse_proxy {$ARDENTSTUDIO_ENDPOINT:http://unconfigured.invalid} {
 			import plain_backend
 			flush_interval -1
@@ -634,6 +698,8 @@
 		expression `"{$EMBERMEND_ENDPOINT:}" != ""`
 	}
 	handle @embermend {
+		# Embermend takes 2 MiB.
+		import body_limit {$HIVE_INGRESS_MAX_BODY_EMBERMEND:4MiB}
 		uri strip_prefix /api/embermend
 		reverse_proxy {$EMBERMEND_ENDPOINT:http://unconfigured.invalid} {
 			import plain_backend
@@ -644,6 +710,8 @@
 	# Emberfold has an optional co-located HTTP listener. HTTPS terminates here;
 	# its own bearer token remains mandatory and is supplied by the native client.
 	handle_path /api/emberfold/* {
+		# Emberfold takes 16 MiB (max_body_bytes in its configuration).
+		import body_limit {$HIVE_INGRESS_MAX_BODY_EMBERFOLD:16MiB}
 		reverse_proxy http://emberfold:8096 {
 			import plain_backend
 			header_up -Cookie
@@ -652,21 +720,26 @@
 	}
 	# Preserve explicit native model, memory, chat and signed security paths.
 	handle /v1/* {
+		# The model API takes 64 MiB (MAX_REQUEST_BODY_BYTES), audio uploads included.
+		import body_limit {$HIVE_INGRESS_MAX_BODY_MODELS:64MiB}
 		reverse_proxy {$EMBERPATH_API_ENDPOINT:https://unconfigured.invalid} {
 			import stateless_backend {$EMBERPATH_API_TLS_NAME:unconfigured.invalid}
 		}
 	}
 	handle_path /memory/* {
+		import body_limit {$HIVE_INGRESS_MAX_BODY_HIVEMEM:64MiB}
 		reverse_proxy {$HIVEMEM_ENDPOINT:https://unconfigured.invalid} {
 			import product_backend {$HIVEMEM_TLS_NAME:unconfigured.invalid} "__Host-oathweave_sso|iam_refresh|hive_router_admin|hive_skills_session|cindertrace_session|MMSID|MMUSERID|MMCSRF"
 		}
 	}
 	handle /api/v4/* {
+		import body_limit {$HIVE_INGRESS_MAX_BODY_CHATTERMOST:32MiB}
 		reverse_proxy {$CHATTERMOST_ENDPOINT:https://unconfigured.invalid} {
 			import product_backend {$CHATTERMOST_TLS_NAME:unconfigured.invalid} "__Host-oathweave_sso|iam_refresh|hive_router_admin|hivemem_dash|hive_skills_session|cindertrace_session"
 		}
 	}
 	handle /api/v1/security-fusion/* {
+		import body_limit {$HIVE_INGRESS_MAX_BODY_CINDERTRACE:1MiB}
 		reverse_proxy {$CINDERTRACE_ENDPOINT:https://unconfigured.invalid} {
 			import product_backend {$CINDERTRACE_TLS_NAME:unconfigured.invalid} "__Host-oathweave_sso|iam_refresh|hive_router_admin|hivemem_dash|hive_skills_session|MMSID|MMUSERID|MMCSRF"
 		}
