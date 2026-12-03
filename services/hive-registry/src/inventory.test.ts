@@ -179,6 +179,27 @@ describe('Hive Registry inventory', async () => {
       await start(false);
       assert.equal((await call('GET', '/v1/inventory', { bearer: await token() })).status, 401);
       assert.equal((await call('GET', '/v1/inventory', { bearer: readToken })).status, 200);
+      // The installation summary likewise: a person's token is refused, never answered without
+      // the checklist, and the anonymous summary and the shared credentials keep working.
+      const person = await call('GET', '/v1/installation', { bearer: await token() });
+      assert.equal(person.status, 401);
+      assert.equal(person.body.error.code, 'invalid_credential');
+      assert.equal((await call('GET', '/v1/installation')).status, 200);
+      assert.equal((await call('GET', '/v1/installation', { bearer: readToken })).status, 200);
+    });
+    it('answers 503, not a summary, when the sign-in service cannot be reached', async () => {
+      await stop();
+      const data = mkdtempSync(join(tmpdir(), 'hive-registry-inventory-'));
+      directories.push(data);
+      store = new RegistryStore(openDatabase({ dataDirectory: data, autoMigrate: false, readOnly: false }), 'fixture');
+      const unreachable = inventoryAuthorizer({ verifyAuthorization: async () => { throw new Error('connect ECONNREFUSED'); } } as unknown as Parameters<typeof inventoryAuthorizer>[0]);
+      server = createServer(createApp({ store, installation: 'fixture', readToken, writeToken, readOnly: false, inventoryAuthorizer: unreachable }));
+      await new Promise<void>((done) => server!.listen(0, '127.0.0.1', done));
+      base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const response = await call('GET', '/v1/installation', { bearer: await token() });
+      assert.equal(response.status, 503);
+      assert.equal(response.body.error.code, 'identity_unavailable');
+      assert.equal((await call('GET', '/v1/installation')).status, 200);
     });
     it('records observations only with the write credential', async () => {
       for (const bearer of [undefined, readToken]) {
