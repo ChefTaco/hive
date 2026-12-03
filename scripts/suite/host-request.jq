@@ -66,6 +66,11 @@
 + (if $embermendJobsRecover==true then {embermendJobsRecover:true} else {} end)
 + (if $magnusNodeKeysOnly==true then {magnusNodeKeysOnly:true} else {} end)
 + (if $emberpathNativeIssuers==true then {emberpathNativeIssuers:true} else {} end)
+# Studio may exchange a person's token for one addressed to Magnus (hive_magnus_exchange_bridge):
+# beside a suite Magnus that confines such a token to its Ardent bridge, or an external Magnus.
++ (if .components.ardentstudio!=null and .components.oathweave!=null and
+    (.components.magnus==null or $magnusExchangeBridge==true)
+   then {studioTokenExchange:true} else {} end)
 # The settings the pinned Magnus removed (hive_magnus_removed_environment), by name only.
 + (if ($magnusRemovedEnvironment|length)>0 then {magnusRemovedEnvironment:$magnusRemovedEnvironment} else {} end)
 # HiveSkills reaches Magnus with its own Oathweave client (hive_skills_executor_oathweave): only

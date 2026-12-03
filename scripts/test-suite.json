@@ -25,6 +25,7 @@
     {"run": ["bash", "scripts/suite/security-inventory.test.sh"]},
     {"run": ["bash", "scripts/suite/env-file.test.sh"]},
     {"run": ["bash", "scripts/suite/embermend-grants.test.sh"]},
+    {"run": ["bash", "scripts/suite/studio-exchange.test.sh"]},
     {"run": ["bash", "scripts/suite/cindertrace.test.sh"]},
     {"run": ["bash", "scripts/suite/add-product.test.sh"], "seconds": 128},
     {"run": ["bash", "scripts/suite/product-files-host.test.sh"]},

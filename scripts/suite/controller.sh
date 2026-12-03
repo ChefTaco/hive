@@ -55,6 +55,17 @@ hive_embermend_jobs_recover() {
   [[ -n "${HIVE_MANIFEST:-}" && -f "$HIVE_MANIFEST" ]] || return 1
   jq -e '(.components.embermend.version // "") as $v | ($v|type=="string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (($v|split(".")|map(tonumber)) >= [0,7,0])' "$HIVE_MANIFEST" >/dev/null 2>&1
 }
+# True when the release pins Magnus 4.5.0 or later: the first whose Ardent bridge takes the person a
+# service acts for from that person's own token (Oathweave token exchange), and which accepts such
+# a token nowhere else. An earlier Magnus would take an exchanged token for the person's own sign-in
+# on every route, so the suite gives Ardent Project Studio its token-exchange policy only beside
+# such a Magnus, or beside a Magnus the suite does not run (the operator upgrades that one first).
+# Hosts receive the answer as studioTokenExchange (host-request.jq), for an installation with
+# Studio and Oathweave.
+hive_magnus_exchange_bridge() {
+  [[ -n "${HIVE_MANIFEST:-}" && -f "$HIVE_MANIFEST" ]] || return 1
+  jq -e '(.components.magnus.version // "") as $v | ($v|type=="string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (($v|split(".")|map(tonumber)) >= [4,5,0])' "$HIVE_MANIFEST" >/dev/null 2>&1
+}
 # The settings the release's Magnus removed (components.magnus.upgrade.removedEnvironment, from the
 # reviewed upgrade contract in release-contracts.mjs), as a JSON array; [] for a release without
 # one, or without a release. Hosts receive a non-empty list as magnusRemovedEnvironment, and an
@@ -947,6 +958,7 @@ hive_host() {
     --argjson auditCollection "${HIVE_AUDIT_COLLECTION_INPUT:-null}" \
     --argjson securityInventory "${HIVE_SECURITY_INVENTORY_INPUT:-null}" \
     --argjson embermendJobsRecover "$(if hive_embermend_jobs_recover; then printf true; else printf false; fi)" \
+    --argjson magnusExchangeBridge "$(if hive_magnus_exchange_bridge; then printf true; else printf false; fi)" \
     --argjson magnusTrust "${HIVE_MAGNUS_TRUST_INPUT:-null}" \
     --argjson cindertrace "${HIVE_CINDERTRACE_INPUT:-null}" \
     --argjson magnusAgent "${HIVE_MAGNUS_AGENT_INPUT:-null}" \

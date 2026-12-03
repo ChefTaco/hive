@@ -378,9 +378,9 @@ rm -f -- "$HIVE_TEST_CLIENTS"
 own_exchange='{"fake-portal":{"subjectAudiences":["fake-portal"],"audiences":{"fake-archive":{"permissions":["fake-archive:read"],"lifetimeSeconds":60}}}}'
 { cat "$oath"; printf "IAM_TOKEN_EXCHANGE_POLICIES='%s'\n" "$own_exchange"; } > "$oath.next"; chmod 600 "$oath.next"; mv "$oath.next" "$oath"
 hive add ardentstudio --yes > "$temporary/studio.log" 2>&1 || { cat "$temporary/studio.log" >&2; fail 'add ardentstudio failed'; }
-# Studio acts for a signed-in person in Magnus through Oathweave token exchange: its Magnus client,
-# people's Studio tokens, the Magnus audience and the three role permissions only.
-env_value "$oath" IAM_TOKEN_EXCHANGE_POLICIES | jq -e --argjson own "$own_exchange" '.==($own+{"ardentstudio-magnus":{subjectAudiences:["ardentstudio"],audiences:{magnus:{permissions:["magnus:view","magnus:operate","magnus:admin"],lifetimeSeconds:120}}}})' >/dev/null || fail 'Oathweave lacks the Studio token-exchange policy, or lost a policy of another client'
+# This release pins a Magnus that would take an exchanged token for the person's own sign-in, so
+# Studio gets no token-exchange policy beside it (it does beside an external Magnus, below).
+env_value "$oath" IAM_TOKEN_EXCHANGE_POLICIES | jq -e --argjson own "$own_exchange" '.==$own' >/dev/null || fail 'Studio got a token-exchange policy beside a Magnus that does not confine exchanged tokens, or a policy of another client changed'
 [[ $(grep -c '^IAM_TOKEN_EXCHANGE_POLICIES=' "$oath") == 1 ]] || fail 'The token-exchange policies are assigned more than once'
 ss_=$(astate ardentstudio)/secrets; studio_env="$install/config/ardentstudio.env"
 [[ $(env_value "$studio_env" ARDENT_STUDIO_MAGNUS_URL) == https://magnus:4000 && $(env_value "$studio_env" ARDENT_STUDIO_MAGNUS_CLIENT_SECRET) == "$(cat "$ss_/studio-magnus-client")" && $(env_value "$studio_env" ARDENT_STUDIO_INSTANCE_ID) == "$(jq -r .installation "$configuration")" ]] || fail 'Studio is not configured as fresh setup does'
@@ -453,6 +453,9 @@ cmp -s "$removals/embermend.installation-before.json" <(printf '%s\n' "$pre_remo
 [[ $(compgen -G "$install/config/.removals/embermend/pre-remove-embermend-*" | wc -l) == 1 ]] && cmp -s "$(printf '%s\n' "$install/config/.removals/embermend"/pre-remove-embermend-*/oathweave.env.before)" <(printf '%s\n' "$pre_remove_oath") || fail 'The second removal did not copy the files as they were right before it'
 
 # --purge deletes only after the typed product name; --yes is not enough.
+# Studio's token-exchange entry, as an upgrade into a later Magnus merges it, goes with Studio.
+next=$(env_value "$oath" IAM_TOKEN_EXCHANGE_POLICIES | jq -c '.+{"ardentstudio-magnus":{subjectAudiences:["ardentstudio"],audiences:{magnus:{permissions:["magnus:view","magnus:operate","magnus:admin"],lifetimeSeconds:120}}}}')
+{ grep -v '^IAM_TOKEN_EXCHANGE_POLICIES=' "$oath" || true; printf "IAM_TOKEN_EXCHANGE_POLICIES='%s'\n" "$next"; } > "$oath.next"; chmod 600 "$oath.next"; mv "$oath.next" "$oath"
 refused 'The product name was not typed' hive remove ardentstudio --purge --yes < /dev/null
 [[ ! -e "$removals/ardentstudio.json" && -f "$install/config/ardentstudio.env" ]] || fail 'An unconfirmed purge changed something'
 mkdir -p "$install/data/ardentstudio"; printf 'project\n' > "$install/data/ardentstudio/store"
@@ -505,7 +508,11 @@ fragment="$(astate embermend)/external-magnus.env"
 [[ $(stat -c %a "$fragment") == 600 ]] && env_value "$fragment" MAGNUS_EMBERMEND_GRANTS_JSON | jq -e --arg name "embermend-$(jq -r .installation "$configuration")" 'keys==[$name]' >/dev/null || fail 'The external Magnus fragment is wrong'
 grep -qF "External Magnus: add the entries in $fragment" "$temporary/external.log" || fail 'The external Magnus entries were not pointed out'
 hive add ardentstudio --yes > /dev/null 2>&1 || fail 'add ardentstudio with an external Magnus failed'
-env_value "$oath" IAM_TOKEN_EXCHANGE_POLICIES | jq -e '."ardentstudio-magnus".audiences.magnus.permissions==["magnus:view","magnus:operate","magnus:admin"]' >/dev/null || fail 'Studio beside an external Magnus has no token-exchange policy'
+# Beside an external Magnus, which the operator upgrades first, Studio may exchange a signed-in
+# person's token: its Magnus client, people's Studio tokens, the Magnus audience and the three role
+# permissions only.
+env_value "$oath" IAM_TOKEN_EXCHANGE_POLICIES | jq -e '.=={"ardentstudio-magnus":{subjectAudiences:["ardentstudio"],audiences:{magnus:{permissions:["magnus:view","magnus:operate","magnus:admin"],lifetimeSeconds:120}}}}' >/dev/null || fail 'Studio beside an external Magnus did not get the reviewed token-exchange policy'
+[[ $(grep -c '^IAM_TOKEN_EXCHANGE_POLICIES=' "$oath") == 1 ]] || fail 'The token-exchange policies are assigned more than once'
 env_value "$(astate ardentstudio)/external-magnus.env" MAGNUS_OATHWEAVE_IDENTITIES_JSON | jq -e '.==[{issuer:"https://hive.example.com/api/oathweave",subject:"ardentstudio-magnus",localUserId:"ardentstudio",role:"ARDENT_SERVICE"}]' >/dev/null || fail 'The external Magnus does not get the Studio link'
 running embermend embermend-worker embermend-postgres
 hive remove embermend --yes > "$temporary/external-remove.log" 2>&1 || { cat "$temporary/external-remove.log" >&2; fail 'remove embermend with an external Magnus failed'; }
