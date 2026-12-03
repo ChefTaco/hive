@@ -277,6 +277,14 @@
       "when": "Studio is installed and its data is on the earlier format",
       "note": "Studio applies schema migrations 13–17. Retain the pre-upgrade backup for rollback. The new Magnus host agent stages Ardent 3.9.0.",
       "upgrading": "suite-3220-reviewed-agent-workflows-and-studio-schema-17"
+    },
+    {
+      "to": "3.22.1",
+      "from": "3.21.3 or 3.22.0",
+      "flag": "when",
+      "when": "Studio is installed and its data is on the earlier format",
+      "note": "HiveXUI 0.21.1 adds Danger Operations. Magnus 4.4.1 supports unenrolling retired nodes. No migration from 3.22.0.",
+      "upgrading": "suite-3221-node-unenrollment"
     }
   ]
 }

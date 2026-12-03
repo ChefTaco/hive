@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
+## [3.22.1] - 2026-12-02
+
+- HiveXUI 0.21.1 adds an administrator-only Danger Operations section on the Nodes list and node details. Confirm the hostname to unenroll a node.
+- Magnus 4.4.1 removes retired nodes with settled enrollment and protects active work, unresolved ownership, and admission fences.
+
 ## [3.22.0] - 2026-12-02
 
 - Ship Magnus 4.4.0 and its host agent with Ardent 3.9.0, Ardent Studio 0.12.0 and HiveXUI 0.21.0. Developers can investigate agent answers, compare isolated task variations and measure time, token usage and defects in matched workflows. Studio can retain regression cases and verify the exact revision promoted to a canary.
