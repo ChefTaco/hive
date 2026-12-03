@@ -216,6 +216,10 @@ value "$studio/oathweave.env" IAM_MACHINE_CLIENT_POLICIES | jq -e --argjson scop
   "ardentstudio-hivemem":{audience:"hivemem",permissions:["hivemem:workspaces:write","hivemem:memories:write"],lifetimeSeconds:300,rotationOwner:"hive-suite"},
   "magnus-hivemem":{audience:"hivemem",permissions:($scopes|map("hivemem:"+.)),lifetimeSeconds:300,rotationOwner:"hive-suite"}}' >/dev/null || fail 'Studio and Magnus machine client policies are not the reviewed grants'
 value "$studio/oathweave.env" IAM_MACHINE_CLIENT_SECRETS | jq -e --arg magnus "$magnus_secret" --arg memory "$memory_secret" --arg fleet "$studio_fleet_secret" '.=={"ardentstudio-magnus":$magnus,"ardentstudio-hivemem":$memory,"magnus-hivemem":$fleet}' >/dev/null || fail 'Oathweave lacks the Studio and Magnus client secrets'
+# Studio acts for a signed-in person in Magnus only through Oathweave token exchange: its Magnus
+# client, people's Studio tokens, the Magnus audience, and the three role permissions (no terminal).
+value "$studio/oathweave.env" IAM_TOKEN_EXCHANGE_POLICIES | jq -e '.=={"ardentstudio-magnus":{subjectAudiences:["ardentstudio"],audiences:{magnus:{permissions:["magnus:view","magnus:operate","magnus:admin"],lifetimeSeconds:120}}}}' >/dev/null || fail 'The Studio token-exchange policy is not the reviewed grant'
+! grep -q '^IAM_TOKEN_EXCHANGE_POLICIES=' "$install/oathweave.env" || fail 'An installation without Studio got a token-exchange policy'
 rg -q -F -x -- "MAGNUS_ARDENT_HIVEMEM_CLIENT_SECRET=$studio_fleet_secret" "$studio/magnus.env" || fail 'Magnus lacks its HiveMem client secret beside Studio'
 rg -q -F -x 'MAGNUS_ARDENT_HIVESKILLS_URL=https://hiveskills:4030' "$studio/magnus.env" || fail 'Magnus lacks the HiveSkills registry beside Studio'
 [[ $(value "$studio/oathweave.env" JWT_ISSUER) == oathweave-synthetic-studio ]] || fail 'Unexpected native issuer'

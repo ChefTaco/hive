@@ -222,7 +222,7 @@ hive_env_preflight_keys() {
     "embermend-worker":{EMBERMEND_IDENTITY_GRANTS:"array",OATHWEAVE_NATIVE_ISSUERS:"string"},
     hiveskills:{OATHWEAVE_NATIVE_ISSUERS:"string"},
     ardentstudio:{OATHWEAVE_NATIVE_ISSUERS:"string"},
-    oathweave:{JWT_ISSUER:"string",IAM_BROWSER_ISSUER:"string",IAM_BROWSER_CLIENT_POLICIES:"object",IAM_MACHINE_CLIENT_POLICIES:"object",IAM_MACHINE_CLIENT_SECRETS:"object"}
+    oathweave:{JWT_ISSUER:"string",IAM_BROWSER_ISSUER:"string",IAM_BROWSER_CLIENT_POLICIES:"object",IAM_MACHINE_CLIENT_POLICIES:"object",IAM_MACHINE_CLIENT_SECRETS:"object",IAM_TOKEN_EXCHANGE_POLICIES:"object"}
   }|to_entries[]|.key as $component|.value|to_entries[]|[$component,.key,.value]|@tsv'
 }
 hive_env_preflight() { # CANDIDATE

@@ -363,7 +363,7 @@ if has_component oathweave; then
   line SEED_ADMIN_USERNAME "$username"; line SEED_ADMIN_EMAIL "$email"; line SEED_ADMIN_PASSWORD "$(secret admin-password)"
   line SEED_HIVE_CLIENT_SECRET "$(secret native-hive-client)"; line SEED_HIVE_ROUTER_CLIENT_SECRET "$(secret native-router-client)"
   line OATHWEAVE_SUITE_BOOTSTRAP_FILE /config/suite-bootstrap.json
-  machine_policies='{}'; machine_secrets='{}'
+  machine_policies='{}'; machine_secrets='{}'; exchange_policies='{}'
   # Studio's and Embermend's service identities, and Magnus's HiveMem identity
   # (hive_full_machine_clients in initialize-full-host.sh).
   for component in ardentstudio embermend magnus; do
@@ -371,6 +371,8 @@ if has_component oathweave; then
     clients=$(hive_full_machine_clients "$component")
     machine_policies=$(jq -c --argjson clients "$clients" '. + ($clients|map_values(.policy))' <<< "$machine_policies")
     machine_secrets=$(hive_full_machine_secrets "$clients" "$machine_secrets")
+    # Whom a selected product may act for through Oathweave token exchange (hive_full_exchange_policies).
+    exchange_policies=$(jq -c --argjson wanted "$(hive_full_exchange_policies "$component")" '. + $wanted' <<< "$exchange_policies")
   done
   if [[ "$skills_executor_oathweave" == true ]]; then
   # The registry's Magnus executor: tokens on the browser issuer, the one Magnus verifies, with only
@@ -379,6 +381,7 @@ if has_component oathweave; then
   machine_secrets=$(jq -c --arg client "$skills_executor_client" --rawfile secret "$state/secrets/hiveskills-magnus-client" '. + {($client):($secret|rtrimstr("\n"))}' <<< "$machine_secrets")
   fi
   if [[ "$machine_policies" != '{}' ]]; then line IAM_MACHINE_CLIENT_POLICIES "$machine_policies"; line IAM_MACHINE_CLIENT_SECRETS "$machine_secrets"; fi
+  [[ "$exchange_policies" == '{}' ]] || line IAM_TOKEN_EXCHANGE_POLICIES "$exchange_policies"
   if jq -e '.bootstrapServiceUsers.emberpath!=null and .bootstrapServiceUsers.hivemem!=null' <<< "$input" >/dev/null; then
   line IAM_ENROLLMENT_INSTALLATION_ID "$installation"
   line IAM_ENROLLMENT_PRODUCTS_JSON "$(jq -nc --arg models "$(product_endpoint emberpath https://emberpath:9443)/api" --arg memory "$(product_endpoint hivemem https://hivemem:18790)/v1" '{emberpath:{url:$models,caFile:"/config/authority.pem"},hivemem:{url:$memory,caFile:"/config/authority.pem"}}')"
