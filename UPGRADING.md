@@ -70,6 +70,13 @@ delete transaction or runtime receipts to force another attempt. See also
   `hivexui-registry` token shows it again. `./hive.sh setup`, `status` and `post-upgrade` read
   the checklist with the installer credential and are unchanged. Pin this Registry together with
   a HiveXUI that reads the checklist signed in.
+- **Certificate renewal timer.** A successful upgrade rebinds an existing
+  `hive-console-certificate.service` to the new release checkout, as before, and now also records
+  that checkout's controller files in `/etc/systemd/system/hive-console-certificate.sha256`. From
+  then on the weekly renewal fails, without running anything, if a controller file of that
+  checkout was changed. Do not edit a release checkout; if you must, run
+  `sudo ./scripts/console-certificate.sh schedule --config FILE --refresh-existing` afterwards.
+  A customized service file is left alone, as before, and keeps running unchecked.
 
 ## Suite 3.22.2: Oathweave 2.9.3
 

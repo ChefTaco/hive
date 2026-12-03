@@ -39,6 +39,11 @@ All notable changes to this project are documented in this file. The format is b
   authenticated caller: the installer credentials, as before, or a signed-in administrator's
   Oathweave token for the `hive-registry` audience with `registry:inventory`, which gets the
   public fields and the checklist. Other routes still refuse that token.
+- The weekly certificate renewal, which runs as root from the operator's release checkout, now
+  checks that checkout first. `console-certificate.sh schedule` records the SHA-256 of every
+  controller file in a root-owned file, and the service verifies them before each run; a changed
+  file fails the renewal before anything from the checkout runs. A renewal service installed by
+  an earlier release gets the check when a successful upgrade rebinds it.
 
 ## [3.22.2] - 2026-12-03
 

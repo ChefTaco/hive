@@ -473,6 +473,13 @@ owns the configuration.
 sudo ./scripts/console-certificate.sh schedule --config ~/.config/hive/hive/installation.json
 ```
 
+The timer runs as root from a checkout your account owns. `schedule` therefore records the
+SHA-256 of every controller file of that checkout in the root-owned
+`/etc/systemd/system/hive-console-certificate.sha256`, and the service checks the checkout against
+that record before each run: after any change to those files the renewal fails without running
+anything from the checkout, and `journalctl -u hive-console-certificate.service` names the file.
+Keep the release checkout unchanged. After a deliberate change, run `schedule` again.
+
 Tailscale certificates last 90 days, and `tailscale cert` returns a new one as expiry nears.
 `sudo ./scripts/console-certificate.sh renew --config FILE` runs the same step once. For a
 certificate you renew another way, add `--no-tailscale`, or run `tls-refresh` from your ACME

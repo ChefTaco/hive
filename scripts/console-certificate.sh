@@ -163,12 +163,22 @@ case "$command" in
     fi;;
   schedule)
     need_root; installation; release_checkout
+    source "$(dirname -- "$(realpath -- "$0")")/suite/console-certificate-service.sh"
+    # The renewal service checks the checkout it runs against these before every run.
+    record_pins() {
+      local pending
+      [[ -x /usr/bin/sha256sum ]] || die 'the renewal service needs /usr/bin/sha256sum to check its controller before each run'
+      pending=$(mktemp /etc/systemd/system/.hive-console-certificate.XXXXXX)
+      hive_certificate_pins "$hive" > "$pending" || { rm -f -- "$pending"; die "could not record the controller files of $hive; nothing was scheduled"; }
+      chmod 0644 "$pending"
+      mv -T -- "$pending" "$HIVE_CERTIFICATE_PINS"
+    }
     if [[ "$refresh_existing" == true ]]; then
       overrides=$(systemctl show hive-console-certificate.service --property=DropInPaths --value) || die 'Could not inspect certificate renewal overrides; nothing was replaced'
       [[ -z "$overrides" ]] || die 'Certificate renewal has custom systemd overrides; nothing was replaced'
-      source "$(dirname -- "$(realpath -- "$0")")/suite/console-certificate-service.sh"
       service=/etc/systemd/system/hive-console-certificate.service
       if planned=$(hive_certificate_service_plan "$service" "$config" "$hive"); then
+        record_pins
         if cmp -s "$service" <(printf '%s\n' "$planned"); then say 'Certificate renewal controller is already current.'; exit 0; fi
         temporary=$(mktemp /etc/systemd/system/.hive-console-certificate.XXXXXX)
         trap 'rm -f -- "$temporary"' EXIT
@@ -190,9 +200,9 @@ case "$command" in
       die "the renewal service cannot be scheduled for $config with $hive: both paths may contain only letters, digits and _ . / + -. Move the file or the checkout, or schedule renew with your own scheduler"
     [[ "$use_tailscale" != true || "$owner" =~ ^[a-z_][a-z0-9_-]*[$]?$ ]] || die "the renewal service cannot be scheduled for the account $owner: pass --owner USER"
     command -v systemctl >/dev/null && [[ -d /run/systemd/system ]] || die 'systemd is not running; schedule renew with your own scheduler instead'
-    flags=" --hive $hive"; [[ "$use_tailscale" == true ]] && flags+=" --owner $owner" || flags+=' --no-tailscale'
-    printf '[Unit]\nDescription=Renew the Hive console certificate\nAfter=network-online.target docker.service tailscaled.service\nWants=network-online.target\n\n[Service]\nType=oneshot\nExecStart=%s renew --config %s%s\n' \
-      "$hive/scripts/console-certificate.sh" "$config" "$flags" > /etc/systemd/system/hive-console-certificate.service
+    [[ "$use_tailscale" == true ]] && flags=" --owner $owner" || flags=' --no-tailscale'
+    record_pins
+    hive_certificate_service_text "$hive" "$config" "$flags" > /etc/systemd/system/hive-console-certificate.service
     printf '[Unit]\nDescription=Renew the Hive console certificate weekly\n\n[Timer]\nOnCalendar=weekly\nRandomizedDelaySec=6h\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n' \
       > /etc/systemd/system/hive-console-certificate.timer
     chmod 0644 /etc/systemd/system/hive-console-certificate.service /etc/systemd/system/hive-console-certificate.timer
@@ -202,6 +212,8 @@ case "$command" in
     say "  next run: $(systemctl show hive-console-certificate.timer --property=NextElapseUSecRealtime --value)"
     say '  run now:  sudo systemctl start hive-console-certificate.service'
     say '  logs:     journalctl -u hive-console-certificate.service'
+    say "Before each run the service checks the controller files of $hive against the record made now"
+    say "($HIVE_CERTIFICATE_PINS). After a deliberate change to that checkout, run schedule again."
     say 'Successful Hive upgrades refresh this existing service to their selected controller checkout.';;
   *) usage >&2; exit 2;;
 esac
