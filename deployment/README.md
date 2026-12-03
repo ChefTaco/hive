@@ -319,7 +319,7 @@ The ingress applies these to the console port before a product sees a request. T
   | `/api/hiveskills/*` | 70 MiB | `HIVE_INGRESS_MAX_BODY_HIVESKILLS` |
   | `/api/cindertrace/*`, `/api/v1/security-fusion/*` | 1 MiB | `HIVE_INGRESS_MAX_BODY_CINDERTRACE` |
   | `/api/chattermost/*`, `/api/v4/*` | 32 MiB | `HIVE_INGRESS_MAX_BODY_CHATTERMOST` |
-  | `/api/magnus/*` (terminal routes: 256 KiB) | 4 MiB | `HIVE_INGRESS_MAX_BODY_MAGNUS` |
+  | `/api/magnus/*` (terminal routes: 256 KiB; registry consent and rejection: 16 KiB) | 4 MiB | `HIVE_INGRESS_MAX_BODY_MAGNUS` |
   | Magnus host agent port | 8 MiB | `HIVE_INGRESS_MAX_BODY_MAGNUS_AGENTS` |
   | `/api/ardentstudio/*` | 64 MiB | `HIVE_INGRESS_MAX_BODY_ARDENTSTUDIO` |
   | `/api/embermend/*` | 4 MiB | `HIVE_INGRESS_MAX_BODY_EMBERMEND` |

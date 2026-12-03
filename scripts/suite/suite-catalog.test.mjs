@@ -142,6 +142,60 @@ test('every declared capability reaches the product route through the ingress', 
   assert.match(allowlist, /\{path\} == "\/api\/v1\/hive\/events"/);
 });
 
+// What the Magnus browser allowlist lets through, read from the Caddyfile's own expression: the
+// exact paths and anchored patterns it lists for a method, applied to a path as Magnus sees it.
+function magnusBrowserAllows(method, path) {
+  const allowlist = caddyfile.slice(caddyfile.indexOf('@magnus_browser expression'), caddyfile.indexOf('handle @magnus_browser'));
+  const section = new RegExp(`\\(\\{method\\} == "${method}" && \\(\\n([\\s\\S]*?)\\n\\t\\t\\t\\)\\)`).exec(allowlist)?.[1] ?? '';
+  const exact = [...section.matchAll(/\{path\} == "([^"]+)"/g)].map((match) => match[1]);
+  const patterns = [...section.matchAll(/\{path\}\.matches\("([^"]+)"\)/g)].map((match) => match[1]);
+  for (const pattern of patterns) assert.match(pattern, /^\^.*\$$/, `An allowlist pattern is not anchored: ${pattern}`);
+  return exact.includes(path) || patterns.some((pattern) => new RegExp(pattern).test(path));
+}
+
+test('the Magnus browser allowlist takes the captured-skill review routes and no other registry route', () => {
+  const registry = '/api/v1/hermes-registry';
+  // The console's review page: the captures that wait, one revision to read, and the decision.
+  for (const [method, path] of [
+    ['GET', `${registry}/held-captures`],
+    ['GET', `${registry}/revisions/skill/example-skill/3`],
+    ['GET', `${registry}/revisions/plugin/example-plugin/12`],
+    ['POST', `${registry}/revisions/skill/example-skill/3/consent`],
+    ['POST', `${registry}/revisions/plugin/example-plugin/12/consent`],
+    ['POST', `${registry}/revisions/skill/example-skill/3/reject`],
+  ]) assert.equal(magnusBrowserAllows(method, path), true, `${method} ${path} is refused`);
+  // Other methods, another shape of the same paths, and a refusal of anything but a skill.
+  for (const [method, path] of [
+    ['POST', `${registry}/held-captures`], ['DELETE', `${registry}/held-captures`], ['GET', `${registry}/held-captures/extra`], ['GET', `${registry}/held-captures/`],
+    ['POST', `${registry}/revisions/skill/example-skill/3`], ['PUT', `${registry}/revisions/skill/example-skill/3`], ['PATCH', `${registry}/revisions/skill/example-skill/3`],
+    ['DELETE', `${registry}/revisions/skill/example-skill/3`], ['GET', `${registry}/revisions`], ['GET', `${registry}/revisions/skill`], ['GET', `${registry}/revisions/skill/example-skill`],
+    ['GET', `${registry}/revisions/skill/example-skill/3/extra`], ['GET', `${registry}/revisions/skill/example-skill/3/`], ['GET', `${registry}/revisions/skill//3`],
+    ['GET', `${registry}/revisions/skill/example-skill/3/consent`], ['PUT', `${registry}/revisions/skill/example-skill/3/consent`], ['DELETE', `${registry}/revisions/skill/example-skill/3/consent`],
+    ['POST', `${registry}/revisions/skill/example-skill/3/consent/extra`], ['POST', `${registry}/revisions/skill/example-skill/consent`], ['POST', `${registry}/revisions/skill/example-skill/3/approve`],
+    ['GET', `${registry}/revisions/skill/example-skill/3/reject`], ['POST', `${registry}/revisions/plugin/example-plugin/12/reject`], ['POST', `${registry}/revisions/skill/example-skill/3/reject/extra`],
+    ['POST', `${registry}/revisions/skill/example-skill/reject`], ['POST', '/api/v1/hermes-registry-other/revisions/skill/example-skill/3/consent'], ['GET', '/api/v2/hermes-registry/held-captures'],
+  ]) assert.equal(magnusBrowserAllows(method, path), false, `${method} ${path} is allowed`);
+  // The rest of the registry stays machine-only for a browser: its status, publishing and
+  // assignment, and every route a registry client calls with its own token.
+  for (const [method, path] of [
+    ['GET', `${registry}/status`], ['GET', registry], ['GET', `${registry}/`], ['POST', `${registry}/revisions`], ['POST', `${registry}/clients`], ['POST', `${registry}/sources/refresh`],
+    ['POST', `${registry}/targets`], ['PUT', `${registry}/profile-groups/profile-1`], ['GET', `${registry}/manifest`], ['GET', `${registry}/profiles`], ['GET', `${registry}/policy`],
+    ['GET', `${registry}/artifacts/skill/example-skill/3`], ['POST', `${registry}/core/slot`], ['POST', `${registry}/core/receipts`], ['POST', `${registry}/tool-surface`],
+    ['POST', `${registry}/policy/receipts`], ['POST', `${registry}/capture`], ['POST', `${registry}/receipts`], ['POST', `${registry}/inventory`],
+  ]) assert.equal(magnusBrowserAllows(method, path), false, `${method} ${path} is allowed`);
+  // The reader agrees with routes this file already relies on.
+  assert.equal(magnusBrowserAllows('GET', '/api/v1/hive/events'), true);
+  assert.equal(magnusBrowserAllows('GET', '/api/v1/nodes/node-1'), true);
+  assert.equal(magnusBrowserAllows('POST', '/api/v1/heartbeat'), false);
+  assert.equal(magnusBrowserAllows('TRACE', '/api/v1/nodes'), false);
+  // The registry client's port keeps its own list, and the review routes are not on it.
+  const agents = caddyfile.slice(caddyfile.indexOf('@magnus_agent expression'), caddyfile.indexOf('handle @magnus_agent {'));
+  assert.match(agents, /hermes-registry\/capture/);
+  assert.doesNotMatch(agents, /held-captures|hermes-registry\/revisions/);
+  // The decisions are short texts: they take the small request body ceiling, not Magnus's general one.
+  assert.match(caddyfile, /\n\t\t\t@magnus_registry_decision \{\n\t\t\t\tmethod POST\n\t\t\t\tpath_regexp \^\/api\/v1\/hermes-registry\/revisions\/\[\^\/\]\+\/\[\^\/\]\+\/\[\^\/\]\+\/\(consent\|reject\)\$\n\t\t\t\}\n\t\t\trequest_body @magnus_registry_decision \{\n\t\t\t\tmax_size 16KiB\n\t\t\t\}\n/);
+});
+
 test('reads the ingress mappings it relies on', () => {
   assert.equal(ingressMapping('/api/magnus')('/nodes'), '/api/v1/nodes');
   assert.equal(ingressMapping('/api/hiveskills')('/v1/skills'), '/v1/skills');
