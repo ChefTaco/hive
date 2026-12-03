@@ -294,10 +294,14 @@ hive_retention_snapshot_configuration() {
 hive_backups_command() (
   local subcommand=${1:-list} host keep days full settings input plans total results removed copies copy_count copy_total status=0 options usage
   local configuration
-  usage='Usage: hive.sh backups list|prune [--keep N] [--keep-days D] [--keep-full N] [--apply] | backups schedule enable|disable|status [--at HH:MM] | backups export ARCHIVE --to DESTINATION [--encrypt RECIPIENT] | backups import --from DIRECTORY [--identity FILE]'
+  usage='Usage: hive.sh backups list|prune [--keep N] [--keep-days D] [--keep-full N] [--apply] | backups schedule enable|disable|status [--at HH:MM] | backups export ARCHIVE --to DESTINATION [--encrypt RECIPIENT] | backups import --from DIRECTORY [--identity FILE] | backups signing status|init|rotate|distrust FINGERPRINT'
   if [[ "$subcommand" == schedule ]]; then shift; hive_retention_schedule_command "$@"; return; fi
   if [[ "$subcommand" == export ]]; then (($# <= 2)) || hive_die 'Use: backups export ARCHIVE --to DESTINATION'; hive_backups_export "${2:-}"; return; fi
   if [[ "$subcommand" == import ]]; then (($# == 1)) || hive_die 'Use: backups import --from DIRECTORY'; hive_backups_import; return; fi
+  if [[ "$subcommand" == signing ]]; then
+    [[ -z "${HIVE_BACKUP_TO:-}${HIVE_BACKUP_ENCRYPT:-}${HIVE_BACKUP_FROM:-}${HIVE_BACKUP_IDENTITY:-}" ]] || hive_die '--to, --encrypt, --from and --identity apply only to backups export and import'
+    shift; hive_backup_signing_command "$@"; return
+  fi
   [[ -z "${HIVE_BACKUP_TO:-}${HIVE_BACKUP_ENCRYPT:-}${HIVE_BACKUP_FROM:-}${HIVE_BACKUP_IDENTITY:-}" ]] || hive_die '--to, --encrypt, --from and --identity apply only to backups export and import'
   [[ -z "${HIVE_RETENTION_AT:-}" ]] || hive_die '--at applies only to backups schedule enable'
   configuration=$(hive_retention_snapshot_configuration) || return 1

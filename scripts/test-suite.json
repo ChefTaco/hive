@@ -17,6 +17,7 @@
     {"run": ["bash", "scripts/suite/status.test.sh"]},
     {"run": ["bash", "scripts/suite/diagnostics.test.sh"]},
     {"run": ["bash", "scripts/suite/backup-transfer.test.sh"]},
+    {"run": ["bash", "scripts/suite/backup-signing.test.sh"]},
     {"run": ["bash", "scripts/suite/registry.test.sh"], "seconds": 74},
     {"run": ["bash", "scripts/suite/memory-credential.test.sh"]},
     {"run": ["bash", "scripts/suite/memory-identity.test.sh"]},

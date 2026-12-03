@@ -164,6 +164,37 @@ delete transaction or runtime receipts to force another attempt. See also
   have read that file. An installation with `retention.backup.copy.encrypt` needs
   `HIVE_BACKUP_ACCEPT_PLAINTEXT=ARCHIVE` to import an export made without `--encrypt`. Backups
   already on a host, and `restore`, `rehearse`, `upgrade` and `rollback`, are unchanged.
+- **Backup exports are signed, from the release that pins Oathweave 2.10.0 or later.** The
+  controller of this release can sign, and switches signing on by the Oathweave version in the
+  signed release manifest, not by its own version. Beside an earlier Oathweave (2.9.3, for
+  example) nothing changes at all: `backups export`, `import`, `rehearse` and `restore` behave
+  exactly as before, scheduled copies keep running, no variable is needed, and `export` prints one
+  line, `Backups are not signed until the suite pins an Oathweave with the key store`. The rest of
+  this entry applies from the first release that pins Oathweave 2.10.0 or later (that upgrade also
+  carries Oathweave's key store migration and needs `--allow-migrations`). Then there is nothing
+  to do at upgrade time: the first
+  `backups export` (the scheduled copy included) creates the installation's signing key in
+  Oathweave and its key-encryption key in `DIRECTORY/keystore/` on the Oathweave host, and prints
+  the key's fingerprint. To do it at a time of your choosing, run
+  `./hive.sh backups signing init --config FILE` after the upgrade. **Write the fingerprint down**
+  where the installation file is kept: a new controller machine needs it. What changes:
+  - `backups export` needs Oathweave running. When it cannot sign it exports nothing;
+    `HIVE_BACKUP_EXPORT_UNSIGNED=ARCHIVE` exports that archive unsigned.
+  - `backups import` refuses an export without a signature, which is every export made before
+    the upgrade. `HIVE_BACKUP_ACCEPT_UNSIGNED=ARCHIVE` imports one and prints what it trusts.
+    Export again after the upgrade to have signed copies; older copies stay as they are.
+  - An export signed with a key this machine has no record of (a new controller machine) needs
+    `HIVE_BACKUP_TRUST_SIGNER=FINGERPRINT` once.
+  - `rehearse --archive` and `restore --archive` check an imported backup against its signed
+    export first. Backups made on their host, `upgrade` and `rollback` are unchanged.
+  - `DIRECTORY/keystore/` is not in any backup, on purpose. After a restore onto a rebuilt
+    Oathweave host the next export rotates the signing key and prints the new fingerprint.
+  - A scheduled copy pruned by `retention.backup.copy.keep` goes with its `signature.json`.
+  - If the running Oathweave turns out to have no key store although the release pins one that
+    does, `export` does not fail: it exports unsigned and says so.
+  - A rollback to a release that pins an earlier Oathweave turns signing off again; see
+    [when signing begins](deployment/BACKUPS.md#signed-exports).
+  See [Signed exports](deployment/BACKUPS.md#signed-exports).
 
 ## Suite 3.22.2: Oathweave 2.9.3
 

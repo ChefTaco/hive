@@ -77,6 +77,9 @@
    if $magnusControlHost==true and .components.magnus!=null and .console.host!=null and
      .components.magnus.host==.console.host and ($name|test("^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$"))
    then {magnusControlHostNodes:[$name]} else {} end)
+# Backup exports are signed with a key in Oathweave's key store (hive_oathweave_key_store): only
+# beside an Oathweave that has one, on an installation that places Oathweave.
++ (if $backupSigning==true and .components.oathweave!=null then {backupSigning:true} else {} end)
 # The settings the pinned Magnus removed (hive_magnus_removed_environment), by name only.
 + (if ($magnusRemovedEnvironment|length)>0 then {magnusRemovedEnvironment:$magnusRemovedEnvironment} else {} end)
 # HiveSkills reaches Magnus with its own Oathweave client (hive_skills_executor_oathweave): only

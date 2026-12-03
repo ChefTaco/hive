@@ -90,6 +90,28 @@ All notable changes to this project are documented in this file. The format is b
   SHA-256, which `HIVE_BACKUP_ACCEPT_COMPOSE` accepts after review.
 - `backups import` refuses an export that is not encrypted on an installation whose
   `retention.backup.copy.encrypt` is set, unless `HIVE_BACKUP_ACCEPT_PLAINTEXT` names the archive.
+- Backup exports are signed, and imports verify them, from the first suite release that pins
+  Oathweave 2.10.0 or later (the first with the key store). Beside an earlier Oathweave this
+  controller signs nothing and demands nothing: exports, imports, rehearsals, restores and
+  scheduled copies are exactly as before, and `backups export` says in one line that backups are
+  not signed yet. Until now an export carried only hashes
+  of its own contents, so whoever could write the place it was kept could change it and recompute
+  them. `backups export` now has the installation's key in Oathweave's key store sign the
+  manifest (`signature.json`), which names the installation, the archive, the export time and
+  every host's file and backup by SHA-256. `backups import` verifies that signature with
+  `openssl` against public keys the controller recorded itself
+  (`~/.local/state/hive/ID/backup-signing-keys.json`), before it reads any file and without
+  Oathweave running; `rehearse` and `restore` check an imported backup against its signed export
+  again. An export that is unsigned, changed, or signed by a key the controller has no record of
+  is refused. The key that opens the signing key stays in `DIRECTORY/keystore/` on the Oathweave
+  host and is never part of a backup. `backups signing status|init|rotate|distrust` manages the
+  key; `HIVE_BACKUP_TRUST_SIGNER`, `HIVE_BACKUP_ACCEPT_UNSIGNED` and `HIVE_BACKUP_EXPORT_UNSIGNED`
+  are the explicit overrides. When the release pins an Oathweave with the key store and the one
+  running has none, the export goes unsigned, as before, and says so. See
+  [Signed exports](deployment/BACKUPS.md#signed-exports).
+- `backups import` checks and uses one private copy of the manifest and of each host's file. It
+  hashed a file where the export lay and read it again to import it, so a file changed in between
+  on a share another account can write was imported unchecked.
 
 ## [3.22.2] - 2026-12-03
 
