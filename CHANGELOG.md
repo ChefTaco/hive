@@ -19,8 +19,8 @@ All notable changes to this project are documented in this file. The format is b
   `remove ardentstudio` takes it out. Policies of other clients in the same setting are kept, an
   entry under Studio's client that differs from this one is kept as written, and an upgrade or
   rollback now checks before anything stops that the setting is a JSON object. The entry is all
-  Oathweave needs from the release after 2.9.3 on, which gives a client it manages through
-  `IAM_MACHINE_CLIENT_SECRETS` the token-exchange grant while its entry exists; 2.9.3 and earlier
+  Oathweave needs from the release after 2.9.3 on, which exchanges for a client it manages through
+  `IAM_MACHINE_CLIENT_SECRETS` while its entry exists; 2.9.3 and earlier
   ignore it. The suite writes the entry only beside a Magnus that accepts an exchanged token on
   its Ardent bridge alone: a suite Magnus of 4.5.0 or later, or an external Magnus, which you
   upgrade first. See the upgrade notes for that order and for rolling back.

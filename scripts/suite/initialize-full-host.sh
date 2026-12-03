@@ -59,8 +59,8 @@ hive_full_machine_clients() {
 # short-lived one addressed to Magnus, which names the person and that client as the actor. A
 # delegated token carries at most the three role permissions, never magnus:terminal. The entry is
 # all Oathweave needs: the client is one it manages through IAM_MACHINE_CLIENT_SECRETS, and from the
-# release after 2.9.3 each start gives such a client the token-exchange grant while its entry
-# exists and withdraws it when the entry is gone (2.9.3 and earlier exchange nothing for it).
+# release after 2.9.3 it exchanges for such a client while its entry exists, with nothing stored
+# on the client's record (2.9.3 and earlier exchange nothing for it).
 # Only where the controller says so (studioTokenExchange, host-request.jq): beside a Magnus that
 # accepts an exchanged token on its Ardent bridge alone, or one the suite does not run. An upgrade
 # gives an installation that already runs Studio the same entry (hive_studio_exchange_stage in

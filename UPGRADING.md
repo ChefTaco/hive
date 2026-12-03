@@ -49,9 +49,9 @@ delete transaction or runtime receipts to force another attempt. See also
   `Studio token exchange: … now has the ardentstudio-magnus entry`). Entries you wrote for other
   clients stay as they are, an entry under `ardentstudio-magnus` that differs from the one above
   is kept and reported, and a repeat changes nothing. The entry is all Oathweave needs: from the
-  Oathweave release after 2.9.3, each start gives a client it manages through
-  `IAM_MACHINE_CLIENT_SECRETS`, as this one is, the token-exchange grant while its entry exists
-  and withdraws it when the entry is gone. Oathweave 2.9.3 and earlier ignore the entry for such
+  Oathweave release after 2.9.3, Oathweave exchanges for a client it manages through
+  `IAM_MACHINE_CLIENT_SECRETS`, as this one is, while its entry exists, and stores nothing on
+  the client's record. Oathweave 2.9.3 and earlier ignore the entry for such
   a client, so beside one a Studio release that exchanges tokens answers
   `409 TOKEN_EXCHANGE_NOT_CONFIGURED` for agent changes, previews, development notes, studies and
   New Agent; projects, team turns, reviews and reads keep working.
@@ -82,14 +82,10 @@ delete transaction or runtime receipts to force another attempt. See also
   is not a JSON object, before anything stops.
 
   **Rolling back across this change.** A restore of the pre-upgrade backup brings the old
-  `oathweave.env` and Oathweave's database back. A code-only `rollback` keeps the entry, and that
-  matters when the target release pins Oathweave 2.9.3 or earlier: the newer Oathweave has stored
-  the token-exchange grant on the client `ardentstudio-magnus`, and those earlier releases refuse
-  to start while a client they manage holds any grant besides `client_credentials`. Before such a
-  rollback, on the release you are leaving, remove the `ardentstudio-magnus` entry from
-  `IAM_TOKEN_EXCHANGE_POLICIES` (the whole line when it was the only entry; likewise any entry of
-  your own under a client listed in `IAM_MACHINE_CLIENT_SECRETS`), restart Oathweave with the
-  command above and wait for `token exchange withdrawn` in its start log. Then roll back. As after
+  `oathweave.env` and Oathweave's database back. A code-only `rollback` keeps the entry, which is
+  harmless: Oathweave stores nothing on the client for it, and Oathweave 2.9.3 and earlier ignore
+  the entry. A Studio release that exchanges tokens then answers
+  `409 TOKEN_EXCHANGE_NOT_CONFIGURED` for person actions until Oathweave is upgraded again. As after
   any change of a pinned environment file, a rollback can stop at staging with "Deployment input
   artifacts changed for this plan": set a new `configurationRevision` in `installation.json`
   first.
