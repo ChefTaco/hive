@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { request as httpsRequest } from 'node:https';
+import { Readable } from 'node:stream';
 import { createOathweaveVerifier, OathweaveError, type OathweaveVerifier } from '@hivemagnus/hive-common/oathweave';
 import { z } from 'zod';
 
@@ -38,10 +39,19 @@ export function loadIdentity(path: string): IdentityFile | undefined {
   return parsed.data;
 }
 
+/** The largest identity answer this transport hands on; the verifier's own bounds are smaller. */
+const IDENTITY_RESPONSE_MAX_BYTES = 1024 * 1024;
+// Statuses whose answer has no body (the Fetch standard refuses a Response with one).
+const NULL_BODY_STATUS = new Set([101, 103, 204, 205, 304]);
+
 /**
  * fetch over node:https with the internal authority. Node's global fetch takes no CA, and the
  * registry's environment (and so NODE_EXTRA_CA_CERTS) is fixed when it was first provisioned.
  * The authority is read per request, so one published after the registry started is used.
+ *
+ * The answer is handed on as it arrives, never collected first: the verifier reads a key set up
+ * to its own bound (256 KiB) and stops, which closes the connection. Whatever reads it, the body
+ * ends with an error after a megabyte.
  */
 export function authorityFetch(authorityFile: string | undefined): typeof fetch {
   return (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
@@ -51,23 +61,26 @@ export function authorityFetch(authorityFile: string | undefined): typeof fetch 
     const ca = authorityFile && existsSync(authorityFile) ? readFileSync(authorityFile, 'utf8') : undefined;
     return await new Promise<Response>((resolve, reject) => {
       const outgoing = httpsRequest(url, { method: init?.method ?? 'GET', headers: Object.fromEntries(headers), ...(ca ? { ca } : {}), signal: init?.signal ?? undefined }, (incoming) => {
-        const chunks: Buffer[] = [];
+        const responseHeaders = new Headers();
+        for (const [name, value] of Object.entries(incoming.headers)) if (typeof value === 'string') responseHeaders.set(name, value);
+        const status = incoming.statusCode ?? 502;
+        if (NULL_BODY_STATUS.has(status)) {
+          incoming.resume();
+          resolve(new Response(null, { status, headers: responseHeaders }));
+          return;
+        }
         let size = 0;
-        incoming.on('data', (chunk: Buffer) => {
-          size += chunk.length;
-          if (size > 1024 * 1024) {
-            incoming.destroy();
-            reject(new Error('Identity response is too large'));
-            return;
-          }
-          chunks.push(chunk);
+        const limited = new TransformStream<Uint8Array, Uint8Array>({
+          transform(chunk, controller) {
+            size += chunk.byteLength;
+            if (size > IDENTITY_RESPONSE_MAX_BYTES) {
+              incoming.destroy();
+              controller.error(new Error('Identity response is too large'));
+            } else controller.enqueue(chunk);
+          },
         });
-        incoming.on('error', reject);
-        incoming.on('end', () => {
-          const responseHeaders = new Headers();
-          for (const [name, value] of Object.entries(incoming.headers)) if (typeof value === 'string') responseHeaders.set(name, value);
-          resolve(new Response(Buffer.concat(chunks), { status: incoming.statusCode ?? 502, headers: responseHeaders }));
-        });
+        // A reader that stops (cancel) or fails ends the stream from node, which closes the connection.
+        resolve(new Response((Readable.toWeb(incoming) as ReadableStream<Uint8Array>).pipeThrough(limited), { status, headers: responseHeaders }));
       });
       outgoing.on('error', reject);
       outgoing.end();

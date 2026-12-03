@@ -30,6 +30,16 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Security
 
+- The Hive Registry reads its identity provider's key set with a bound, on
+  `@hivemagnus/hive-common` 0.12.1 (from 0.7.0). A key set over 256 KiB, or an answer that is not a
+  key set, is refused before it is parsed as keys: a signed-in read of the inventory or of the
+  setup checklist then answers `503 jwks_unavailable`, the shared credentials and the anonymous
+  summary keep working, and sign-in works again with the next good answer. The Registry's own
+  transport no longer collects an identity answer before handing it on: it stops reading where
+  the verifier stops (256 KiB for keys, 64 KiB for the session check) and closes the connection,
+  where it used to read up to 1 MiB first. Part of Hive Registry 1.7.0 (image `hive-registry`
+  2.0.17), which is not published yet. Nothing to configure.
+
 - Ardent Project Studio gets an Oathweave token-exchange policy (`IAM_TOKEN_EXCHANGE_POLICIES` in
   `config/oathweave.env`): its Magnus client `ardentstudio-magnus` may exchange a signed-in
   person's Studio token (audience `ardentstudio`) for a 120-second token for the audience `magnus`

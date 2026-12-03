@@ -271,7 +271,8 @@ installation's internal authority as `authority.pem` (the ingress's `backend-ca.
 file is a secret. Without `identity.json` (no Oathweave, or a registry provisioned before 1.4.0
 that has not been upgraded) only the shared credentials read the inventory. A wrong audience,
 signature or key gets `401`, a person without the permission `403`, and an unreachable Oathweave
-`503`.
+`503`. From Registry 1.7.0 the same `503` (`jwks_unavailable`) answers a key set larger than
+256 KiB or an answer that is not a key set; the registry stops reading such an answer at that size.
 
 ```json
 {
