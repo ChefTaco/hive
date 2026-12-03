@@ -190,7 +190,13 @@ hive_backups_export() ( # ARCHIVE
 hive_backups_import() (
   local source=${HIVE_BACKUP_FROM:-} identity=${HIVE_BACKUP_IDENTITY:-} manifest archive host file work sha imported=0
   [[ -n "$source" && -d "$source" && -f "$source/manifest.json" && ! -L "$source/manifest.json" ]] || hive_die 'Use: backups import --from EXPORT_DIRECTORY [--identity AGE_IDENTITY_FILE]; copy an export made over SSH to this machine first'
-  manifest=$(jq -ce 'select(.schema==1 and .kind=="hive-backup-export")' "$source/manifest.json") || hive_die "$source/manifest.json is not a Hive backup export"
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  # The manifest is read once, into a private copy: what is checked is what is used, also when
+  # the export sits where another account can write.
+  mkdir "$work/export"
+  cp -- "$source/manifest.json" "$work/export/manifest.json"
+  manifest=$(jq -ce 'select(.schema==1 and .kind=="hive-backup-export")' "$work/export/manifest.json") || hive_die "$source/manifest.json is not a Hive backup export"
   [[ $(jq -r .installation <<< "$manifest") == "$HIVE_ID" ]] || hive_die "This export belongs to installation $(jq -r .installation <<< "$manifest"), not $HIVE_ID"
   archive=$(jq -r .archive <<< "$manifest")
   [[ "$archive" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,95}$ ]] || hive_die 'The export names an invalid archive'
@@ -209,18 +215,19 @@ hive_backups_import() (
     (( (8#$(stat -c %a "$identity") & 077)==0 )) || hive_die 'The age identity file must be owner-only'
     command -v age >/dev/null || hive_die 'Importing an encrypted export needs the age tool on this machine'
   fi
-  work=$(mktemp -d)
-  trap 'rm -rf -- "$work"' EXIT
-  # Every file is checked before any host is changed.
+  # Every file is checked before any host is changed. Each is copied first and the copy is what
+  # is checked and used, so a file changed at the source after its check is never imported.
   while IFS= read -r host; do
     file=$(jq -r --arg host "$host" '.hosts[$host].file' <<< "$manifest")
     [[ "$file" =~ ^[a-z][a-z0-9-]{0,47}\.tar(\.age)?$ && -f "$source/$file" && ! -L "$source/$file" ]] || hive_die "The export lacks the file of host $host"
-    sha=$(sha256sum -- "$source/$file" | cut -d ' ' -f1)
+    cp -- "$source/$file" "$work/incoming"
+    sha=$(sha256sum -- "$work/incoming" | cut -d ' ' -f1)
     [[ "$sha" == "$(jq -r --arg host "$host" '.hosts[$host].sha256' <<< "$manifest")" ]] || hive_die "The file of host $host does not match the export manifest; nothing was imported"
     if [[ "$file" == *.age ]]; then
-      age -d -i "$identity" -o "$work/$host.tar" -- "$source/$file" || hive_die "The file of host $host could not be decrypted with $identity; nothing was imported"
+      age -d -i "$identity" -o "$work/$host.tar" -- "$work/incoming" || hive_die "The file of host $host could not be decrypted with $identity; nothing was imported"
+      rm -f -- "$work/incoming"
     else
-      cp -- "$source/$file" "$work/$host.tar"
+      mv -T -- "$work/incoming" "$work/$host.tar"
     fi
   done < <(jq -r '.hosts|keys[]' "$HIVE_CONFIG")
   while IFS= read -r host; do

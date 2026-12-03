@@ -32,6 +32,15 @@ cat > "$temporary/bin/install" <<INSTALL
 if [[ -n "\${FAKE_CORRUPT_LOCAL:-}" && "\${!#}" == *.partial/* ]]; then printf x >> "\${!#}"; fi
 INSTALL
 chmod 700 "$temporary/bin/install"
+# A sha256sum that, on request, lets the file at the export change right after it was hashed there
+# or copied from there: FAKE_SWAP_AFTER_HASH names the file, and FILE.next replaces it.
+cat > "$temporary/bin/sha256sum" <<'SUM'
+#!/usr/bin/env bash
+/usr/bin/sha256sum "$@"; status=$?
+if [[ -n "${FAKE_SWAP_AFTER_HASH:-}" && -f "$FAKE_SWAP_AFTER_HASH.next" ]] && { [[ "${!#}" == "$FAKE_SWAP_AFTER_HASH" ]] || { [[ "${!#}" == */incoming ]] && cmp -s -- "${!#}" "$FAKE_SWAP_AFTER_HASH"; }; }; then mv -f -- "$FAKE_SWAP_AFTER_HASH.next" "$FAKE_SWAP_AFTER_HASH"; fi
+exit "$status"
+SUM
+chmod 700 "$temporary/bin/sha256sum"
 export PATH="$temporary/bin:$PATH"
 
 compose_fixture='{"name":"example-suite","services":{"example":{"image":"registry.example.com/example@sha256:1111111111111111111111111111111111111111111111111111111111111111"}}}'
@@ -119,6 +128,18 @@ jq -nc --arg base "$temporary" '{installation:"example-suite",release:"0.1.0",or
   rm -rf -- "$temporary/a/backups/manual-one" "$temporary/b/backups/manual-one"
   if (HIVE_BACKUP_FROM=$temporary/changed hive_backups_import) > /dev/null 2> "$temporary/changed.err"; then exit 23; fi
   grep -q 'does not match the export manifest' "$temporary/changed.err" && [[ ! -e "$temporary/a/backups/manual-one" ]] || exit 24
+  # A file replaced where the export lies after it was checked (a share another account can
+  # write) is not what gets imported: the bytes that were checked are the bytes that are used.
+  cp -a "$export_dir" "$temporary/raced"; mkdir -p "$temporary/swap/manual-one" "$temporary/swap-members"
+  printf '%s\n' "$compose_fixture" > "$temporary/swap-members/compose.json"; printf 'replaced after the check\n' > "$temporary/swap-members/receipt.json"
+  tar -C "$temporary/swap-members" -czf "$temporary/swap/manual-one/state.tar.gz" compose.json receipt.json
+  jq -n --arg sha "$(sha256sum "$temporary/swap/manual-one/state.tar.gz" | cut -d ' ' -f1)" '{schema:1,uuid:"fixture-uuid",installation:"example-suite",host:"b",sha256:$sha,verified:true}' > "$temporary/swap/manual-one/receipt.json"
+  tar -C "$temporary/swap" -cf "$temporary/raced/b.tar.next" manual-one
+  rm -rf -- "$temporary/a/backups/manual-one" "$temporary/b/backups/manual-one"
+  FAKE_SWAP_AFTER_HASH=$temporary/raced/b.tar HIVE_BACKUP_FROM=$temporary/raced hive_backups_import > /dev/null 2>&1 || exit 24
+  [[ ! -e "$temporary/raced/b.tar.next" ]] && ! cmp -s "$temporary/raced/b.tar" "$export_dir/b.tar" || exit 24
+  tar -xOf "$export_dir/b.tar" manual-one/state.tar.gz | cmp -s - "$temporary/b/backups/manual-one/state.tar.gz" || exit 24
+  rm -rf -- "$temporary/a/backups/manual-one" "$temporary/b/backups/manual-one"
   # Another installation's export, or one of other hosts, is refused.
   jq '.installation="other-suite"' "$export_dir/manifest.json" > "$temporary/changed/manifest.json"
   if (HIVE_BACKUP_FROM=$temporary/changed hive_backups_import) > /dev/null 2>&1; then exit 25; fi
