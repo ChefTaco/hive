@@ -32,6 +32,13 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Suite 3.22.1: node unenrollment
+
+Upgrading from 3.22.0 requires no data migration or environment change. Upgrading from 3.21.3 with
+Studio installed crosses the [Studio schema 17 boundary](#suite-3220-reviewed-agent-workflows-and-studio-schema-17)
+and requires `--allow-migrations`. Retain the pre-upgrade backup when crossing that boundary.
+Run `./hive.sh post-upgrade` from the new checkout to install the Magnus 4.4.1 host agent.
+
 ## Suite 3.22.0: reviewed agent workflows and Studio schema 17
 
 Run `./hive.sh post-upgrade` from the new checkout to install the Magnus 4.4.0 host agent. It stages Ardent 3.9.0 and retains the reviewed Lucent 0.3.0 package for existing profiles.
