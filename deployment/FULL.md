@@ -352,6 +352,14 @@ Oathweave supports browser-issued machine clients and whose Magnus links service
   the browser issuer) and `ardentstudio-hivemem` (audience `hivemem`, permissions
   `hivemem:workspaces:write` and `hivemem:memories:write`, tokens on the native issuer), each with
   a generated secret in `IAM_MACHINE_CLIENT_POLICIES` and `IAM_MACHINE_CLIENT_SECRETS`;
+- writes Oathweave's `IAM_TOKEN_EXCHANGE_POLICIES` entry for `ardentstudio-magnus`, so Studio can
+  act for a signed-in person in Magnus with that person's own token: it exchanges the person's
+  Studio token (audience `ardentstudio`) for a 120-second one for the audience `magnus` with at
+  most `magnus:view`, `magnus:operate` and `magnus:admin`. Magnus then decides by the person's own
+  link and role. The entry is all Oathweave needs for a client it manages (from the Oathweave
+  release after 2.9.3). It is written only beside a Magnus that accepts an exchanged token on its
+  Ardent bridge alone: a suite Magnus of 4.5.0 or later, or an external Magnus, which must be
+  upgraded to that release first ([upgrade notes](../UPGRADING.md));
 - links `ardentstudio-magnus` in Magnus's `MAGNUS_OATHWEAVE_IDENTITIES_JSON` with role
   `ARDENT_SERVICE`, and `ardentstudio-hivemem` in HiveMem's `HIVEMEM_OATHWEAVE_SERVICES_JSON` with
   the scopes `workspaces:write` and `memories:write`;
@@ -524,7 +532,12 @@ external Magnus; they match what fresh setup generates, entry for entry. Keep ev
      and `"ardentstudio-hivemem":{"audience":"hivemem","permissions":["hivemem:workspaces:write","hivemem:memories:write"],"lifetimeSeconds":300,"rotationOwner":"hive-suite"}`;
    - `IAM_MACHINE_CLIENT_SECRETS`: `"ardentstudio-magnus":"STUDIO_MAGNUS_CLIENT"` and
      `"ardentstudio-hivemem":"STUDIO_HIVEMEM_CLIENT"`, the contents of `studio-magnus-client` and
-     `studio-hivemem-client`.
+     `studio-hivemem-client`;
+   - `IAM_TOKEN_EXCHANGE_POLICIES` (create it as `'{…}'` when it is not there), once Magnus is
+     4.5.0 or later:
+     `"ardentstudio-magnus":{"subjectAudiences":["ardentstudio"],"audiences":{"magnus":{"permissions":["magnus:view","magnus:operate","magnus:admin"],"lifetimeSeconds":120}}}`.
+     Studio exchanges a signed-in person's token with it; the Oathweave release after 2.9.3
+     grants the exchange to this client from the entry alone.
 
    Leave `config/oathweave/suite-bootstrap.json` alone: Oathweave reads it only when it seeds an
    empty store.

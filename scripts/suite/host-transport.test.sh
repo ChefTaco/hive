@@ -95,6 +95,23 @@ for case in '2.12.0 true' '2.13.1 true' '3.0.0 true' '2.11.0 absent' '2.12.0-rc.
   [[ $(HIVE_MANIFEST=$temporary/release.json hive_host control "$request_script" | jq -r .issuers) == "$expected" ]] || fail "Emberpath $version did not send emberpathNativeIssuers=$expected"
 done
 [[ $(env -u HIVE_MANIFEST bash -c 'source "$0"; HIVE_ROOT=$1 HIVE_CONFIG=$2 HIVE_VERSION=0.1.0 HIVE_ID=example-suite; hive_host control "$3"' "$ROOT/scripts/suite/controller.sh" "$temporary" "$HIVE_CONFIG" "$request_script" | jq -r .issuers) == absent ]] || fail 'A run without a release sent emberpathNativeIssuers'
+# Hosts learn whether Ardent Project Studio may exchange a person's token for one addressed to
+# Magnus: only with Studio and Oathweave in the installation, and beside a suite Magnus of 4.5.0 or
+# later (the first that confines an exchanged token to its Ardent bridge) or a Magnus the suite
+# does not run. Otherwise the request has no such field.
+cp "$HIVE_CONFIG" "$temporary/config.exchange"
+request_script=$'IFS= read -r packet\njq -c \'{exchange:(.studioTokenExchange // "absent")}\' <<< "$packet"\n'
+for case in '4.5.0 suite true' '4.5.1 suite true' '5.0.0 suite true' '4.4.1 suite absent' '4.5.0-rc.1 suite absent' 'none suite absent' '4.4.1 external true' 'none external true' '4.5.0 no-studio absent' '4.5.0 no-oathweave absent'; do
+  read -r version shape expected <<< "$case"
+  jq -n --arg version "$version" 'if $version=="none" then {components:{magnus:{}}} else {components:{magnus:{version:$version}}} end' > "$temporary/release.json"
+  jq --arg shape "$shape" '.components.oathweave={host:"control"} | .components.ardentstudio={host:"control"} | .components.magnus={host:"control"} |
+    if $shape=="external" then del(.components.magnus) | .external={magnus:{url:"https://magnus.example.com:4000"}}
+    elif $shape=="no-studio" then del(.components.ardentstudio) elif $shape=="no-oathweave" then del(.components.oathweave) else . end' "$temporary/config.exchange" > "$HIVE_CONFIG"
+  [[ $(HIVE_MANIFEST=$temporary/release.json hive_host control "$request_script" | jq -r .exchange) == "$expected" ]] || fail "Magnus $version ($shape) did not send studioTokenExchange=$expected"
+done
+jq '.components.oathweave={host:"control"} | .components.ardentstudio={host:"control"} | .components.magnus={host:"control"}' "$temporary/config.exchange" > "$HIVE_CONFIG"
+[[ $(env -u HIVE_MANIFEST bash -c 'source "$0"; HIVE_ROOT=$1 HIVE_CONFIG=$2 HIVE_VERSION=0.1.0 HIVE_ID=example-suite; hive_host control "$3"' "$ROOT/scripts/suite/controller.sh" "$temporary" "$HIVE_CONFIG" "$request_script" | jq -r .exchange) == absent ]] || fail 'A run without a release sent studioTokenExchange beside a suite Magnus'
+cp "$temporary/config.exchange" "$HIVE_CONFIG"
 # Hosts learn the settings the release's Magnus removed (its upgrade contract), names only;
 # otherwise the request has no such field.
 request_script=$'IFS= read -r packet\njq -c \'{removed:(.magnusRemovedEnvironment // "absent")}\' <<< "$packet"\n'

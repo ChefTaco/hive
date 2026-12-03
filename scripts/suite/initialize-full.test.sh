@@ -216,6 +216,11 @@ value "$studio/oathweave.env" IAM_MACHINE_CLIENT_POLICIES | jq -e --argjson scop
   "ardentstudio-hivemem":{audience:"hivemem",permissions:["hivemem:workspaces:write","hivemem:memories:write"],lifetimeSeconds:300,rotationOwner:"hive-suite"},
   "magnus-hivemem":{audience:"hivemem",permissions:($scopes|map("hivemem:"+.)),lifetimeSeconds:300,rotationOwner:"hive-suite"}}' >/dev/null || fail 'Studio and Magnus machine client policies are not the reviewed grants'
 value "$studio/oathweave.env" IAM_MACHINE_CLIENT_SECRETS | jq -e --arg magnus "$magnus_secret" --arg memory "$memory_secret" --arg fleet "$studio_fleet_secret" '.=={"ardentstudio-magnus":$magnus,"ardentstudio-hivemem":$memory,"magnus-hivemem":$fleet}' >/dev/null || fail 'Oathweave lacks the Studio and Magnus client secrets'
+# Studio's token-exchange policy is written only beside a Magnus that accepts an exchanged token on
+# its Ardent bridge alone (4.5.0 or later, below) or an external one. This release pins an earlier
+# Magnus, which would take such a token for the person's own sign-in.
+! grep -q '^IAM_TOKEN_EXCHANGE_POLICIES=' "$studio/oathweave.env" || fail 'Studio got a token-exchange policy beside a Magnus that does not confine exchanged tokens'
+! grep -q '^IAM_TOKEN_EXCHANGE_POLICIES=' "$install/oathweave.env" || fail 'An installation without Studio got a token-exchange policy'
 rg -q -F -x -- "MAGNUS_ARDENT_HIVEMEM_CLIENT_SECRET=$studio_fleet_secret" "$studio/magnus.env" || fail 'Magnus lacks its HiveMem client secret beside Studio'
 rg -q -F -x 'MAGNUS_ARDENT_HIVESKILLS_URL=https://hiveskills:4030' "$studio/magnus.env" || fail 'Magnus lacks the HiveSkills registry beside Studio'
 [[ $(value "$studio/oathweave.env" JWT_ISSUER) == oathweave-synthetic-studio ]] || fail 'Unexpected native issuer'
@@ -284,6 +289,10 @@ if rg -q 'MAGNUS_GATEWAY' "$external/ingress.env"; then fail 'The ingress was gi
 # Studio uses it, with its own Magnus client on the browser issuer, and its HiveMem link only.
 rg -q -F -x "ARDENT_STUDIO_MAGNUS_URL=$external_url" "$external/ardentstudio.env" || fail 'Studio does not use the external Magnus'
 rg -q -F -x 'ARDENT_STUDIO_MAGNUS_CLIENT_ID=ardentstudio-magnus' "$external/ardentstudio.env" && rg -q -F -x 'NODE_EXTRA_CA_CERTS=/config/authority.pem' "$external/ardentstudio.env" || fail 'Studio lacks its Magnus client or trust'
+# Beside an external Magnus, which the operator upgrades first, Studio may exchange a signed-in
+# person's token: its Magnus client, people's Studio tokens, the Magnus audience, and the three
+# role permissions (no terminal).
+value "$external/oathweave.env" IAM_TOKEN_EXCHANGE_POLICIES | jq -e '.=={"ardentstudio-magnus":{subjectAudiences:["ardentstudio"],audiences:{magnus:{permissions:["magnus:view","magnus:operate","magnus:admin"],lifetimeSeconds:120}}}}' >/dev/null || fail 'The Studio token-exchange policy beside an external Magnus is not the reviewed grant'
 value "$external/oathweave.env" IAM_MACHINE_CLIENT_POLICIES | jq -e '.=={
   "ardentstudio-magnus":{audience:"magnus",permissions:["magnus:ardent"],lifetimeSeconds:300,rotationOwner:"hive-suite",issuer:"browser"},
   "ardentstudio-hivemem":{audience:"hivemem",permissions:["hivemem:workspaces:write","hivemem:memories:write"],lifetimeSeconds:300,rotationOwner:"hive-suite"}}' >/dev/null || fail 'The machine clients beside an external Magnus are not the reviewed Studio grants'
@@ -414,6 +423,14 @@ grep -qx ':4000 {' "$fragment" && grep -qx $'\ttls /config/console.crt /config/c
 grep -q '^(magnus_agent_listener) {' "$temporary/agents/config/ingress/Caddyfile" || fail 'The installed Caddyfile lacks the agent route set'
 [[ ! -e "$temporary/install/config/ingress/native-listeners-magnus-agents.caddy" ]] || fail 'An agent port was published without being asked for'
 cmp -s "$temporary/agents/config/ingress/Caddyfile" "$ROOT/deployment/Caddyfile" || fail 'A release pinning Magnus before 3.0.0 did not install deployment/Caddyfile as it is'
+# A release pinning Magnus 4.5.0, the first that takes the acting person from an exchanged token on
+# its Ardent bridge and accepts such a token nowhere else: Studio gets its token-exchange policy.
+jq '.components.magnus.version="4.5.0"' "$temporary/release.json" > "$temporary/release-exchange.json"
+openssl pkeyutl -sign -inkey "$temporary/publisher.key" -rawin -in "$temporary/release-exchange.json" -out "$temporary/release-exchange.json.sig"
+studio_config exchange
+"$ROOT/hive.sh" init --config "$temporary/exchange.json" --manifest "$temporary/release-exchange.json" --trust-key "$temporary/publisher.pub" --non-interactive --yes > "$temporary/exchange.log" 2>&1 || { cat "$temporary/exchange.log" >&2; fail 'A fresh install with Studio pinning Magnus 4.5.0 failed'; }
+value "$temporary/exchange/config/oathweave.env" IAM_TOKEN_EXCHANGE_POLICIES | jq -e '.=={"ardentstudio-magnus":{subjectAudiences:["ardentstudio"],audiences:{magnus:{permissions:["magnus:view","magnus:operate","magnus:admin"],lifetimeSeconds:120}}}}' >/dev/null || fail 'Studio beside Magnus 4.5.0 did not get the reviewed token-exchange policy'
+value "$temporary/exchange/config/oathweave.env" IAM_MACHINE_CLIENT_SECRETS | jq -e 'has("ardentstudio-magnus")' >/dev/null || fail 'The Studio Magnus client is not one Oathweave manages'
 # A release pinning Magnus 3.0.0: node keys only. No fleet-wide node secret is generated for the
 # fresh Magnus, and the agent port no longer relays x-node-token; the rest is unchanged.
 jq '.components.magnus.version="3.0.0"' "$temporary/release.json" > "$temporary/release-magnus3.json"

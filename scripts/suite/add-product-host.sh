@@ -350,6 +350,16 @@ if [[ -n "$machine_product" ]]; then
   oathweave_update=$(jq -c --argjson policies "$machine_policies" --argjson secrets "$machine_secrets" --argjson clients "$clients" --argjson wanted "$wanted_secrets" \
     '.+{IAM_MACHINE_CLIENT_POLICIES:($policies+($clients|map_values(.policy))|tojson),IAM_MACHINE_CLIENT_SECRETS:($secrets+$wanted|tojson)}' <<< "$oathweave_update")
 fi
+# Oathweave token-exchange policies: whom the product may act for (hive_full_exchange_policies).
+# Entries of other clients, which an operator or another product wrote, stay as they are.
+exchange=$(hive_full_exchange_policies "$product")
+if [[ "$exchange" != '{}' ]]; then
+  exchange_policies=$(json_entry "$oathweave_environment" IAM_TOKEN_EXCHANGE_POLICIES '{}' object)
+  while IFS= read -r id; do
+    jq -e --arg id "$id" --argjson wanted "$exchange" '.[$id]==null or .[$id]==$wanted[$id]' <<< "$exchange_policies" >/dev/null || die "Oathweave already has another token-exchange policy for $id"
+  done < <(jq -r 'keys[]' <<< "$exchange")
+  oathweave_update=$(jq -c --argjson policies "$exchange_policies" --argjson wanted "$exchange" '.+{IAM_TOKEN_EXCHANGE_POLICIES:($policies+$wanted|tojson)}' <<< "$oathweave_update")
+fi
 [[ "$oathweave_update" == '{}' ]] || update "$oathweave_environment" "$oathweave_update"
 # HiveMem's service link for Studio, and for Magnus's own identity.
 if [[ "$product" == ardentstudio || ( "$product" == magnus && "$magnus_memory" == true ) ]]; then
