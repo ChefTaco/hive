@@ -34,24 +34,65 @@ delete transaction or runtime receipts to force another attempt. See also
 
 ## Unreleased: installer verification and ingress hardening
 
-- **Ardent Project Studio acts for people through Oathweave token exchange.** Fresh setup and
-  `add ardentstudio` now write `IAM_TOKEN_EXCHANGE_POLICIES` in `config/oathweave.env` with one
-  entry, for Studio's Magnus client (earlier releases never wrote that setting):
+- **Ardent Project Studio acts for people through Oathweave token exchange.** Studio releases
+  after 0.12.0 no longer tell Magnus who a person is: they exchange the person's own token at
+  Oathweave for one addressed to Magnus. For that, Oathweave needs one entry in
+  `IAM_TOKEN_EXCHANGE_POLICIES` (`config/oathweave.env`), under Studio's Magnus client:
 
   ```json
   {"ardentstudio-magnus":{"subjectAudiences":["ardentstudio"],"audiences":{"magnus":{"permissions":["magnus:view","magnus:operate","magnus:admin"],"lifetimeSeconds":120}}}}
   ```
 
-  An upgrade does not rewrite `config/oathweave.env`. On an existing installation with Studio, add
-  that entry yourself once every product below is on its new release, keeping any entries you
-  already have in the same JSON object, then restart Oathweave. Order matters when Magnus is
-  external: upgrade Magnus first, to the release that accepts an exchanged token on its Ardent
-  bridge only. An earlier Magnus would take such a token for the person's own sign-in on every
-  route. Until the entry is in place, and the client `ardentstudio-magnus` holds Oathweave's
-  token-exchange grant, a Studio release that exchanges tokens answers
+  Nothing is for you to do on an installation whose Magnus the suite runs. Fresh setup and
+  `add ardentstudio` write the entry, and `upgrade` merges it into an installation that already
+  runs Studio, after the pre-change backup and before any service starts (it prints
+  `Studio token exchange: … now has the ardentstudio-magnus entry`). Entries you wrote for other
+  clients stay as they are, an entry under `ardentstudio-magnus` that differs from the one above
+  is kept and reported, and a repeat changes nothing. The entry is all Oathweave needs: from the
+  Oathweave release after 2.9.3, each start gives a client it manages through
+  `IAM_MACHINE_CLIENT_SECRETS`, as this one is, the token-exchange grant while its entry exists
+  and withdraws it when the entry is gone. Oathweave 2.9.3 and earlier ignore the entry for such
+  a client, so beside one a Studio release that exchanges tokens answers
   `409 TOKEN_EXCHANGE_NOT_CONFIGURED` for agent changes, previews, development notes, studies and
-  New Agent; projects, team turns, reviews and reads keep working. The compatibility check of an
-  upgrade or rollback now also refuses an `IAM_TOKEN_EXCHANGE_POLICIES` that is not a JSON object.
+  New Agent; projects, team turns, reviews and reads keep working.
+
+  The suite writes the entry only beside a Magnus that accepts an exchanged token on its Ardent
+  bridge alone, because an earlier Magnus would take such a token for the person's own sign-in on
+  every route: a release that pins Magnus 4.5.0 or later, or an installation whose Magnus is
+  external. A release that pins an earlier Magnus writes and merges nothing.
+
+  **An external Magnus is upgraded first.** With `external.magnus` in `installation.json`, the
+  suite cannot see which Magnus runs. Upgrade that Magnus to 4.5.0 or later on its own host
+  before you upgrade the suite (or add Studio); the suite upgrade then merges the entry, and
+  Oathweave grants the exchange at its next start. If you cannot upgrade Magnus first, keep the
+  suite on its current release.
+
+  To check after the upgrade:
+
+  ```bash
+  sudo grep -c '^IAM_TOKEN_EXCHANGE_POLICIES=.*"ardentstudio-magnus"' DIRECTORY/config/oathweave.env
+  ```
+
+  prints `1`. To add the entry by hand instead (an entry of your own under that client that you
+  want replaced, or a Studio client the suite did not declare): merge the JSON above into the
+  object of `IAM_TOKEN_EXCHANGE_POLICIES` in `config/oathweave.env`, keeping its other keys, on one
+  line in single quotes, and restart Oathweave
+  (`sudo docker compose -f DIRECTORY/compose.json up -d --no-deps --force-recreate oathweave`).
+  The compatibility check of an upgrade or rollback refuses an `IAM_TOKEN_EXCHANGE_POLICIES` that
+  is not a JSON object, before anything stops.
+
+  **Rolling back across this change.** A restore of the pre-upgrade backup brings the old
+  `oathweave.env` and Oathweave's database back. A code-only `rollback` keeps the entry, and that
+  matters when the target release pins Oathweave 2.9.3 or earlier: the newer Oathweave has stored
+  the token-exchange grant on the client `ardentstudio-magnus`, and those earlier releases refuse
+  to start while a client they manage holds any grant besides `client_credentials`. Before such a
+  rollback, on the release you are leaving, remove the `ardentstudio-magnus` entry from
+  `IAM_TOKEN_EXCHANGE_POLICIES` (the whole line when it was the only entry; likewise any entry of
+  your own under a client listed in `IAM_MACHINE_CLIENT_SECRETS`), restart Oathweave with the
+  command above and wait for `token exchange withdrawn` in its start log. Then roll back. As after
+  any change of a pinned environment file, a rollback can stop at staging with "Deployment input
+  artifacts changed for this plan": set a new `configurationRevision` in `installation.json`
+  first.
 
 - **`--release latest` has a floor.** A launcher checkout that already holds a signed manifest
   newer than the release the index reports as latest refuses `--release latest` and prints both

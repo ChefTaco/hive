@@ -8,17 +8,22 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Security
 
-- Fresh setup and `add ardentstudio` write an Oathweave token-exchange policy for Ardent Project
-  Studio's Magnus client (`IAM_TOKEN_EXCHANGE_POLICIES` in `config/oathweave.env`): the client
-  `ardentstudio-magnus` may exchange a signed-in person's Studio token (audience `ardentstudio`)
-  for a 120-second token for the audience `magnus` that carries at most `magnus:view`,
-  `magnus:operate` and `magnus:admin`. Studio releases that act for people with their own exchanged
-  token, and Magnus releases that accept only such a token on the Ardent bridge, need it; earlier
-  ones ignore it. `remove ardentstudio` takes the entry out again. Policies of other clients in
-  the same setting are kept, and an upgrade or rollback now checks before anything stops that the
-  setting is a JSON object. The policy takes effect only for a client that also holds Oathweave's
-  token-exchange grant; see the upgrade notes for existing installations and for the order with
-  an external Magnus.
+- Ardent Project Studio gets an Oathweave token-exchange policy (`IAM_TOKEN_EXCHANGE_POLICIES` in
+  `config/oathweave.env`): its Magnus client `ardentstudio-magnus` may exchange a signed-in
+  person's Studio token (audience `ardentstudio`) for a 120-second token for the audience `magnus`
+  that carries at most `magnus:view`, `magnus:operate` and `magnus:admin`. Studio releases that act
+  for people with their own exchanged token need it, and Magnus then decides by the person's own
+  link and role instead of a header Studio wrote. Fresh setup and `add ardentstudio` write the
+  entry, an `upgrade` merges it into an installation that already runs Studio (after the
+  pre-change backup, staged and pinned like the other setting changes of an upgrade), and
+  `remove ardentstudio` takes it out. Policies of other clients in the same setting are kept, an
+  entry under Studio's client that differs from this one is kept as written, and an upgrade or
+  rollback now checks before anything stops that the setting is a JSON object. The entry is all
+  Oathweave needs from the release after 2.9.3 on, which gives a client it manages through
+  `IAM_MACHINE_CLIENT_SECRETS` the token-exchange grant while its entry exists; 2.9.3 and earlier
+  ignore it. The suite writes the entry only beside a Magnus that accepts an exchanged token on
+  its Ardent bridge alone: a suite Magnus of 4.5.0 or later, or an external Magnus, which you
+  upgrade first. See the upgrade notes for that order and for rolling back.
 
 - `--release latest` no longer goes back to an older release. The launcher compares the release
   the index names with the newest signed release manifest in its own checkout and refuses an older
