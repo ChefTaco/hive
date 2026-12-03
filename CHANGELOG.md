@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
+## [3.22.2] - 2026-12-03
+
+- Oathweave 2.9.3 (security): replies of `GET /users/:id`, `POST /users` and `PATCH /users/:id` returned the stored user row with only the password hash removed, so a caller with `iam:users:read` received the account's TOTP secret, its backup-code hashes, its sign-in address allowlist and its last sign-in address. Those columns are no longer returned to anyone. No other product changes.
+
 ## [3.22.1] - 2026-12-02
 
 - HiveXUI 0.21.1 adds an administrator-only Danger Operations section on the Nodes list and node details. Confirm the hostname to unenroll a node.

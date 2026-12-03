@@ -32,6 +32,20 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Suite 3.22.2: Oathweave 2.9.3
+
+Upgrading from 3.22.0 or 3.22.1 requires no data migration or environment change: only the
+Oathweave image changes. Upgrading from 3.21.3 with Studio installed crosses the
+[Studio schema 17 boundary](#suite-3220-reviewed-agent-workflows-and-studio-schema-17) and requires
+`--allow-migrations`. Retain the pre-upgrade backup when crossing that boundary. Coming from 3.22.0
+or earlier, run `./hive.sh post-upgrade` from the new checkout to install the Magnus 4.4.1 host
+agent.
+
+Oathweave 2.9.3 stops returning the TOTP secret and three other private columns from its user
+routes (see the [changelog](CHANGELOG.md)). After the upgrade, have every account that signs in with
+an authenticator app set it up again (turn two-step sign-in off and on for that account): a secret
+that was read before the upgrade still produces valid codes until it is replaced.
+
 ## Suite 3.22.1: node unenrollment
 
 Upgrading from 3.22.0 requires no data migration or environment change. Upgrading from 3.21.3 with
