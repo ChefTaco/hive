@@ -66,6 +66,18 @@ hive_magnus_exchange_bridge() {
   [[ -n "${HIVE_MANIFEST:-}" && -f "$HIVE_MANIFEST" ]] || return 1
   jq -e '(.components.magnus.version // "") as $v | ($v|type=="string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (($v|split(".")|map(tonumber)) >= [4,5,0])' "$HIVE_MANIFEST" >/dev/null 2>&1
 }
+# True when the release pins Magnus 4.5.0 or later: the first in which only an administrator may
+# reach into the node Magnus itself runs on (commands, files, schedules and the like on the control
+# host). A native Magnus recognises its own host; in a container it cannot, and reads the node's
+# name from MAGNUS_CONTROL_HOST_NODES. The suite knows that name where Magnus runs on the console
+# host: hive.sh magnus-agent install registers the agent there under the console's host name. Hosts
+# receive it as magnusControlHostNodes (host-request.jq); a Magnus on another host, an earlier
+# Magnus and a Magnus the suite does not run get no such field.
+hive_magnus_control_host() {
+  [[ -n "${HIVE_MANIFEST:-}" && -f "$HIVE_MANIFEST" ]] || return 1
+  jq -e '(.components.magnus.version // "") as $v | ($v|type=="string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (($v|split(".")|map(tonumber)) >= [4,5,0])' "$HIVE_MANIFEST" >/dev/null 2>&1
+}
+
 # True when the release pins Oathweave 2.10.0 or later: the first with the key store, whose CLI
 # signs with a key the installation alone holds (keys sign). Backup exports are signed, and
 # imports, rehearsals and restores check signatures, only beside such an Oathweave; a release
@@ -980,6 +992,7 @@ hive_host() {
     --argjson securityInventory "${HIVE_SECURITY_INVENTORY_INPUT:-null}" \
     --argjson embermendJobsRecover "$(if hive_embermend_jobs_recover; then printf true; else printf false; fi)" \
     --argjson magnusExchangeBridge "$(if hive_magnus_exchange_bridge; then printf true; else printf false; fi)" \
+    --argjson magnusControlHost "$(if hive_magnus_control_host; then printf true; else printf false; fi)" \
     --argjson backupSigning "$(if hive_oathweave_key_store; then printf true; else printf false; fi)" \
     --argjson magnusTrust "${HIVE_MAGNUS_TRUST_INPUT:-null}" \
     --argjson cindertrace "${HIVE_CINDERTRACE_INPUT:-null}" \

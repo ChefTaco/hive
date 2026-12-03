@@ -170,6 +170,7 @@ hive_memory_identity_relink() {
   hive_magnus_removed_environment_files "$@"
   hive_embermend_grant_stage "$1" "$(jq -r '.embermendJobsRecover==true' <<< "$input")"
   hive_studio_exchange_stage "$1"
+  hive_magnus_control_host_stage "$1"
   (( ${#hive_identity_staged[@]} == 0 )) || hive_identity_commit "$1" "$journal"
   # Reported once the change is in place and pinned, not when it is staged.
   if (( ${#hive_magnus_removed_notes[@]} )); then printf '%s\n' "${hive_magnus_removed_notes[@]}" >&2; fi
@@ -223,7 +224,8 @@ hive_env_preflight_keys() {
     "embermend-worker":{EMBERMEND_IDENTITY_GRANTS:"array",OATHWEAVE_NATIVE_ISSUERS:"string"},
     hiveskills:{OATHWEAVE_NATIVE_ISSUERS:"string"},
     ardentstudio:{OATHWEAVE_NATIVE_ISSUERS:"string"},
-    oathweave:{JWT_ISSUER:"string",IAM_BROWSER_ISSUER:"string",IAM_BROWSER_CLIENT_POLICIES:"object",IAM_MACHINE_CLIENT_POLICIES:"object",IAM_MACHINE_CLIENT_SECRETS:"object",IAM_TOKEN_EXCHANGE_POLICIES:"object"}
+    oathweave:{JWT_ISSUER:"string",IAM_BROWSER_ISSUER:"string",IAM_BROWSER_CLIENT_POLICIES:"object",IAM_MACHINE_CLIENT_POLICIES:"object",IAM_MACHINE_CLIENT_SECRETS:"object",IAM_TOKEN_EXCHANGE_POLICIES:"object"},
+    magnus:{MAGNUS_CONTROL_HOST_NODES:"string"}
   }|to_entries[]|.key as $component|.value|to_entries[]|[$component,.key,.value]|@tsv'
 }
 hive_env_preflight() { # CANDIDATE
@@ -384,6 +386,39 @@ hive_studio_exchange_stage() { # DEFINITION
     hive_identity_env_stage "$file" IAM_TOKEN_EXCHANGE_POLICIES "$(jq -c --argjson wanted "$wanted" '. + $wanted' <<< "$current")"
     printf 'Studio token exchange: %s now has the %s entry of IAM_TOKEN_EXCHANGE_POLICIES\n' "$file" "$client" >&2
   done < <(jq -r '.services.oathweave.env_file[]? | if type=="string" then . else .path end' "$definition")
+}
+# From Magnus 4.5.0 only an administrator may reach into the node Magnus itself runs on. A native
+# Magnus recognises its own host; in a container it cannot, and reads the node's id, name or host
+# name from MAGNUS_CONTROL_HOST_NODES (comma-separated, compared without regard to case; a name
+# no node has is ignored). Fresh setup writes the setting (initialize-full-host.sh); an upgrade
+# gives an installation whose Magnus the suite already runs the same one, on the Magnus host, after
+# the pre-change backup and with the memory identity change above (staged, journaled and pinned the
+# same way). Only where the controller knows the name (magnusControlHostNodes: Magnus runs on the
+# console host, whose agent registers under the console's host name), and only while the setting
+# is absent: a value already there, also an empty one, was chosen by the operator and is kept, with
+# a note when it does not name that node. A repeat changes nothing. A rollback leaves the setting:
+# an earlier Magnus does not read it.
+hive_magnus_control_host_stage() { # DEFINITION
+  local definition=$1 file source wanted current last=''
+  jq -e '.placements.magnus!=null and (.magnusControlHostNodes|type=="array" and length>0)' <<< "$input" >/dev/null 2>&1 || return 0
+  wanted=$(jq -r '.magnusControlHostNodes|join(",")' <<< "$input")
+  [[ "$wanted" =~ ^[a-z0-9.-]+(,[a-z0-9.-]+)*$ ]] || die 'A control host node name is invalid'
+  while IFS= read -r file; do
+    [[ -n "$file" && -f "$file" && ! -L "$file" ]] || continue
+    source=${hive_identity_staged[$file]:-$file}
+    if hive_env_has "$source" MAGNUS_CONTROL_HOST_NODES; then
+      current=$(hive_identity_env_get "$source" MAGNUS_CONTROL_HOST_NODES) || exit 1
+      [[ ",${current,,}," == *",$wanted,"* ]] ||
+        printf 'Magnus control host: MAGNUS_CONTROL_HOST_NODES in %s was kept; it does not name %s, the node Hive registers for this host\n' "$file" "$wanted" >&2
+      return 0
+    fi
+    last=$file
+  done < <(jq -r '.services.magnus.env_file[]? | if type=="string" then . else .path end' "$definition")
+  [[ -n "$last" ]] || return 0
+  assert_deployment_inputs "$definition"
+  hive_env_check_file "$last" || die "$last cannot be rewritten safely; nothing was changed"
+  hive_identity_env_stage "$last" MAGNUS_CONTROL_HOST_NODES "$wanted"
+  printf 'Magnus control host: %s now names %s in MAGNUS_CONTROL_HOST_NODES; only an administrator may reach into that node\n' "$last" "$wanted" >&2
 }
 # Before a rollback activates: the grants the target Embermend reads, staged, journaled, moved and
 # pinned as an upgrade's identity change is (a rerun finishes exactly this change).

@@ -51,6 +51,10 @@ release's bytes only from the controller source of that release's tag.
    pinning that version or newer, so the upgrade requires `--allow-migrations` and the
    controller rehearses and runs the migration. Emberpath 2.2.0 and HiveSkills 1.5.0 are the
    first such versions.
+   Oathweave has no format number of its own: its format is the list of migrations it has applied,
+   and every Oathweave refuses a database with a migration it does not know. So each Oathweave
+   release that adds a migration needs the next `oathweave-managed-format-N` entry (2.5.0 and
+   2.10.0 so far), or an upgrade into it leaves Oathweave stopped with the migration pending.
    A product with a signed `initialization` (Magnus, Cindertrace, Embermend) needs no entry for a
    new database migration: the upgrade runs its exact verifier on the restored copy and, when
    that finds the migration pending, requires `--allow-migrations` and runs the product's
@@ -65,6 +69,12 @@ release's bytes only from the controller source of that release's tag.
    Magnus 4.0.0 is the first (from 3.7.0). Say so in the release's `deployment/upgrade-matrix.json`
    row too: its `from` names the releases that pin a Magnus it upgrades from and are not withdrawn
    (for Magnus 4.0.0, 3.17.1).
+   Product versions that work only together are refused apart by the manifest builder
+   (`scripts/release/build-suite-manifest.mjs`, beside the Embermend and Magnus bridge check): an
+   Emberpath after 2.13.2 or an Ardent Project Studio after 0.12.0 needs Oathweave 2.10.0 or
+   newer; that Studio also needs Magnus 4.5.0 or newer, and Magnus 4.5.0 or newer needs that
+   Studio; and a controller whose ingress allows the captured-skill review routes needs Magnus
+   4.5.0 or newer. Add a line there when a product release states such a requirement.
    Optional products (`OPTIONAL_PRODUCTS` in `scripts/suite/release-contracts.mjs`) are offered
    only when the inputs name their image and no profile selects them. Ardent Project Studio is
    one: after its first image is published, add

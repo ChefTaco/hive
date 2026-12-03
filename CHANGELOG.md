@@ -6,6 +6,28 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- Releases that pin Oathweave 2.10.0 or later declare the storage format
+  `oathweave-managed-format-3` (from `oathweave-managed-format-2`): that Oathweave adds its key
+  store migration, refuses to start while it is pending, and Oathweave 2.9.3 and older refuse a
+  database that has it. An upgrade into such a release therefore needs `--allow-migrations`,
+  rehearses Oathweave's `migrate` on the restored backup and runs it once on the stopped store; a
+  code-only rollback across it is refused. Releases pinning an older Oathweave are unchanged.
+- With a release that pins Magnus 4.5.0 or later, the controller tells a Magnus on the console
+  host which node is its own host (`MAGNUS_CONTROL_HOST_NODES` in `config/magnus.env`, the
+  console's host name, under which `magnus-agent install` registers that host's agent). That
+  Magnus lets only an administrator reach into its own host's node and, in a container, cannot
+  recognise the host itself. Fresh setup writes the setting; an upgrade adds it where it is
+  absent and keeps a value that is already there. See
+  [The node Magnus itself runs on](deployment/FULL.md#the-node-magnus-itself-runs-on).
+- The manifest builder refuses product pins that work only together when they are apart:
+  Emberpath after 2.13.2 and Ardent Project Studio after 0.12.0 need Oathweave 2.10.0 or newer,
+  that Studio and Magnus 4.5.0 or newer need each other, and a controller whose ingress allows
+  the captured-skill review routes needs Magnus 4.5.0 or newer.
+- Hive Registry 1.7.0 (image `hive-registry` 2.0.17, from 1.6.1 and 2.0.16) carries the change
+  listed under Security below: the setup checklist only for an authenticated caller.
+
 ### Security
 
 - Ardent Project Studio gets an Oathweave token-exchange policy (`IAM_TOKEN_EXCHANGE_POLICIES` in

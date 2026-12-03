@@ -71,6 +71,12 @@
 + (if .components.ardentstudio!=null and .components.oathweave!=null and
     (.components.magnus==null or $magnusExchangeBridge==true)
    then {studioTokenExchange:true} else {} end)
+# The node a suite Magnus itself runs on (hive_magnus_control_host): the console's host name,
+# under which hive.sh magnus-agent install registers the agent of the console host.
++ (((.origin // "")|sub("^https://";"")|split(":")[0] // ""|ascii_downcase) as $name |
+   if $magnusControlHost==true and .components.magnus!=null and .console.host!=null and
+     .components.magnus.host==.console.host and ($name|test("^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$"))
+   then {magnusControlHostNodes:[$name]} else {} end)
 # Backup exports are signed with a key in Oathweave's key store (hive_oathweave_key_store): only
 # beside an Oathweave that has one, on an installation that places Oathweave.
 + (if $backupSigning==true and .components.oathweave!=null then {backupSigning:true} else {} end)

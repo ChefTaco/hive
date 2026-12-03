@@ -431,6 +431,12 @@ studio_config exchange
 "$ROOT/hive.sh" init --config "$temporary/exchange.json" --manifest "$temporary/release-exchange.json" --trust-key "$temporary/publisher.pub" --non-interactive --yes > "$temporary/exchange.log" 2>&1 || { cat "$temporary/exchange.log" >&2; fail 'A fresh install with Studio pinning Magnus 4.5.0 failed'; }
 value "$temporary/exchange/config/oathweave.env" IAM_TOKEN_EXCHANGE_POLICIES | jq -e '.=={"ardentstudio-magnus":{subjectAudiences:["ardentstudio"],audiences:{magnus:{permissions:["magnus:view","magnus:operate","magnus:admin"],lifetimeSeconds:120}}}}' >/dev/null || fail 'Studio beside Magnus 4.5.0 did not get the reviewed token-exchange policy'
 value "$temporary/exchange/config/oathweave.env" IAM_MACHINE_CLIENT_SECRETS | jq -e 'has("ardentstudio-magnus")' >/dev/null || fail 'The Studio Magnus client is not one Oathweave manages'
+# From the same Magnus only an administrator may reach into the node Magnus itself runs on. In a
+# container it cannot recognise its host, so fresh setup names the node the console host's agent
+# registers as: the console's host name. An earlier Magnus gets no such setting.
+grep -qx 'MAGNUS_CONTROL_HOST_NODES=localhost' "$temporary/exchange/config/magnus.env" || fail 'A fresh Magnus 4.5.0 on the console host does not know its own node'
+! grep -q '^MAGNUS_CONTROL_HOST_NODES=' "$temporary/install/config/magnus.env" || fail 'A Magnus before 4.5.0 got the control host setting'
+! grep -rq 'MAGNUS_ARDENT_ACTING_SUBJECT_HEADER\|IAM_LEGACY_ROUTER_OPERATOR_HEADER' "$temporary/exchange/config" "$temporary/install/config" || fail 'Fresh setup wrote a deprecated compatibility setting'
 # A release pinning Magnus 3.0.0: node keys only. No fleet-wide node secret is generated for the
 # fresh Magnus, and the agent port no longer relays x-node-token; the rest is unchanged.
 jq '.components.magnus.version="3.0.0"' "$temporary/release.json" > "$temporary/release-magnus3.json"

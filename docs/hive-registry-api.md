@@ -31,8 +31,8 @@ already publishes: product names, same-origin paths and public links.
 | Console section, required flag, dependencies, `installed`, capabilities | Kind, source, status, install and update times, release |
 | Console path, browser prefix, native API URLs on the console origin, documentation, capabilities | Inventory host, internal endpoints, [service capabilities](#service-capabilities) |
 
-The setup checklist says what is unfinished on an installation, so the public view never carries
-it. A signed-in administrator reads it too: `GET /v1/installation` with an Oathweave token for
+The setup checklist says what is unfinished on an installation, so from Registry 1.7.0 the public
+view never carries it. A signed-in administrator reads it too: `GET /v1/installation` with an Oathweave token for
 the `hive-registry` audience that carries `registry:inventory` (the token HiveXUI's
 `hivexui-registry` client holds, as for the [inventory](#inventory)) returns the public fields
 and the checklist, and nothing else of the private view.

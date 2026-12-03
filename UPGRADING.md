@@ -34,6 +34,30 @@ delete transaction or runtime receipts to force another attempt. See also
 
 ## Unreleased: installer verification and ingress hardening
 
+- **Oathweave 2.10.0 migrates its database: `--allow-migrations`, and no code-only rollback.** A
+  release that pins Oathweave 2.10.0 or later moves Oathweave's store from
+  `oathweave-managed-format-2` to `oathweave-managed-format-3` (the key store: two new tables and
+  one new permission on three system roles). The upgrade needs `--allow-migrations`; without it
+  the compatibility step stops before anything changes ("Storage transition needs
+  --allow-migrations"). Oathweave 2.9.3 and older refuse the migrated database, so a rollback to
+  an earlier release is the rehearsed restore of the pre-upgrade backup: keep that backup. An
+  installation still on `oathweave-v1` (a release before 3.15.0) upgrades through a release from
+  3.15.0 to 3.22.2 first.
+- **Magnus 4.5.0 and Embermend after 0.7.2 each add one database migration.** They need no
+  storage transition of their own: the upgrade runs each product's exact verifier on the restored
+  copy, finds the migration pending and, with `--allow-migrations`, runs the product's `migrate`.
+  The earlier Magnus and Embermend would start on the migrated databases, but their own verifiers
+  refuse them, so a later change of the rolled-back installation would be held: roll back by
+  restoring the pre-upgrade backup, as for Oathweave.
+- **Operators lose reach into the Magnus host's own node (Magnus 4.5.0).** On an installation whose
+  Magnus the suite runs on the console host, the upgrade adds
+  `MAGNUS_CONTROL_HOST_NODES=CONSOLE_HOST_NAME` to `config/magnus.env`, unless the setting is
+  already there. From then on commands, file access, schedules and the like on that node need a
+  Magnus administrator; an operator, a viewer and a service credential below administrator get
+  `403 CONTROL_HOST_ADMIN_ONLY`. Check afterwards that the name is the one Magnus shows for that
+  node; with a Magnus on another host, or a node registered under another name, set the node's id
+  yourself. See [The node Magnus itself runs on](deployment/FULL.md#the-node-magnus-itself-runs-on).
+
 - **Ardent Project Studio acts for people through Oathweave token exchange.** Studio releases
   after 0.12.0 no longer tell Magnus who a person is: they exchange the person's own token at
   Oathweave for one addressed to Magnus. For that, Oathweave needs one entry in
