@@ -7,6 +7,8 @@ All notable changes to this project are documented in this file. The format is b
 ## [Unreleased]
 
 - Registry drift checks request the versions from active signed manifests. This keeps diagnosis independent of how much catalog history has been retained.
+- Hive Registry 1.8.0 (image 2.0.18) serves those exact version requests; a caller that names no
+  versions gets the full catalog as before.
 
 ### Added
 
