@@ -7,8 +7,8 @@ hive_status_json() {
   local registry_report hosts
   registry_report=$(hive_registry_report)
   hosts=$(hive_status_hosts "$registry_report" | jq -s .)
-  jq -n --arg installation "$HIVE_ID" --argjson hosts "$hosts" --argjson registry "$registry_report" \
-    '{schema:1,installation:$installation,hosts:$hosts,setup:{pending:[($registry.setup.items // [])[]|select(.status=="pending")|{id,title}]}}'
+  jq -n --arg installation "$HIVE_ID" --slurpfile hosts <(printf '%s' "$hosts") --slurpfile registry <(printf '%s' "$registry_report") \
+    '{schema:1,installation:$installation,hosts:$hosts[0],setup:{pending:[($registry[0].setup.items // [])[]|select(.status=="pending")|{id,title}]}}'
 }
 
 # The last non-empty line of FILE, at most 300 characters, or empty.
@@ -48,10 +48,10 @@ hive_doctor_json() {
   fi
   dependencies=$(HIVE_REGISTRY_STATE=$state hive_agent_dependencies_json)
   rm -f -- "$error"
-  jq -n --arg installation "$HIVE_ID" --argjson ok "$ok" --argjson hosts "$hosts" --argjson registry "$registry" \
-    --argjson dependencies "$dependencies" --argjson warnings "$warnings" \
+  jq -n --arg installation "$HIVE_ID" --argjson ok "$ok" --slurpfile hosts <(printf '%s' "$hosts") --slurpfile registry <(printf '%s' "$registry") \
+    --slurpfile dependencies <(printf '%s' "$dependencies") --slurpfile warnings <(printf '%s' "$warnings") \
     --argjson external "$(jq -c 'if .external.magnus then {magnus:{url:.external.magnus.url}} else {} end' "$HIVE_CONFIG")" \
-    '{schema:1,installation:$installation,ok:$ok,hosts:$hosts,external:$external,registry:$registry,agentDependencies:$dependencies,warnings:$warnings}'
+    '{schema:1,installation:$installation,ok:$ok,hosts:$hosts[0],external:$external,registry:$registry[0],agentDependencies:$dependencies[0],warnings:$warnings[0]}' || return 1
   [[ "$ok" == true ]]
 }
 

@@ -43,13 +43,13 @@ case "$(jq -r '.action // empty' <<< "$request")" in
     fi
     backups=0
     [[ ! -d "$directory/backups" ]] || backups=$(find "$directory/backups" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
-    jq -n --arg host "$(jq -r .host <<< "$input")" --argjson deployed "$deployed" --argjson services "$services" --argjson containers "$containers" \
-      --argjson transaction "$transaction" --argjson receipt "$receipt" --argjson formats "$formats" --argjson backups "$backups" \
+    jq -n --arg host "$(jq -r .host <<< "$input")" --argjson deployed "$deployed" --argjson services "$services" --slurpfile containers <(printf '%s' "$containers") \
+      --argjson transaction "$transaction" --argjson receipt "$receipt" --slurpfile formats <(printf '%s' "$formats") --argjson backups "$backups" \
       --arg docker "$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)" --arg compose "$(docker compose version --short 2>/dev/null || true)" \
       --arg kernel "$(uname -sr)" --arg architecture "$(uname -m)" \
       --arg free "$(df -Pk -- "$directory" 2>/dev/null | awk 'NR==2 {print $4}')" \
-      '{schema:1,host:$host,deployed:$deployed,services:$services,containers:$containers,transaction:$transaction,receipt:$receipt,
-        dataFormats:$formats,backupDirectories:$backups,docker:$docker,compose:$compose,kernel:$kernel,architecture:$architecture,
+      '{schema:1,host:$host,deployed:$deployed,services:$services,containers:$containers[0],transaction:$transaction,receipt:$receipt,
+        dataFormats:$formats[0],backupDirectories:$backups,docker:$docker,compose:$compose,kernel:$kernel,architecture:$architecture,
         freeKiB:($free|tonumber? // null)}'
     ;;
   *) refuse 'Unknown diagnostics action';;

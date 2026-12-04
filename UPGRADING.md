@@ -34,6 +34,11 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Unreleased
+
+Controller requests and diagnostics accept Registry observations and Skills manifests larger than
+128 KiB. This controller change requires no datastore migration or configuration adjustment.
+
 ## Suite 3.23.3: status and doctor on a long Registry history
 
 3.23.3 changes the controller only. Every product pin is that of 3.23.2.

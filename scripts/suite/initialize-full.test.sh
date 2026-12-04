@@ -51,7 +51,11 @@ real = str(pathlib.Path(sys.argv[0]).with_name('docker-fixture')) if name == 'do
 args = sys.argv[1:]
 if name == 'bash' and os.environ.get('HIVE_TEST_ARGV_LOG') and args[:1] == ['-c'] and 'Fresh configuration only.' in args[1]:
     args.insert(0, '-xv')
-if name == 'jq' and os.environ.get('HIVE_TEST_FAIL_SECRET_JQ') and '--rawfile' in args:
+protected_read = any(
+    arg == '--rawfile' and '/.initializer/secrets/' in path
+    for arg, _, path in zip(args, args[1:], args[2:])
+)
+if name == 'jq' and os.environ.get('HIVE_TEST_FAIL_SECRET_JQ') and protected_read:
     sys.stderr.write('Synthetic protected-file read failure\n')
     sys.exit(1)
 os.execv(real, [real, *args])

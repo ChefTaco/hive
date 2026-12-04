@@ -118,7 +118,7 @@ refresh_ingress() {
 }
 # Reports what this host actually runs. Never fails on an absent or stopped service.
 observe() {
-  local compose="$directory/compose.json" services='[]' service image container state health running local_image matches reference active=false receipt=null phase=null catalog=null version
+  local compose="$directory/compose.json" services='' row service image container state health running local_image matches reference active=false receipt=null phase=null catalog=null version
   if [[ -f "$directory/receipt.json" && -f "$compose" ]] && jq -e '.services|type=="object"' "$compose" >/dev/null 2>&1; then
     active=true
     receipt=$(jq -c '{version,digest,plan}' "$directory/receipt.json")
@@ -134,11 +134,14 @@ observe() {
         [[ "$running" == "$image" && "$local_image" == "$(docker image inspect -f '{{.Id}}' "$image" 2>/dev/null || true)" ]] && matches=true
       fi
       # runningImage is the container's configured reference and imageId the local image it runs.
-      services=$(jq -c --arg service "$service" --arg image "$image" --arg state "$state" --arg health "$health" --argjson matches "$matches" --arg running "$running" --arg id "$local_image" \
-        '.+[{service:$service,image:$image,state:$state,health:$health,imageMatches:$matches,runningImage:(if $running=="" then null else $running end),imageId:(if ($id|test("^sha256:[a-f0-9]{64}$")) then $id else null end)}]' <<< "$services")
+      row=$(jq -nc --arg service "$service" --arg image "$image" --arg state "$state" --arg health "$health" --argjson matches "$matches" --arg running "$running" --arg id "$local_image" \
+        '{service:$service,image:$image,state:$state,health:$health,imageMatches:$matches,runningImage:(if $running=="" then null else $running end),imageId:(if ($id|test("^sha256:[a-f0-9]{64}$")) then $id else null end)}')
+      services+="$row"$'\n'
     done < <(jq -r '.services|keys[]' "$compose")
   fi
-  jq -n --arg host "$host" --argjson active "$active" --argjson receipt "$receipt" --argjson phase "$phase" --argjson catalog "$catalog" --argjson services "$services" '{host:$host,active:$active,receipt:$receipt,transactionPhase:$phase,catalog:$catalog,services:$services}'
+  jq -n --arg host "$host" --argjson active "$active" --argjson receipt "$receipt" --argjson phase "$phase" \
+    --slurpfile catalog <(printf '%s' "$catalog") --slurpfile services <(printf '%s' "$services") \
+    '{host:$host,active:$active,receipt:$receipt,transactionPhase:$phase,catalog:$catalog[0],services:$services}'
 }
 case "$action" in
   registry-provision) placed || exit 0; install -d -m 700 "$directory"; lock; provision;;

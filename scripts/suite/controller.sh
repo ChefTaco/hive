@@ -973,20 +973,20 @@ hive_host() {
     --argjson serviceUsers "$bootstrap_users" \
     --argjson images "$bootstrap_images" \
     --argjson identityIds "${HIVE_BOOTSTRAP_IDENTITIES:-null}" \
-    --arg ingressTemplate "${HIVE_BOOTSTRAP_INGRESS:-}" \
+    --rawfile ingressTemplate <(printf '%s' "${HIVE_BOOTSTRAP_INGRESS:-}") \
     --argjson magnusNodeKeysOnly "${HIVE_MAGNUS_NODE_KEYS_ONLY:-false}" \
     --argjson emberpathNativeIssuers "$(if hive_emberpath_native_issuers; then printf true; else printf false; fi)" \
     --argjson magnusRemovedEnvironment "$(hive_magnus_removed_environment)" \
     --argjson skillsExecutorOathweave "$(if hive_skills_executor_oathweave; then printf true; else printf false; fi)" \
-    --arg integrityScript "$(base64 -w0 "$HIVE_ROOT/scripts/suite/check-data.mjs")" \
-    --arg snapshotTool "${HIVE_SNAPSHOT_TOOL:-}" \
-    --arg skillsManifest "${HIVE_SKILLS_MANIFEST:-}" \
-    --arg skillsSignature "${HIVE_SKILLS_SIGNATURE:-}" \
-    --arg skillsTrust "${HIVE_SKILLS_TRUST:-}" \
+    --rawfile integrityScript <(base64 -w0 "$HIVE_ROOT/scripts/suite/check-data.mjs") \
+    --rawfile snapshotTool <(printf '%s' "${HIVE_SNAPSHOT_TOOL:-}") \
+    --rawfile skillsManifest <(printf '%s' "${HIVE_SKILLS_MANIFEST:-}") \
+    --rawfile skillsSignature <(printf '%s' "${HIVE_SKILLS_SIGNATURE:-}") \
+    --rawfile skillsTrust <(printf '%s' "${HIVE_SKILLS_TRUST:-}") \
     --arg skillsTokenSHA "${HIVE_SKILLS_TOKEN_SHA:-}" \
     --arg controller "${HIVE_CONTROLLER_DIGEST:-}" \
     --arg controllerArchive "${HIVE_CONTROLLER_ARCHIVE_DIGEST:-}" \
-    --argjson registry "${HIVE_REGISTRY_INPUT:-null}" \
+    --slurpfile registry <(printf '%s' "${HIVE_REGISTRY_INPUT:-null}") \
     --argjson memoryCredential "${HIVE_MEMORY_CREDENTIAL_INPUT:-null}" \
     --argjson auditCollection "${HIVE_AUDIT_COLLECTION_INPUT:-null}" \
     --argjson securityInventory "${HIVE_SECURITY_INVENTORY_INPUT:-null}" \
@@ -1007,12 +1007,12 @@ hive_host() {
     --argjson backupTransfer "${HIVE_BACKUP_TRANSFER_INPUT:-null}" \
     --argjson uninstall "${HIVE_UNINSTALL_INPUT:-null}" \
     --arg abortStep "${HIVE_ABORT_STEP:-}" \
-    --arg nativeBackupTool "${HIVE_NATIVE_BACKUP_TOOL:-}" \
+    --rawfile nativeBackupTool <(printf '%s' "${HIVE_NATIVE_BACKUP_TOOL:-}") \
     --argjson nativeRecovery "${HIVE_NATIVE_RECOVERY_INPUT:-null}" \
     --arg recoveryConfig "${HIVE_NATIVE_RECOVERY_CONFIGURATION_SHA:-}" \
     --arg recoverySemantic "${HIVE_NATIVE_RECOVERY_MANIFEST_SEMANTIC_SHA:-}" \
-    --arg dataTool "${HIVE_NATIVE_DATA_TOOL:-}" \
-    --arg adminScript "${HIVE_NATIVE_ADMIN_SCRIPT:-}" \
+    --rawfile dataTool <(printf '%s' "${HIVE_NATIVE_DATA_TOOL:-}") \
+    --rawfile adminScript <(printf '%s' "${HIVE_NATIVE_ADMIN_SCRIPT:-}") \
     --argjson reviewedLinks "${HIVE_NATIVE_LINKS:-null}" \
     --arg tokenDigest "${HIVE_NATIVE_TOKEN_DIGEST:-}" \
     --argjson tokenTtlSeconds "${HIVE_NATIVE_TOKEN_TTL:-null}" \
@@ -1264,8 +1264,8 @@ hive_status_hosts() { # REGISTRY_REPORT
       done < <(jq -r ".agents[].id" <<< "$input") | jq -s .);
       authLimits="{\"relaxed\":false,\"products\":[]}";
       if [[ -f "$directory/compose.json" ]]; then authLimits=$(jq -c "[.services|to_entries[]|select(.value.environment.RELAX_AUTH_LIMITS==\"true\")|.key]|sort|{relaxed:(length>0),products:.}" "$directory/compose.json"); fi;
-      jq -n --arg host "$(jq -r .host <<< "$input")" --argjson containers "$containers" --argjson agents "$agents" --argjson authLimits "$authLimits" "{schema:1,host:\$host,authLimits:\$authLimits,containers:\$containers,nativeAgents:\$agents}"'; } |
-      if [[ "$host" == "$registry_host" ]]; then jq --argjson registry "$registry_report" '.registry=$registry'; else cat; fi
+      jq -n --arg host "$(jq -r .host <<< "$input")" --slurpfile containers <(printf "%s" "$containers") --slurpfile agents <(printf "%s" "$agents") --argjson authLimits "$authLimits" "{schema:1,host:\$host,authLimits:\$authLimits,containers:\$containers[0],nativeAgents:\$agents[0]}"'; } |
+      if [[ "$host" == "$registry_host" ]]; then jq --slurpfile registry <(printf '%s' "$registry_report") '.registry=$registry[0]'; else cat; fi
   done < <(jq -r '.hosts|keys[]' "$HIVE_CONFIG")
 }
 

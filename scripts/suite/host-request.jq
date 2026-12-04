@@ -1,6 +1,6 @@
 # The request hive_host sends to a host script, on standard input with the program.
-# Input: the installation configuration. Every $variable is an --arg/--argjson that hive_host
-# (scripts/suite/controller.sh) sets from the controller's state. One field per line, so a
+# Input: the installation configuration. hive_host (scripts/suite/controller.sh) passes
+# the variables below from the controller's state. One field per line, so a
 # reviewer can see what reaches a host; keep it that way.
 {
   directory:.hosts[$host].directory,
@@ -13,7 +13,7 @@
   plan:$plan,
   controllerSourceSHA256:$controller,
   controllerArchiveSHA256:$controllerArchive,
-  registry:$registry,
+  registry:$registry[0],
   memoryCredential:$memoryCredential,
   auditCollection:$auditCollection,
   securityInventory:$securityInventory,

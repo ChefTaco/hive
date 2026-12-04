@@ -86,6 +86,14 @@ export class RegistryStore {
     return this.db.prepare('SELECT * FROM installed_products WHERE product_id = ?').get(id) as InstalledRow | undefined;
   }
 
+  pinnedVersions(id: string, versions: ReadonlySet<string>): VersionRow[] {
+    const read = this.db.prepare('SELECT * FROM catalog_versions WHERE product_id = ? AND version = ?');
+    return [...versions].flatMap((version) => {
+      const row = read.get(id, version) as VersionRow | undefined;
+      return row ? [row] : [];
+    });
+  }
+
   versions(id: string): VersionRow[] {
     return this.db.prepare('SELECT * FROM catalog_versions WHERE product_id = ? ORDER BY recorded_at, version').all(id) as VersionRow[];
   }

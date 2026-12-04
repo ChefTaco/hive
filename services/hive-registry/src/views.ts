@@ -78,7 +78,7 @@ export function publicProduct(row: ProductRow, installed: InstalledRow | undefin
 
 const versionView = (row: VersionRow) => ({ version: row.version, image: row.image, imageDigest: row.image_digest, storageFormat: row.storage_format, release: row.release_version, recordedAt: row.recorded_at });
 
-export function privateProduct(row: ProductRow, installed: InstalledRow | undefined, store: RegistryStore) {
+export function privateProduct(row: ProductRow, installed: InstalledRow | undefined, store: RegistryStore, pins?: ReadonlySet<string>) {
   return {
     ...productDetails(row, installed),
     dependencies: dependenciesOf(row),
@@ -86,7 +86,7 @@ export function privateProduct(row: ProductRow, installed: InstalledRow | undefi
     source: row.source,
     public: row.public === 1,
     offered: row.offered === 1,
-    versions: store.versions(row.id).map(versionView),
+    versions: (pins ? store.pinnedVersions(row.id, pins) : store.versions(row.id)).map(versionView),
     installation: installed
       ? { inventoryHost: installed.inventory_host, version: installed.version, image: installed.image, imageDigest: installed.image_digest, status: installed.status, installedAt: installed.installed_at, updatedAt: installed.updated_at, release: installed.release_version }
       : null,

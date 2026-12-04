@@ -277,7 +277,7 @@ if [[ "$1" == compose ]]; then
     [[ ! -e "$state/unavailable" ]] || exit 1
     case " $* " in
       *' GET /v1/installation '*) cat "$state/installation.json";;
-      *' GET /v1/products '*) cat "$state/products.json";;
+      *' GET /v1/products '*|*' GET /v1/products?versions=pinned'*) cat "$state/products.json";;
       *' PUT /v1/observations write '*) [[ ! -e "$state/refuse-observations" ]] || exit 1; cat > "$state/observations.json"; printf '{"schema":1,"changes":1,"revision":0}\n';;
       *) exit 1;;
     esac

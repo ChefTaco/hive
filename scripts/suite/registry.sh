@@ -90,7 +90,10 @@ hive_registry_release() {
 
 hive_registry_action() {
   local host=$1 action=$2 input=${3:-null}
-  HIVE_HOST_ACTION=$action HIVE_REGISTRY_INPUT=$input hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/registry-host.sh")"
+  # A prefix assignment would export the request into every subprocess's environment.
+  local HIVE_REGISTRY_INPUT=$input
+  export -n HIVE_REGISTRY_INPUT
+  HIVE_HOST_ACTION=$action hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/registry-host.sh")"
 }
 
 # Creates the protected credentials and environment, once. Stable across retries.
@@ -163,9 +166,11 @@ hive_registry_body() {
 }
 
 hive_registry_write() {
-  local method=$1 path=$2 body=$3 host
+  local method=$1 path=$2 body=$3 host request
   host=$(hive_registry_host)
-  hive_registry_action "$host" registry-write "$(jq -nc --arg method "$method" --arg path "$path" --argjson body "$body" '{method:$method,path:$path,body:$body}')"
+  request=$(jq -cs --arg method "$method" --arg path "$path" '
+    if length==1 then {method:$method,path:$path,body:.[0]} else error("Expected one Registry request body") end' <<< "$body") || return 1
+  hive_registry_action "$host" registry-write "$request"
 }
 
 # Starts the registry and records the plan as activating. A failure holds the operation:
@@ -229,7 +234,7 @@ hive_registry_failed() {
 
 # Compares the registry to what the hosts actually run. Prints one JSON object.
 hive_registry_report() {
-  local observed host summary='null' list='null'
+  local observed host path pins summary='null' list='null'
   observed=$(hive_registry_observed)
   host=$(hive_registry_host)
   if jq -e 'any(.[];.active) and (any(.[].services[];.service=="hive-registry")|not)' <<< "$observed" >/dev/null; then
@@ -238,7 +243,15 @@ hive_registry_report() {
   fi
   if jq -e 'any(.[];.active)' <<< "$observed" >/dev/null; then
     summary=$(hive_registry_action "$host" registry-read '{"path":"/v1/installation"}' 2>/dev/null) || summary=null
-    list=$(hive_registry_action "$host" registry-read '{"path":"/v1/products"}' 2>/dev/null) || list=null
+    # Request the exact pins from active hosts. Older registries ignore the filter and
+    # older manifests can lack product versions, so the file-based report still accepts the full catalog.
+    path=/v1/products
+    if pins=$(jq -cre '[.[]|select(.active)|.catalog[]?|[.id,.version]]|unique |
+      select(length <= 200 and all(.[]; .[1] != null)) |
+      map("&pin="+(join("@")|@uri))|join("")' <<< "$observed") && (("${#pins}" <= 3800)); then
+      path+="?versions=pinned$pins"
+    fi
+    list=$(hive_registry_action "$host" registry-read "$(jq -cn --arg path "$path" '{path:$path}')" 2>/dev/null) || list=null
     jq -e . <<< "$summary" >/dev/null 2>&1 || summary=null
     jq -e . <<< "$list" >/dev/null 2>&1 || list=null
     # A registry that serves the inventory view keeps the latest observation for it.
