@@ -25,7 +25,9 @@ case "\$*" in
     printf -- '-----BEGIN %s KEY-----\nMIIsyntheticprivatekeymaterial\n-----END %s KEY-----\n' PRIVATE PRIVATE
     printf '{"client_secret": "synthetic-client-secret", "count": 3}\n'
     printf 'ordinary line kept\n';;
-  *" ps "*) printf '[{"Service":"oathweave","Name":"diagnostics-proof-oathweave-1","State":"running","Health":"healthy","Labels":"x"}]\n';;
+  *" ps "*)
+    if [[ -f "$temporary/large-containers.json" ]]; then cat "$temporary/large-containers.json"
+    else printf '[{"Service":"oathweave","Name":"diagnostics-proof-oathweave-1","State":"running","Health":"healthy","Labels":"x"}]\n'; fi;;
   "version --format"*) printf '27.0.0\n';;
   "compose version --short") printf '2.30.0\n';;
   "info")
@@ -41,6 +43,11 @@ hive() { PATH="$temporary/bin:$PATH" "$ROOT/hive.sh" "$@" --config "$temporary/c
 # status --json: one document with every host and the pending setup items.
 hive status --json > "$temporary/status.json" 2> "$temporary/status.err"
 jq -e '.schema==1 and .installation=="diagnostics-proof" and (.hosts|length)==1 and .hosts[0].host=="control" and .hosts[0].containers[0].Health=="healthy" and (.setup.pending|type=="array")' "$temporary/status.json" >/dev/null || { cat "$temporary/status.json" "$temporary/status.err" >&2; fail 'status --json is not one document'; }
+jq -nc '[range(150) | {Service:("fixture-"+tostring),State:"running",Labels:("x"*1000)}]' > "$temporary/large-containers.json"
+[[ $(wc -c < "$temporary/large-containers.json") -gt 131072 ]] || fail 'Status fixture is too small'
+hive status --json > "$temporary/large-status.json" 2> "$temporary/status.err" || { cat "$temporary/status.err" >&2; fail 'Large status report failed'; }
+jq -e '(.hosts[0].containers|length)==150 and .hosts[0].containers[-1].Service=="fixture-149"' "$temporary/large-status.json" >/dev/null || fail 'Large status report lost containers'
+mv "$temporary/large-containers.json" "$temporary/large-containers.checked"
 if hive plan --json > "$temporary/result" 2>&1; then fail '--json was accepted by plan'; fi
 grep -q -- '--json applies only to status and doctor' "$temporary/result" || fail '--json misuse was not explained'
 
@@ -68,6 +75,9 @@ jq -e '.schema==1 and .ok==false and .hosts[0].host=="control" and .hosts[0].pre
   hive_magnus_ardent_dependencies() { printf 'Magnus refused: HTTP 503\n' >&2; return 1; }
   hive_doctor_json > "$temporary/doctor-warning.json" || exit 4
   jq -e '.ok==true and .agentDependencies.checked==false and (.agentDependencies.warning|test("HTTP 503"))' "$temporary/doctor-warning.json" >/dev/null || exit 5
+  hive_host() { printf 'WARNING: %0150000d\n' 0 >&2; }
+  hive_doctor_json > "$temporary/doctor-large.json" || exit 11
+  jq -e '.ok==true and (.warnings[0].warning|length)>131072' "$temporary/doctor-large.json" >/dev/null || exit 12
   # Every string of a JSON report is redacted for the bundle, and secret-named string fields whole.
   printf '{"hosts":[{"error":"connect postgres://app:synthetic-db-pass@db.example.com/x failed; Authorization: Bearer synthetic-json-bearer"}],"apiToken":"synthetic-field-token","nested":{"detail":"password: synthetic-colon-pass"},"count":3,"tokenCount":4}' | hive_redact_json > "$temporary/redacted.json"
   ! grep -q 'synthetic-db-pass\|synthetic-json-bearer\|synthetic-field-token\|synthetic-colon-pass' "$temporary/redacted.json" || { cat "$temporary/redacted.json" >&2; exit 9; }

@@ -62,7 +62,12 @@ hive_skills_prepare_executor_guard() {
 hive_skills_prepare() {
   jq -e 'has("skillsDeployment")' "$HIVE_CONFIG" >/dev/null || hive_die 'skills-prepare requires explicit skillsDeployment configuration; existing profiles are never inferred'
   hive_skills_prepare_executor_guard
-  HIVE_SKILLS_MANIFEST=$(base64 -w0 "$HIVE_MANIFEST") HIVE_SKILLS_SIGNATURE=$(base64 -w0 "$HIVE_SIGNATURE") HIVE_SKILLS_TRUST=$(base64 -w0 "$HIVE_TRUST_KEY")
+  local HIVE_SKILLS_MANIFEST HIVE_SKILLS_SIGNATURE HIVE_SKILLS_TRUST
+  export -n HIVE_SKILLS_MANIFEST HIVE_SKILLS_SIGNATURE HIVE_SKILLS_TRUST
+  HIVE_SKILLS_MANIFEST=$(base64 -w0 "$HIVE_MANIFEST") &&
+    HIVE_SKILLS_SIGNATURE=$(base64 -w0 "$HIVE_SIGNATURE") &&
+    HIVE_SKILLS_TRUST=$(base64 -w0 "$HIVE_TRUST_KEY") ||
+    hive_die 'Could not read the signed Skills release'
   local registry_host host status held=false
   registry_host=$(jq -er .components.hiveskills.host "$HIVE_CONFIG")
   # The static executor credential is optional when the release gives HiveSkills its own Oathweave

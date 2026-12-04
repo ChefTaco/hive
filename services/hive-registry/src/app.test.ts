@@ -212,6 +212,28 @@ describe('Hive Registry API', () => {
       assert.equal(before.versions.length, 1);
       assert.equal((await call('GET', '/v1/installation', { token: readToken })).body.phase, 'complete');
     });
+    it('returns only the requested pins from a catalog with oversized retained history', async () => {
+      const data = await start();
+      assert.equal((await call('POST', '/v1/sync', { token: writeToken, body: syncBody('complete', 'installed') })).status, 200);
+      const db = new DatabaseSync(join(data, 'registry.sqlite'));
+      try {
+        db.prepare(`INSERT INTO catalog_versions
+          SELECT 'emberpath', '0.1.' || value, ?, ?, 'emberpath-v1', '1.0.0', '2026-01-01T00:00:00Z'
+          FROM json_each(?)`).run('registry.example.com/emberpath@' + digest('a'), digest('a'), JSON.stringify(Array.from({ length: 1500 }, (_, n) => n)));
+      } finally { db.close(); }
+      const all = await call('GET', '/v1/products', { token: readToken });
+      assert.ok(Buffer.byteLength(JSON.stringify(all.body)) > 131_072);
+      const query = '/v1/products?versions=pinned&pin=emberpath%401.0.0&pin=not-selected%401.0.0';
+      assert.equal((await call('GET', query)).status, 401);
+      const result = await call('GET', query, { token: readToken });
+      assert.equal(result.status, 200);
+      const versions = (id: string) => result.body.products.find((product: { id: string }) => product.id === id).versions.map((version: { version: string }) => version.version);
+      assert.deepEqual(versions('emberpath'), ['1.0.0']);
+      assert.deepEqual(versions('not-selected'), ['1.0.0']);
+      assert.deepEqual(versions('hive-registry'), []);
+      assert.ok(Buffer.byteLength(JSON.stringify(result.body)) < 10_000);
+    });
+
     it('drops a removed release product only on completion and keeps its catalog versions', async () => {
       await sync();
       const body = syncBody('begin', 'activating', 'd') as any;

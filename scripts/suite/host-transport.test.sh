@@ -85,6 +85,47 @@ grep -q owner-only "$temporary/refused" || fail 'The password file refusal was u
 printf 'payload\n' > "$temporary/payload"
 if ( hive_transfer control "$temporary/payload" payload ) > "$temporary/refused" 2>&1; then fail 'A transfer continued after its password file was refused'; fi
 chmod 600 "$temporary/password"
+# A registry observation first crosses the write wrapper and then the host-request builder.
+# Transport the real request through the local host launcher, with only the final writer replaced.
+(
+  source "$ROOT/scripts/suite/registry.sh"
+  jq '.hosts.control |= del(.sudoPasswordFile) | .components["hive-registry"]={host:"control"}' "$HIVE_CONFIG" > "$temporary/large-request.json"
+  HIVE_CONFIG=$temporary/large-request.json
+  HIVE_HOST_LOCAL_SUDO=false
+  cat > "$HIVE_ROOT/scripts/suite/registry-host.sh" <<'HOST'
+IFS= read -r packet
+jq -ce '.registry | select(.method=="PUT" and .path=="/v1/observations") | .body' <<< "$packet"
+HOST
+  jq -nc '{schema:1,hosts:[range(40) | {host:("node-"+tostring),catalog:[range(25) | {id:("component-"+tostring),image:("registry.example.com/fixture@sha256:"+("a"*64)),version:"1.0.0",padding:("x"*80)}]}]}' > "$temporary/observations.json"
+  [[ $(wc -c < "$temporary/observations.json") -gt 131072 ]]
+  hive_registry_write PUT /v1/observations "$(cat "$temporary/observations.json")" > "$temporary/result"
+  cmp -s "$temporary/observations.json" "$temporary/result"
+) || fail 'Large Registry write was lost before reaching the host'
+
+# The signed manifest is sent as unchanged base64 bytes, even after it outgrows one argument.
+(
+  source "$ROOT/scripts/suite/skills-integration.sh"
+  jq '.hosts.control |= del(.sudoPasswordFile) | .components += {hiveskills:{host:"control"},magnus:{host:"control"}} | .skillsDeployment={executor:{credentialFile:"/opt/example/credential"},targets:[{host:"control"}]}' "$HIVE_CONFIG" > "$temporary/large-skills.json"
+  HIVE_CONFIG=$temporary/large-skills.json
+  HIVE_HOST_LOCAL_SUDO=false
+  HIVE_MANIFEST=$temporary/skills-manifest.json HIVE_SIGNATURE=$temporary/skills.sig HIVE_TRUST_KEY=$temporary/skills.pub
+  jq -nc '{components:{},fixture:("x"*110000)}' > "$HIVE_MANIFEST"
+  printf 'synthetic signature\n' > "$HIVE_SIGNATURE"
+  printf 'synthetic trust key\n' > "$HIVE_TRUST_KEY"
+  cat > "$HIVE_ROOT/scripts/suite/skills-integration-host.sh" <<'HOST'
+IFS= read -r packet
+jq -r '.skillsRelease.manifest' <<< "$packet" | base64 -d > "$HOST_TRANSPORT_FIXTURE/received-manifest.json"
+jq -r '.skillsRelease.signature' <<< "$packet" | base64 -d > "$HOST_TRANSPORT_FIXTURE/received-signature"
+jq -r '.skillsRelease.trust' <<< "$packet" | base64 -d > "$HOST_TRANSPORT_FIXTURE/received-trust"
+if [[ $(jq -r .action <<< "$packet") == token ]]; then printf '%064d\n' 0; fi
+HOST
+  : > "$HIVE_ROOT/scripts/suite/skills-preparation-host.sh"
+  hive_skills_prepare > "$temporary/skills-result"
+  cmp -s "$HIVE_MANIFEST" "$temporary/received-manifest.json" &&
+    cmp -s "$HIVE_SIGNATURE" "$temporary/received-signature" &&
+    cmp -s "$HIVE_TRUST_KEY" "$temporary/received-trust"
+) || fail 'Large Skills preparation manifest was lost before reaching the host'
+
 # Hosts learn whether the release pins an Emberpath that reads OATHWEAVE_NATIVE_ISSUERS (2.12.0 or
 # later); otherwise the request has no such field.
 jq 'del(.hosts.control.sudoPasswordFile)' "$HIVE_CONFIG" > "$temporary/plain.json"; mv "$temporary/plain.json" "$HIVE_CONFIG"
@@ -150,6 +191,22 @@ for release in '{components:{magnus:{version:"3.7.0"}}}' '{components:{}}' '{com
   jq -n "$release" > "$temporary/release.json"
   [[ $(HIVE_MANIFEST=$temporary/release.json hive_host control "$request_script" | jq -r .removed) == absent ]] || fail "Removed Magnus settings were sent for $release"
 done
+# A host can report container references whose combined JSON exceeds one Linux argument.
+mkdir -p "$temporary/large-observation/releases/0.1.0"
+cat > "$temporary/bin/docker" <<'DOCKER'
+#!/usr/bin/env bash
+exit 0
+DOCKER
+chmod 700 "$temporary/bin/docker"
+jq -n '{services:[range(256)|{key:("fixture-"+tostring),value:{image:("example.com/"+("p"*410)+"@sha256:"+("a"*64))}}]|from_entries}' > "$temporary/large-observation/compose.json"
+jq '{components:(.services|map_values(.+{version:"1.0.0",storageFormat:"fixture-v1"}))}' "$temporary/large-observation/compose.json" > "$temporary/large-observation/releases/0.1.0/manifest"
+printf '{"version":"0.1.0","digest":"synthetic","plan":"synthetic"}\n' > "$temporary/large-observation/receipt.json"
+jq -nc --arg directory "$temporary/large-observation" '{directory:$directory,host:"control",action:"registry-observe"}' |
+  bash "$ROOT/scripts/suite/registry-host.sh" > "$temporary/observation.json"
+(( $(wc -c < "$temporary/observation.json") > 131072 )) || fail 'Large host observation did not cross the argument limit'
+jq -e '.active and (.services|length==256 and all(.[];.state=="missing")) and (.catalog|length==256)' "$temporary/observation.json" >/dev/null ||
+  fail 'Registry observation lost services or signed pins'
+
 export CORRUPT_HOST_FRAME=true
 jq 'del(.hosts.control.sudoPasswordFile)' "$HIVE_CONFIG" > "$temporary/plain.json"; mv "$temporary/plain.json" "$HIVE_CONFIG"
 if hive_host control "$script" > "$temporary/corruption" 2>&1; then fail 'Corrupt transport frame was accepted'; fi

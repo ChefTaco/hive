@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+- Registry drift checks request the versions from active signed manifests. This keeps diagnosis independent of how much catalog history has been retained.
+
+### Fixed
+
+- Keep large Registry writes, host diagnostics, and signed Skills manifests out of command-line
+  arguments so inventory updates, JSON status and doctor reports, support bundles, and
+  `skills-prepare` can handle data larger than the Linux per-argument limit.
+
 ## [3.23.3] - 2026-12-04
 
 A controller fix: `status` and `doctor` work again on installations whose Hive Registry has

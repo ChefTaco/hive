@@ -51,7 +51,7 @@ Every response is JSON with `Cache-Control: no-store`. Paths are native; add the
 | `GET /health/live` | `{"status":"live"}`. Not served by the ingress |
 | `GET /health/ready` | `{"status":"ready","readOnly":false}` |
 | `GET /v1/installation` | Installation summary. With a credential or an administrator's Oathweave token, also the [setup checklist](#setup-checklist) once one is recorded |
-| `GET /v1/products` | Catalog. `?installed=true` or `?installed=false` filters it; with a credential, `?capability=NAME` keeps the products offering that [service capability](#service-capabilities) |
+| `GET /v1/products` | Catalog. `?installed=true` or `?installed=false` filters it. With a credential, `?capability=NAME` keeps the products offering that [service capability](#service-capabilities) and `?versions=pinned&pin=PRODUCT@VERSION` returns only the requested version records. Repeat `pin` for each exact product version, up to 200. |
 | `GET /v1/products/{id}` | One product |
 | `GET /v1/products/{id}/connection` | Console path, browser prefix, native API URLs, documentation and [capabilities](#capabilities); with a credential also the inventory host, internal endpoints and [service capabilities](#service-capabilities), which `?capability=NAME` narrows to one |
 | `GET /v1/inventory` | The signed release's pins beside what each host reports. Read or write credential, or an administrator's Oathweave token; see [Inventory](#inventory) |
