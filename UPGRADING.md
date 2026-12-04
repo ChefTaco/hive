@@ -34,6 +34,55 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Suite 3.23.2: merge an old HiveMem identity into a live one
+
+3.23.2 pins HiveMem 1.15.1. Every other pin is that of 3.23.1, and the controller is the same.
+
+**From 3.23.0 or 3.23.1** the upgrade needs no `--allow-migrations`: no product migrates data, and
+no setting is new, renamed or removed. A code-only `./hive.sh rollback` to 3.23.1 is possible.
+
+```bash
+./hive.sh plan    --config ~/.config/hive/ID/installation.json --release 3.23.2
+./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release 3.23.2
+```
+
+From 3.23.0, everything in [the notes for 3.23.1](#suite-3231-magnus-can-renew-hivemem-identities-it-did-not-enroll)
+applies too; run `./hive.sh post-upgrade` afterwards for the Magnus 4.5.1 host agent. **From
+3.21.3 or 3.22.x** the upgrade crosses 3.23.0 in the same step: follow
+[Suite 3.23.0](#suite-3230-product-security-releases-the-oathweave-key-store-and-signed-backups)
+with 3.23.2 as the release (`--allow-migrations` is required).
+
+**What you get: an agent's old memories can join its current identity.** An Ardent profile that
+was given a new HiveMem identity (for example by **Enable HiveMem**, in Magnus's workspace) no
+longer sees the memories of the identity it used before. HiveMem's offline `rename-agent` command
+can now merge the old identity into the new one without disturbing the new one's credentials:
+
+- The target keeps its agent record and credential state, so the profile's credential keeps
+  working and the operator that renews it (such as Magnus) keeps renewing it.
+- `--move-workspace FROM:TO` moves the merged records into the target's workspace. The target must
+  be a member of `TO`.
+- The old ID keeps a disabled record, and tokens issued for it are refused.
+
+HiveMem must be stopped for the applying run. Take a backup first: there is no undo except a
+restore. On the HiveMem host, from the installation directory:
+
+```bash
+sudo docker compose -f compose.json run --rm --no-deps hivemem rename-agent \
+  --from OLD_ID --to NEW_ID --allow-existing-target --move-workspace default:WORKSPACE_ID --dry-run
+sudo docker compose -f compose.json stop hivemem
+sudo docker compose -f compose.json run --rm --no-deps hivemem rename-agent \
+  --from OLD_ID --to NEW_ID --allow-existing-target --move-workspace default:WORKSPACE_ID
+sudo docker compose -f compose.json run --rm --no-deps hivemem rename-agent --from OLD_ID --to NEW_ID --verify
+sudo docker compose -f compose.json start hivemem
+```
+
+Check the dry run before applying: the target record kept with its generation and deadline, the
+counts per workspace before and afterwards, and no `problem:` line. Give the same flags to the
+applying run; a merge applied without `--move-workspace` cannot move the records afterwards.
+
+**Rolling back to 3.23.1** keeps a merge that was applied; HiveMem 1.15.0 reads the merged data as
+it is.
+
 ## Suite 3.23.1: Magnus can renew HiveMem identities it did not enroll
 
 3.23.1 pins HiveMem 1.15.0 and Magnus 4.5.1 (server, fleet gateway and host agent). Every other

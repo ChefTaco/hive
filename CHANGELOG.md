@@ -4,6 +4,31 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
+## [3.23.2] - 2026-12-04
+
+HiveMem 1.15.1: merging one HiveMem agent into another that already exists keeps the existing
+agent's record and credentials, and can move the merged records to another workspace. Every other
+pin is that of 3.23.1, and so is the controller. No product migrates data and no setting changes:
+from 3.23.1 the upgrade needs no `--allow-migrations`. From a release before 3.23.0 the upgrade
+crosses 3.23.0 in the same step, and everything in
+[its upgrade notes](UPGRADING.md#suite-3230-product-security-releases-the-oathweave-key-store-and-signed-backups)
+applies. See [the notes for 3.23.2](UPGRADING.md#suite-3232-merge-an-old-hivemem-identity-into-a-live-one).
+
+### Added
+
+- HiveMem 1.15.1: `rename-agent --move-workspace FROM:TO` (repeatable) moves the source agent's
+  memories, sessions, episodes, messages and conclusions from workspace `FROM` to `TO` in the same
+  journaled write as the rename. It refuses, and writes nothing, when `TO` is neither `default`
+  nor an existing workspace, or when the target agent would not belong to it.
+
+### Fixed
+
+- HiveMem 1.15.1: `rename-agent --allow-existing-target` replaced the target's agent record with
+  the source's, so the target's credentials no longer matched its record and its renewal failed.
+  A target that has a record now keeps it (name, active flag, token generation, credential
+  deadline and scopes) and only notes the merge. The source's credential operations stay with its
+  disabled record, so the source's operators do not become operators of record for the target.
+
 ## [3.23.1] - 2026-12-03
 
 Magnus 4.5.1 and HiveMem 1.15.0: Magnus can renew the HiveMem credential of an Ardent profile
