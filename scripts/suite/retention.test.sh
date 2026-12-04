@@ -539,6 +539,10 @@ copy_dir oathweave pre-migrate-1-old 30
 copy_dir oathweave pre-migrate-2-recent 5
 copy_dir hiveskills pre-migrate-3-uncovered 1
 copy_dir emberpath pre-migrate-4-named 30
+# A product's own first-start migration keeps its copy in data/PRODUCT/STORE/backups/.
+mkdir -p "$data/hivemem/memory/backups/pre-migrate-5-first-start" "$data/hivemem/memory/backups/other"
+printf 'copy\n' > "$data/hivemem/memory/backups/pre-migrate-5-first-start/db"
+touch -d "$(ago 30)" "$data/hivemem/memory/backups/pre-migrate-5-first-start" "$data/hivemem/memory/backups/other"
 printf '{"note":"pre-migrate-4-named"}\n' > "$directory/migration-hold.json"
 mkdir -p "$data/oathweave/iam" "$temporary/elsewhere/migration-backups/pre-migrate-9-linked"
 printf 'live\n' > "$data/oathweave/iam/iam.db"; printf 'live\n' > "$data/oathweave/iam/iam.db-wal"
@@ -551,8 +555,8 @@ copy_reason() { # PATH TEXT FILE
   grep -E "^  keep +$1 +migration-copy " "$3" | grep -qF -- "$2" || { cat "$3" >&2; fail "$1 is not kept because: $2"; }
 }
 hive prune > "$temporary/mdry" 2>&1 || { cat "$temporary/mdry" >&2; fail 'The dry run with migration copies failed'; }
-[[ $(migration remove "$temporary/mdry") == 'data/oathweave/iam/iam.db.pre-migrate-20261101T000000Z.bak data/oathweave/migration-backups/pre-migrate-1-old' ]] || { cat "$temporary/mdry" >&2; fail 'The dry run removes the wrong migration copies'; }
-grep -q '^Dry run: 2 product migration copies would be removed, freeing ' "$temporary/mdry" || { cat "$temporary/mdry" >&2; fail 'The dry run does not count the migration copies'; }
+[[ $(migration remove "$temporary/mdry") == 'data/hivemem/memory/backups/pre-migrate-5-first-start data/oathweave/iam/iam.db.pre-migrate-20261101T000000Z.bak data/oathweave/migration-backups/pre-migrate-1-old' ]] || { cat "$temporary/mdry" >&2; fail 'The dry run removes the wrong migration copies'; }
+grep -q '^Dry run: 3 product migration copies would be removed, freeing ' "$temporary/mdry" || { cat "$temporary/mdry" >&2; fail 'The dry run does not count the migration copies'; }
 [[ -d "$data/oathweave/migration-backups/pre-migrate-1-old" && -f "$data/oathweave/iam/iam.db.pre-migrate-20261101T000000Z.bak" ]] || fail 'The dry run removed a migration copy'
 hive list > "$temporary/mlist" 2>&1 || { cat "$temporary/mlist" >&2; fail 'backups list with migration copies failed'; }
 copy_reason data/oathweave/migration-backups/pre-migrate-2-recent 'newer than 14 days' "$temporary/mlist"
@@ -560,17 +564,17 @@ copy_reason data/hiveskills/migration-backups/pre-migrate-3-uncovered 'no restor
 copy_reason data/emberpath/migration-backups/pre-migrate-4-named 'named by migration-hold.json' "$temporary/mlist"
 copy_reason data/linked/migration-backups/pre-migrate-9-linked 'a link or an unexpected name' "$temporary/mlist"
 ! grep -qE 'iam\.db(-wal)? ' "$temporary/mlist" || fail 'A live database file was listed as a migration copy'
-grep -q 'They also remove 2 product migration copies' "$temporary/mlist" || { cat "$temporary/mlist" >&2; fail 'backups list does not count the migration copies'; }
+grep -q 'They also remove 3 product migration copies' "$temporary/mlist" || { cat "$temporary/mlist" >&2; fail 'backups list does not count the migration copies'; }
 hive prune --apply > "$temporary/mapply" 2>&1 || { cat "$temporary/mapply" >&2; fail 'prune --apply with migration copies failed'; }
-[[ ! -e "$data/oathweave/migration-backups/pre-migrate-1-old" && ! -e "$data/oathweave/iam/iam.db.pre-migrate-20261101T000000Z.bak" ]] || fail 'A removable migration copy stayed'
-for kept in oathweave/migration-backups/pre-migrate-2-recent hiveskills/migration-backups/pre-migrate-3-uncovered emberpath/migration-backups/pre-migrate-4-named oathweave/iam/iam.db oathweave/iam/iam.db-wal; do
+[[ ! -e "$data/oathweave/migration-backups/pre-migrate-1-old" && ! -e "$data/oathweave/iam/iam.db.pre-migrate-20261101T000000Z.bak" && ! -e "$data/hivemem/memory/backups/pre-migrate-5-first-start" ]] || fail 'A removable migration copy stayed'
+for kept in hivemem/memory/backups/other oathweave/migration-backups/pre-migrate-2-recent hiveskills/migration-backups/pre-migrate-3-uncovered emberpath/migration-backups/pre-migrate-4-named oathweave/iam/iam.db oathweave/iam/iam.db-wal; do
   [[ -e "$data/$kept" ]] || fail "$kept was removed"
 done
 [[ -d "$temporary/elsewhere/migration-backups/pre-migrate-9-linked" ]] || fail 'A migration copy behind a link was removed'
-grep -q 'removed data/oathweave/migration-backups/pre-migrate-1-old on control (migration copy' "$temporary/mapply" && grep -q '^Removed 2 product migration copies, freeing ' "$temporary/mapply" || { cat "$temporary/mapply" >&2; fail 'The removed migration copies were not reported'; }
+grep -q 'removed data/oathweave/migration-backups/pre-migrate-1-old on control (migration copy' "$temporary/mapply" && grep -q '^Removed 3 product migration copies, freeing ' "$temporary/mapply" || { cat "$temporary/mapply" >&2; fail 'The removed migration copies were not reported'; }
 records=("$directory"/retention/migration-copies-*.json)
 ((${#records[@]} == 1)) || fail 'Exactly one migration copy record is expected'
-jq -e '.schema==1 and .trigger=="prune" and .keepDays==14 and ([.removedMigrationCopies[].path]|sort)==["data/oathweave/iam/iam.db.pre-migrate-20261101T000000Z.bak","data/oathweave/migration-backups/pre-migrate-1-old"] and .freedBytes>0' "${records[0]}" >/dev/null || { cat "${records[0]}" >&2; fail 'The migration copy record is incomplete'; }
+jq -e '.schema==1 and .trigger=="prune" and .keepDays==14 and ([.removedMigrationCopies[].path]|sort)==["data/hivemem/memory/backups/pre-migrate-5-first-start","data/oathweave/iam/iam.db.pre-migrate-20261101T000000Z.bak","data/oathweave/migration-backups/pre-migrate-1-old"] and .freedBytes>0' "${records[0]}" >/dev/null || { cat "${records[0]}" >&2; fail 'The migration copy record is incomplete'; }
 [[ $(stat -c %a "${records[0]}") == 600 ]] || fail 'The migration copy record is not owner-only'
 hive prune > "$temporary/mrepeat" 2>&1 && [[ -z $(migration remove "$temporary/mrepeat") ]] || { cat "$temporary/mrepeat" >&2; fail 'A repeated prune still removes migration copies'; }
 # keepDays 0: a copy a restorable pair covers goes, one made after the newest restorable pair stays.

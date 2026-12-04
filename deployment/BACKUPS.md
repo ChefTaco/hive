@@ -368,8 +368,9 @@ releases copies on each host under that host's lock.
 
 Before a product migrates its store, it keeps a verified copy of it in its own data directory: a
 `pre-migrate-*` directory in `data/PRODUCT/migration-backups/` (the `--backup-dir` the controller
-passes to every product `migrate`), and for some products also a `FILE.pre-migrate-STAMP.bak`
-beside the database. Nothing reads them once the migration has finished, but they stay in the
+passes to every product `migrate`) or, for a migration the product runs on its own first start, in
+`data/PRODUCT/STORE/backups/`, and for some products also a `FILE.pre-migrate-STAMP.bak` beside
+the database. Nothing reads them once the migration has finished, but they stay in the
 live data directory, so every later backup carries them too, and each migration adds another.
 
 From the first release after 3.23.3, `backups prune` lists each one as a `migration-copy` and
@@ -380,7 +381,7 @@ removes it with `--apply` (and the daily prune) once both of these hold:
   own. The newest restorable pair always stays.
 
 A copy that a state file in the installation directory names stays, as does one reached through
-a symlink or with an unexpected name, which `list` asks you to review. Only those two name patterns
+a symlink or with an unexpected name, which `list` asks you to review. Only those three name patterns
 are ever removed, and only under the product directories in `data/`. Removing one never changes
 what can be restored: the pre-upgrade backup of the migrating upgrade holds the same state.
 Each host records the copies it removed in `retention/migration-copies-TIME-ID.json`.

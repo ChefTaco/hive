@@ -181,12 +181,14 @@ plan_entries() {
 
 # Product migration copies. Every product migration keeps a verified copy of that product's store:
 # a pre-migrate-* directory in data/PRODUCT/migration-backups/ (the --backup-dir the controller
-# passes), and some products also a FILE.pre-migrate-STAMP.bak beside their database. Nothing reads
+# passes) or, for a migration a product runs on its own first start, in
+# data/PRODUCT/STORE/backups/, and some products also a FILE.pre-migrate-STAMP.bak beside their
+# database. Nothing reads
 # them once the migration finished, yet every later backup carries them. One is removable when it
 # is older than keepDays and a restorable pair taken after it is kept, so the migrated state has a
 # verified way back of its own; a state file that mentions it keeps it. Removing one never changes
 # what can be restored. ENTRIES is a file holding the JSON array of plan_entries.
-migration_pattern='^data/[a-z0-9][a-z0-9-]{0,47}/(migration-backups/pre-migrate-[A-Za-z0-9-]{1,96}|[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}\.pre-migrate-[0-9]{8}T[0-9]{6}Z\.bak)$'
+migration_pattern='^data/[a-z0-9][a-z0-9-]{0,47}/(migration-backups/pre-migrate-[A-Za-z0-9-]{1,96}|[A-Za-z0-9][A-Za-z0-9._-]{0,63}/backups/pre-migrate-[A-Za-z0-9-]{1,96}|[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}\.pre-migrate-[0-9]{8}T[0-9]{6}Z\.bak)$'
 # True when DIRECTORY/RELATIVE and every directory between them is a real path, not a link.
 migration_path_safe() { # RELATIVE
   local relative=$1 path=$directory part
@@ -203,7 +205,7 @@ migration_copies() { # ENTRIES
   local entries=$1 path relative
   {
     if [[ -d "$directory/data" && ! -L "$directory/data" ]]; then
-      for path in "$directory"/data/*/migration-backups/pre-migrate-* "$directory"/data/*/*/*.pre-migrate-*.bak; do
+      for path in "$directory"/data/*/migration-backups/pre-migrate-* "$directory"/data/*/*/backups/pre-migrate-* "$directory"/data/*/*/*.pre-migrate-*.bak; do
         [[ -e "$path" || -L "$path" ]] || continue
         relative=${path#"$directory"/}
         if migration_path_safe "$relative"; then

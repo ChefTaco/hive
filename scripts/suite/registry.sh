@@ -252,6 +252,10 @@ hive_registry_report() {
       path+="?versions=pinned$pins"
     fi
     list=$(hive_registry_action "$host" registry-read "$(jq -cn --arg path "$path" '{path:$path}')" 2>/dev/null) || list=null
+    # A Registry client older than 1.8.1 refuses the encoded pins; the full catalog still answers.
+    if [[ "$list" == null && "$path" != /v1/products ]]; then
+      list=$(hive_registry_action "$host" registry-read '{"path":"/v1/products"}' 2>/dev/null) || list=null
+    fi
     jq -e . <<< "$summary" >/dev/null 2>&1 || summary=null
     jq -e . <<< "$list" >/dev/null 2>&1 || list=null
     # A registry that serves the inventory view keeps the latest observation for it.
