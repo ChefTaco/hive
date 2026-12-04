@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- `status` and `doctor` failed with `jq: Argument list too long` once the Hive Registry's product
+  list grew past 128 KiB, the Linux limit for one command-line argument. The list grows with every
+  recorded release, because each product keeps its version history. The registry report and the
+  completion check of install, upgrade, rollback and adopt now hand this JSON to `jq` through
+  files.
+
 ## [3.23.2] - 2026-12-04
 
 HiveMem 1.15.1: merging one HiveMem agent into another that already exists keeps the existing

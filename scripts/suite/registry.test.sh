@@ -350,6 +350,12 @@ jq 'del(.services.emberpath)' "$directory/compose.json" > "$HIVE_FIXTURE/next"; 
 jq '.release.version="9.9.9"' "$HIVE_FIXTURE/installation.json" > "$HIVE_FIXTURE/next"; mv "$HIVE_FIXTURE/next" "$HIVE_FIXTURE/installation.json"; expect_drift release-mismatch; reset_fixture
 jq '(.products[]|select(.id=="emberpath")|.versions[0].image)="example.com/wrong@sha256:'"$(printf 'c%.0s' {1..64})"'"' "$HIVE_FIXTURE/products.json" > "$HIVE_FIXTURE/next"; mv "$HIVE_FIXTURE/next" "$HIVE_FIXTURE/products.json"; expect_drift catalog-mismatch; reset_fixture
 printf '{"phase":"ready"}' > "$directory/transaction.json"; expect_drift incomplete-transaction; reset_fixture
+# A registry that has recorded many releases answers with a product list larger than one command
+# line argument may be on Linux (128 KiB); the report still compares it.
+jq '(.products[]|select(.id=="emberpath")|.versions)+=[range(0;1500)|{version:("0.0."+tostring),image:("example.com/emberpath@sha256:"+("d"*64)),storageFormat:"emberpath-v1"}]' "$HIVE_FIXTURE/products.json" > "$HIVE_FIXTURE/next"; mv "$HIVE_FIXTURE/next" "$HIVE_FIXTURE/products.json"
+(( $(wc -c < "$HIVE_FIXTURE/products.json") > 131072 )) || fail 'The large product list fixture is not larger than one argument may be'
+[[ $(status | jq -r .state) == in-sync ]] || { status >&2; fail 'A product list larger than one argument was not compared'; }
+reset_fixture
 # A transaction aborted in its read-only checks changed nothing: it is not drift, but a prepared one is.
 printf '{"phase":"prepared"}' > "$directory/transaction.json"; expect_drift incomplete-transaction; reset_fixture
 printf '{"phase":"aborted","abortedStep":"compatibility"}' > "$directory/transaction.json"
