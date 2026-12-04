@@ -34,6 +34,37 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Suite 3.23.3: status and doctor on a long Registry history
+
+3.23.3 changes the controller only. Every product pin is that of 3.23.2.
+
+**From 3.23.0, 3.23.1 or 3.23.2** the upgrade needs no `--allow-migrations`: no product migrates
+data, and no setting is new, renamed or removed. A code-only `./hive.sh rollback` to 3.23.2 is
+possible.
+
+```bash
+./hive.sh plan    --config ~/.config/hive/ID/installation.json --release 3.23.3
+./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release 3.23.3
+```
+
+From 3.23.0, everything in [the notes for 3.23.1](#suite-3231-magnus-can-renew-hivemem-identities-it-did-not-enroll)
+and [3.23.2](#suite-3232-merge-an-old-hivemem-identity-into-a-live-one) applies too; run
+`./hive.sh post-upgrade` afterwards for the Magnus 4.5.1 host agent. From 3.23.1, the HiveMem 1.15.1
+notes of 3.23.2 apply. **From 3.21.3 or 3.22.x** the upgrade crosses 3.23.0 in the same step:
+follow [Suite 3.23.0](#suite-3230-product-security-releases-the-oathweave-key-store-and-signed-backups)
+with 3.23.3 as the release (`--allow-migrations` is required).
+
+**What you get: `status` and `doctor` work however long the Registry's history grows.** The Hive
+Registry keeps each product's version history, so its product list grows with every recorded
+release. Once that list passed 128 KiB, the Linux limit for one command-line argument, `status`
+and `doctor` stopped with `jq: Argument list too long`. The controller now hands that JSON to
+`jq` through files, in the Registry report and in the completion check of install, upgrade,
+rollback and adoption, which passed it the same way. Backups, pruning and the products themselves
+were not affected.
+
+**Rolling back to 3.23.2** brings back the old controller, and with it the failing `status` and
+`doctor` on such an installation.
+
 ## Suite 3.23.2: merge an old HiveMem identity into a live one
 
 3.23.2 pins HiveMem 1.15.1. Every other pin is that of 3.23.1, and the controller is the same.
