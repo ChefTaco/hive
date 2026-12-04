@@ -4,14 +4,26 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [3.25.0] - 2026-12-04
+
+- Oathweave keeps large role and permission sets within the bearer transport budget. The suite
+  upgrades its resource servers to compatible verifiers alongside the issuer.
+- HiveMem and ChatterMost recover large stores on restart. Emberfold and Ardent process long
+  conversations and reuse verified checkpoint sources. Lucent resumes deliveries past a
+  permanent rejection.
+- HiveSkills reconciles release history incrementally and reclaims deleted archives. Cindertrace
+  purges retained records in bounded batches. Emberpath scores providers from independent samples.
+- Magnus scans the full fleet. Studio and Embermend page large result sets, and HiveXUI follows
+  their cursors and pages fleet selections.
+- Embermend and ChatterMost installations apply their paging index migrations. Follow the
+  [3.25.0 upgrade notes](UPGRADING.md#suite-3250-scale-fixes-for-hive-products).
 
 ### Fixed
 
 - `status` and `doctor` reported `catalog-mismatch` drift for products whose image was rebuilt under
   the same version (such as the datastores' security rebuilds): the Registry keeps one catalog row
-  per version and image digest, and its version-pinned answer returned only the first row
-  recorded, which could be an older image than the one the release pins. Hive Registry 1.8.3
+  per version and image digest, and its version-pinned answer returned the row with the lowest
+  image digest, which could differ from the release pin. Hive Registry 1.8.3
   (image 2.0.21) returns every recorded image of a pinned version, and the controller confirms a
   catalog mismatch in a pinned answer against the full catalog before reporting it, so a Registry
   before 1.8.3 reports no false drift either. Hive Registry 1.8.2 (image 2.0.20) verifies compact

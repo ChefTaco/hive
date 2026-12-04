@@ -34,6 +34,38 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Suite 3.25.0: scale fixes for Hive products
+
+**Identity.** Oathweave 2.10.1 keeps ordinary access tokens in their existing format. When a
+token would exceed its transport budget, it issues signed compact grants without dropping
+roles or permissions. All resource servers pinned by this suite understand both formats.
+Before upgrading an issuer, upgrade every separately operated resource server or SDK
+consumer that accepts its tokens. The suite controller stops the existing managed services
+before starting their replacements. After a rollback to an older suite, get fresh access
+tokens or sign in again if a service still sees a compact token.
+
+**Data.** Installations with suite-managed Embermend or ChatterMost need `--allow-migrations`
+to create their paging indexes. Retain the verified pre-upgrade backup. ChatterMost's PostgreSQL
+rollback mirror is assembled at clean shutdown by default. A rollback to a ChatterMost
+version that reads its entire history from the legacy document still needs a current mirror
+that fits PostgreSQL's JSONB limit. Follow the [backup and restore notes](deployment/BACKUPS.md)
+before attempting a rollback across a datastore format change.
+
+```bash
+./hive.sh plan --config ~/.config/hive/ID/installation.json --release 3.25.0
+./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release 3.25.0
+```
+
+Add `--allow-migrations` if suite-managed Embermend or ChatterMost is installed. If upgrading from before
+3.23.0, also follow [the 3.23.0 upgrade notes](#suite-3230-product-security-releases-the-oathweave-key-store-and-signed-backups).
+Run `./hive.sh post-upgrade` for the matching Magnus 4.5.2 host agent. Its managed profile
+packages pair Ardent 3.10.1 with the reviewed Lucent 0.3.1 extension.
+
+**Registry diagnostics.** If 3.24.0 reported `catalog-mismatch` after an image was rebuilt
+under the same version, compare the running images with the signed manifest. Registry 1.8.1
+selected the lowest recorded digest for a version. Registry 1.8.3 returns every recorded image
+for each requested version, and the controller checks the full catalog before reporting a mismatch.
+
 ## Suite 3.24.0: pruned migration copies and larger Registry answers
 
 3.24.0 pins Hive Registry 1.8.1 (image 2.0.19) and changes the controller. Every other product pin
