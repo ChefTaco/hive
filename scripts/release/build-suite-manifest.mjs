@@ -59,6 +59,26 @@ if (products.embermend) {
 // so it is refused here, as an Embermend without its Magnus bridge is above.
 const newerThan = (name, floor) => typeof products[name]?.version === 'string' && compareVersions(products[name].version, floor) > 0;
 const reaches = (name, floor) => typeof products[name]?.version === 'string' && compareVersions(products[name].version, floor) >= 0;
+// Oathweave 2.10.1 can emit compact grants as soon as it starts. Its older resource servers
+// reject that critical JWT header. Every resource server in a signed plan must know the format.
+if (reaches('oathweave', '2.10.1')) {
+  const compactGrantVerifiers = {
+    'hive-registry': '1.8.2',
+    emberpath: '2.14.1',
+    hivemem: '1.15.2',
+    hiveskills: '1.13.1',
+    magnus: '4.5.2',
+    'magnus-gateway': '4.5.2',
+    cindertrace: '0.13.1',
+    chattermost: '0.13.2',
+    emberfold: '0.8.1',
+    ardentstudio: '0.13.1',
+    embermend: '0.8.1',
+  };
+  for (const [product, version] of Object.entries(compactGrantVerifiers)) {
+    if (products[product]) assert(reaches(product, version), `Oathweave compact grants require ${product} ${version} or newer`);
+  }
+}
 // Emberpath after 2.13.2 administers identity as the signed-in operator, with a token exchange
 // that Oathweave has built in from 2.10.0; an older Oathweave refuses every such call.
 if (newerThan('emberpath', '2.13.2')) assert(reaches('oathweave', '2.10.0'), 'Emberpath after 2.13.2 requires Oathweave 2.10.0 or newer (operator token exchange)');

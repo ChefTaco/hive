@@ -370,12 +370,24 @@ done
 # HiveSkills 1.10.0 moves from managed-format-3 to -5, and Oathweave 2.5.0 from oathweave-v1 to
 # managed-format-2, each with its own migrate; earlier pins keep their formats. Oathweave 2.10.0
 # (the key store migration) moves from managed-format-2 to -3; 2.9.3 stays on -2.
+compact_verifier_pins='
+  .products["hive-registry"].version="1.8.2" |
+  .products.emberpath.version="2.14.1" |
+  .products.hivemem.version="1.15.2" |
+  .products.hiveskills.version="1.13.1" |
+  .products.magnus.version="4.5.2" |
+  .products["magnus-gateway"].version="4.5.2" |
+  .products.cindertrace.version="0.13.1" |
+  .products.chattermost.version="0.13.2" |
+  .products.emberfold.version="0.8.1"'
 for versions in '1.9.1 2.4.0 hiveskills-managed-format-3 oathweave-v1' '1.10.0 2.4.0 hiveskills-managed-format-5 oathweave-v1' '1.11.1 2.5.0 hiveskills-managed-format-5 oathweave-managed-format-2' '1.11.1 2.6.0 hiveskills-managed-format-5 oathweave-managed-format-2' '1.12.0 2.6.0 hiveskills-managed-format-6 oathweave-managed-format-2' '2.0.0 2.6.0 hiveskills-managed-format-6 oathweave-managed-format-2' \
-  '1.12.1 2.9.3 hiveskills-managed-format-6 oathweave-managed-format-2' '1.12.2 2.10.0 hiveskills-managed-format-6 oathweave-managed-format-3' '1.12.3 2.11.4 hiveskills-managed-format-6 oathweave-managed-format-3' '1.12.4 3.0.0 hiveskills-managed-format-6 oathweave-managed-format-3'; do
+  '1.12.1 2.9.3 hiveskills-managed-format-6 oathweave-managed-format-2' '1.12.2 2.10.0 hiveskills-managed-format-6 oathweave-managed-format-3' '1.13.1 2.11.4 hiveskills-managed-format-6 oathweave-managed-format-3' '1.13.2 3.0.0 hiveskills-managed-format-6 oathweave-managed-format-3'; do
   read -r skills identity skills_format identity_format <<< "$versions"
   case "$skills_format" in hiveskills-managed-format-5) skills_from=hiveskills-managed-format-3;; hiveskills-managed-format-6) skills_from=hiveskills-managed-format-5;; *) skills_from=hiveskills-v1;; esac
   identity_from=oathweave-v1; [[ "$identity_format" != oathweave-managed-format-3 ]] || identity_from=oathweave-managed-format-2
-  jq --arg skills "$skills" --arg identity "$identity" '.products.emberpath.version="2.6.0" | .products.hiveskills.version=$skills | .products.oathweave.version=$identity' "$temporary/inputs.json" > "$temporary/format-inputs.json"
+  format_inputs='.products.emberpath.version="2.6.0"'
+  if [[ "$identity" == 2.11.4 || "$identity" == 3.0.0 ]]; then format_inputs=$compact_verifier_pins; fi
+  jq --arg skills "$skills" --arg identity "$identity" "$format_inputs"' | .products.hiveskills.version=$skills | .products.oathweave.version=$identity' "$temporary/inputs.json" > "$temporary/format-inputs.json"
   node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/format-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/format.json" >/dev/null
   jq -e --arg skills "$skills_format" --arg skills_from "$skills_from" --arg identity "$identity_format" --arg identity_from "$identity_from" '
     .components.hiveskills as $h | .components.oathweave as $o |
@@ -390,7 +402,7 @@ done
 # from a release pinning 2.10.0 to one pinning 2.9.3 crosses it, and one between two releases on
 # managed-format-3 does not. The upgrade the other way is the declared migration.
 [[ $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/format-1.12.1.json" "$temporary/format-1.12.2.json") == oathweave ]] || { echo 'A rollback across Oathweave managed-format-3 is not refused' >&2; exit 1; }
-[[ -z $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/format-1.12.2.json" "$temporary/format-1.12.3.json") ]] || { echo 'A rollback within Oathweave managed-format-3 is refused' >&2; exit 1; }
+[[ -z $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/format-1.12.2.json" "$temporary/format-1.13.1.json") ]] || { echo 'A rollback within Oathweave managed-format-3 is refused' >&2; exit 1; }
 jq -e '.components.oathweave.migration.from=="oathweave-managed-format-2"' "$temporary/format-1.12.2.json" >/dev/null || { echo 'Oathweave managed-format-3 does not migrate from managed-format-2' >&2; exit 1; }
 # HiveSkills 1.12.0 refuses a downgrade across managed-format-6: a code-only rollback to a release
 # pinning 1.11.1 crosses it, and one between two releases on format-6 does not.
@@ -442,6 +454,14 @@ for pair in \
   if compatible refused "${pair%%#*}"; then echo "A broken product combination was built: ${pair##*#}" >&2; exit 1; fi
   grep -q "${pair##*#}" "$temporary/pair.err" || { cat "$temporary/pair.err" >&2; echo "The refusal does not name the pair: ${pair##*#}" >&2; exit 1; }
 done
+# The compact-grants issuer ships only with matched bundled verifiers.
+compact_pins="$compact_verifier_pins"' | .products.oathweave.version="2.10.1"'
+compatible compact "$(studio_at 0.13.1) | $compact_pins" || { cat "$temporary/pair.err" >&2; exit 1; }
+if compatible compact "$(studio_at 0.13.1) | $compact_pins | .products[\"hive-registry\"].version=\"1.8.1\""; then
+  echo 'Compact grants shipped with an incompatible Registry' >&2
+  exit 1
+fi
+grep -q 'compact grants require hive-registry 1.8.2' "$temporary/pair.err" || { cat "$temporary/pair.err" >&2; exit 1; }
 # An ingress that lets the captured-skill review routes through ships only with a Magnus that
 # classes them as browser routes.
 printf '# synthetic: {path} == "/api/v1/hermes-registry/held-captures"\n' >> "$root/deployment/Caddyfile"
