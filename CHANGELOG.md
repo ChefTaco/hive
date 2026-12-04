@@ -8,6 +8,16 @@ All notable changes to this project are documented in this file. The format is b
 
 - Registry drift checks request the versions from active signed manifests. This keeps diagnosis independent of how much catalog history has been retained.
 
+### Added
+
+- `backups prune` removes the copies that product migrations leave in their data directories
+  (`data/PRODUCT/migration-backups/pre-migrate-*`, and `FILE.pre-migrate-STAMP.bak` beside a
+  database) once they are older than `keepDays` and a newer restorable pair covers them. They
+  stayed for ever before, and every later backup carried them. `backups list` shows them as
+  `migration-copy`; a copy a state file names, or one behind a symlink, stays. Each removal is
+  recorded in `retention/migration-copies-*.json`. See
+  [product migration copies](deployment/BACKUPS.md#product-migration-copies).
+
 ### Fixed
 
 - Keep large Registry writes, host diagnostics, and signed Skills manifests out of command-line
