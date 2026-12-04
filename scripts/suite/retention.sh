@@ -8,7 +8,9 @@
 # `backups prune` removes, only with --apply, the backup and rehearsal pairs the rules let go:
 # directly under the host's lock on a single host, and in three steps, each under every host's
 # lock, on an installation with several hosts (hive_retention_apply_hosts). Automatic pair
-# pruning is opt-in.
+# pruning is opt-in. `backups prune` also removes, on each host and under its lock, the copies
+# product migrations left in their data directories once a newer restorable pair covers them
+# (retention-host.sh, migration_copies); that never changes what can be restored.
 # See deployment/BACKUPS.md#retention.
 
 hive_retention_default_keep=5
@@ -106,10 +108,17 @@ hive_retention_print() {
     done < <(jq -r --arg host "$host" --arg which "$which" '.[]|select(.host==$host)|.entries[]|select($which=="all" or .remove or (.releaseCopy // false))|
       [(if .remove then "remove" elif (.releaseCopy // false) then "release" else "keep" end),.name,.kind,(if .createdAt>0 then (.createdAt|todate|.[0:10]) else "-" end),(.backupKiB+.rehearsalKiB+.historyKiB|tostring),(.reasons|join("; ")),
        ((.releaseCopyKiB // 0)|tostring),(.copyReleasedAt // "-"),(if (.copyNote // "")=="" then "-" else .copyNote end)]|@tsv' <<< "$plans")
+    while IFS=$'\t' read -r decision name created kib reasons; do
+      printf '  %-7s %-44s %-16s %s %9s%s\n' "$decision" "$name" migration-copy "$created" "$(hive_retention_size "$kib")" "${reasons:+  $reasons}"
+    done < <(jq -r --arg host "$host" --arg which "$which" '.[]|select(.host==$host)|(.migrationCopies // [])[]|select($which=="all" or .remove)|
+      [(if .remove then "remove" else "keep" end),.path,(if .createdAt>0 then (.createdAt|todate|.[0:10]) else "-" end),(.kib|tostring),(.reasons|join("; "))]|@tsv' <<< "$plans")
   done < <(jq -r '.[].host' <<< "$plans")
 }
 
 hive_retention_total() { jq -r '[.[].entries[]|select(.remove)|(.backupKiB+.rehearsalKiB+.historyKiB)]|add // 0' <<< "$1"; }
+# The product migration copies this run removes, and their size in KiB.
+hive_retention_migration_count() { jq '[.[].migrationCopies[]?|select(.remove)]|length' <<< "$1"; }
+hive_retention_migration_total() { jq '[.[].migrationCopies[]?|select(.remove)|.kib]|add // 0' <<< "$1"; }
 # The copies this run releases: of every entry it keeps.
 hive_retention_copies() { jq -c '[.[].entries[]|select((.releaseCopy // false) and (.remove|not))]' <<< "$1"; }
 
@@ -276,6 +285,39 @@ hive_retention_print_released() {
   done < <(jq -r '.[] | .host as $host | .refused[]? | [$host,(.path // "-"),(.reason // "refused")] | @tsv' <<< "$1")
 }
 
+# Removes the plan's product migration copies on every host, each under its own lock. Prints the
+# hosts' results.
+hive_retention_remove_migration_copies() (
+  local input=$1 plans=$2 trigger=$3 host request result results='[]' status=0
+  local configuration
+  configuration=$(hive_retention_snapshot_configuration) || { printf '[]\n'; return 1; }
+  trap 'rm -f -- "$configuration"' EXIT
+  local HIVE_CONFIG=$configuration
+  if ! jq -e --slurpfile config "$HIVE_CONFIG" 'length==($config[0].hosts|length) and all(.[]; . as $plan | $config[0].hosts[$plan.host]!=null and $config[0].hosts[$plan.host].directory==$plan.directory)' <<< "$plans" >/dev/null; then
+    printf 'Hive: backup retention host placement differs from its plan; no migration copy was removed.\n' >&2
+    printf '[]\n'
+    return 1
+  fi
+  while IFS= read -r host; do
+    request=$(jq -c --argjson plans "$plans" --arg host "$host" --arg trigger "$trigger" \
+      '.migrationCopies=[$plans[]|select(.host==$host)|.migrationCopies[]?|select(.remove)|.path] | .trigger=$trigger' <<< "$input")
+    if [[ $(jq '.migrationCopies|length' <<< "$request") == 0 ]]; then continue; fi
+    if result=$(hive_retention_action "$host" retention-migration "$request"); then :; else status=1; fi
+    [[ -z "$result" ]] || results=$(jq -c --argjson result "$result" '.+[$result]' <<< "$results")
+  done < <(jq -r '.hosts|keys[]' "$HIVE_CONFIG")
+  printf '%s\n' "$results"
+  return "$status"
+)
+hive_retention_print_migration_removed() {
+  local host path created bytes
+  while IFS=$'\t' read -r host path created bytes; do
+    printf '  removed %s on %s (migration copy, %s, %s)\n' "$path" "$host" "$created" "$(hive_retention_size "$((bytes / 1024))")"
+  done < <(jq -r '.[] | .host as $host | .removed[] | [$host,.path,.createdAt[0:10],(.bytes|tostring)] | @tsv' <<< "$1")
+  while IFS=$'\t' read -r host path; do
+    printf '  kept %s on %s: no longer removable there\n' "$path" "$host"
+  done < <(jq -r '.[] | .host as $host | .refused[]? | [$host,.] | @tsv' <<< "$1")
+}
+
 # The operator may edit the installation file while a command runs. Keep planning,
 # the final write guard and host transport bound to one private parsed snapshot.
 # Callers own the returned file and install their cleanup trap in a subshell.
@@ -292,7 +334,7 @@ hive_retention_snapshot_configuration() {
 
 # backups list | backups prune [--keep N] [--keep-days D] [--keep-full N] [--apply] | backups schedule ...
 hive_backups_command() (
-  local subcommand=${1:-list} host keep days full settings input plans total results removed copies copy_count copy_total status=0 options usage
+  local subcommand=${1:-list} host keep days full settings input plans total results removed copies copy_count copy_total migration_count migration_total status=0 options usage
   local configuration
   usage='Usage: hive.sh backups list|prune [--keep N] [--keep-days D] [--keep-full N] [--apply] | backups schedule enable|disable|status [--at HH:MM] | backups export ARCHIVE --to DESTINATION [--encrypt RECIPIENT] | backups import --from DIRECTORY [--identity FILE] | backups signing status|init|rotate|distrust FINGERPRINT'
   if [[ "$subcommand" == schedule ]]; then shift; hive_retention_schedule_command "$@"; return; fi
@@ -328,18 +370,20 @@ hive_backups_command() (
   total=$(hive_retention_total "$plans")
   copies=$(hive_retention_copies "$plans")
   copy_count=$(jq length <<< "$copies"); copy_total=$(jq '[.[].releaseCopyKiB]|add // 0' <<< "$copies")
+  migration_count=$(hive_retention_migration_count "$plans"); migration_total=$(hive_retention_migration_total "$plans")
   options=$( [[ -z "${HIVE_RETENTION_KEEP:-}" ]] || printf ' --keep %s' "$keep"; [[ -z "${HIVE_RETENTION_KEEP_DAYS:-}" ]] || printf ' --keep-days %s' "$days"; [[ -z "${HIVE_RETENTION_KEEP_FULL:-}" ]] || printf ' --keep-full %s' "$full")
   if [[ "$subcommand" == list ]]; then
     hive_retention_print "$plans" all
     printf 'The rules above remove %s entries, freeing %s: ./hive.sh backups prune shows them, and --apply removes them.\n' "$(jq '[.[].entries[]|select(.remove)]|length' <<< "$plans")" "$(hive_retention_size "$total")"
     if ((copy_count > 0)); then printf 'They also release %s restored copies, freeing %s; their backups stay restorable.\n' "$copy_count" "$(hive_retention_size "$copy_total")"; fi
+    if ((migration_count > 0)); then printf 'They also remove %s product migration copies, freeing %s; newer restorable pairs cover them.\n' "$migration_count" "$(hive_retention_size "$migration_total")"; fi
     if declare -F hive_backup_exports_print >/dev/null; then hive_backup_exports_print; fi
     return
   fi
   hive_retention_print "$plans" changes
   printf 'Kept: %s entries (./hive.sh backups list shows why).\n' "$(jq '[.[].entries[]|select(.remove|not)]|length' <<< "$plans")"
   if [[ "${HIVE_RETENTION_APPLY:-false}" != true ]]; then
-    if [[ $(jq '[.[].entries[]|select(.remove)]|length' <<< "$plans") == 0 && "$copy_count" == 0 ]]; then
+    if [[ $(jq '[.[].entries[]|select(.remove)]|length' <<< "$plans") == 0 && "$copy_count" == 0 && "$migration_count" == 0 ]]; then
       printf 'Dry run: nothing would be removed.\n'
       return
     fi
@@ -351,9 +395,13 @@ hive_backups_command() (
       printf 'Dry run: %s restored copies would be released, freeing %s; their backups stay restorable and their evidence is kept. Nothing was released. Release them with: ./hive.sh backups prune%s --apply\n' \
         "$copy_count" "$(hive_retention_size "$copy_total")" "$options"
     fi
+    if ((migration_count > 0)); then
+      printf 'Dry run: %s product migration copies would be removed, freeing %s; newer restorable pairs cover them. Nothing was removed. Remove them with: ./hive.sh backups prune%s --apply\n' \
+        "$migration_count" "$(hive_retention_size "$migration_total")" "$options"
+    fi
     return
   fi
-  if [[ $(jq '[.[].entries[]|select(.remove)]|length' <<< "$plans") == 0 && "$copy_count" == 0 ]]; then printf 'Nothing to remove.\n'; return; fi
+  if [[ $(jq '[.[].entries[]|select(.remove)]|length' <<< "$plans") == 0 && "$copy_count" == 0 && "$migration_count" == 0 ]]; then printf 'Nothing to remove.\n'; return; fi
   if [[ $(jq '[.[].entries[]|select(.remove)]|length' <<< "$plans") != 0 ]]; then
     if results=$(hive_retention_apply "$input" "$plans" "${HIVE_RETENTION_TRIGGER:-prune}"); then :; else
       hive_retention_print_removed "$results"
@@ -371,6 +419,15 @@ hive_backups_command() (
     printf 'Released %s restored copies, freeing %s. Their backups stay restorable; ./hive.sh rehearse --archive ID rebuilds a full copy. Each host recorded them under retention/.\n' \
       "$(jq '[.[].released[]]|length' <<< "$results")" "$(hive_retention_size "$(jq '[.[].released[].releasedKiB]|add // 0' <<< "$results")")"
     ((status == 0)) || printf 'Hive: a restored copy could not be released; it is kept unchanged (see above).\n' >&2
+  fi
+  if ((migration_count > 0)); then
+    if results=$(hive_retention_remove_migration_copies "$input" "$plans" "${HIVE_RETENTION_TRIGGER:-prune}"); then :; else
+      status=1; printf 'Hive: a product migration copy could not be removed; see above.\n' >&2
+    fi
+    [[ -n "$results" ]] || results='[]'
+    hive_retention_print_migration_removed "$results"
+    printf 'Removed %s product migration copies, freeing %s. Each host recorded them under retention/.\n' \
+      "$(jq '[.[].removed[]]|length' <<< "$results")" "$(hive_retention_size "$(jq '[.[].removed[].bytes]|add // 0|./1024|floor' <<< "$results")")"
   fi
   return "$status"
 )

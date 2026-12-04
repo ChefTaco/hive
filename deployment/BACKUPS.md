@@ -364,8 +364,30 @@ A release moves the directories into `rehearsals/ID/.releasing.*` on the same fi
 Releasing a copy changes no backup. On an installation with several hosts, `prune --apply`
 releases copies on each host under that host's lock.
 
+### Product migration copies
+
+Before a product migrates its store, it keeps a verified copy of it in its own data directory: a
+`pre-migrate-*` directory in `data/PRODUCT/migration-backups/` (the `--backup-dir` the controller
+passes to every product `migrate`), and for some products also a `FILE.pre-migrate-STAMP.bak`
+beside the database. Nothing reads them once the migration has finished, but they stay in the
+live data directory, so every later backup carries them too, and each migration adds another.
+
+From the first release after 3.23.3, `backups prune` lists each one as a `migration-copy` and
+removes it with `--apply` (and the daily prune) once both of these hold:
+
+- it is older than `keepDays`;
+- a restorable pair taken after it is kept, so the migrated state has a verified way back of its
+  own. The newest restorable pair always stays.
+
+A copy that a state file in the installation directory names stays, as does one reached through
+a symlink or with an unexpected name, which `list` asks you to review. Only those two name patterns
+are ever removed, and only under the product directories in `data/`. Removing one never changes
+what can be restored: the pre-upgrade backup of the migrating upgrade holds the same state.
+Each host records the copies it removed in `retention/migration-copies-TIME-ID.json`.
+
 `prune` is a dry run unless `--apply` is given. It prints each entry it would remove, each restored
-copy it would release, and the space that frees, and changes nothing. `--apply` removes the
+copy it would release, each product migration copy it would remove, and the space that frees, and
+changes nothing. `--apply` removes the
 eligible entries, releases the copies and prints each one; before 3.15.0, only on a
 single-host installation (see [several hosts](#pruning-on-several-hosts)).
 Automatic pruning is off by default; from 3.9.4 an installation can
@@ -471,8 +493,10 @@ for example for a rollback.
 **Records and other copies.** Each host records every prune that removed something in
 `retention/prune-TIME-ID.json` in its installation directory: when, what triggered it, the
 settings, and each removed archive with its kind, time, SHA-256 and size. A prune that released
-restored copies records them in `retention/release-TIME-ID.json`. Retention only removes
-entries under the host's `backups/`, `rehearsals/` and `rehearsal-history/`. Copies kept elsewhere,
+restored copies records them in `retention/release-TIME-ID.json`, and one that removed product
+migration copies in `retention/migration-copies-TIME-ID.json`. Retention only removes entries
+under the host's `backups/`, `rehearsals/` and `rehearsal-history/`, and the
+[product migration copies](#product-migration-copies) under `data/`. Copies kept elsewhere,
 on another machine or by your own backup job, are never touched; use the record's names and
 digests to reconcile them.
 
