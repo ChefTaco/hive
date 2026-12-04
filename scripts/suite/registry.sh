@@ -208,7 +208,10 @@ hive_registry_complete() {
   local observed mismatch body
   observed=$(hive_registry_observed)
   body=$(hive_registry_body complete installed)
-  mismatch=$(jq -n --argjson observed "$observed" --argjson body "$body" '
+  # Registry and host JSON goes to jq through files: one argument is limited to 128 KiB on Linux,
+  # and an installation's catalog with every recorded version outgrows that.
+  mismatch=$(jq -n --slurpfile observed <(printf '%s' "$observed") --slurpfile body <(printf '%s' "$body") '
+    $observed[0] as $observed | $body[0] as $body |
     ($observed|map(.host as $host|.services[]|{key:(.service+"@"+$host),value:.})|from_entries) as $actual |
     [$body.installed[]|select(.status!="external")|. as $entry|$actual[$entry.id+"@"+$entry.inventoryHost] as $service|
       select(($service|not) or $service.state!="running" or ($service.health|IN("","healthy")|not) or $service.imageMatches!=true or $service.image!=$entry.image)|$entry.id]') || return 1
@@ -241,8 +244,11 @@ hive_registry_report() {
     # A registry that serves the inventory view keeps the latest observation for it.
     hive_registry_record_observations "$observed" "$(jq -r 'any(.products[]?;.id=="hive-registry" and .capabilities["inventory.v1"]!=null)' <<< "$list" 2>/dev/null || printf 'false')"
   fi
-  jq -n --argjson observed "$observed" --argjson summary "$summary" --argjson list "$list" --argjson external "$(jq -c '.external // {}|keys' "$HIVE_CONFIG")" '
+  # Through files, not arguments: the product list alone can exceed the 128 KiB argument limit.
+  jq -n --slurpfile observed <(printf '%s' "$observed") --slurpfile summary <(printf '%s' "$summary") --slurpfile list <(printf '%s' "$list") \
+      --argjson external "$(jq -c '.external // {}|keys' "$HIVE_CONFIG")" '
     def drift($code;$detail): {code:$code,detail:$detail};
+    $observed[0] as $observed | $summary[0] as $summary | $list[0] as $list |
     ($observed|map(select(.active))) as $active |
     ($observed|map(.host as $host|.services[]|.+{host:$host})) as $actual |
     (($list.products? // [])|map(select(.installation!=null))) as $recorded |
