@@ -34,10 +34,42 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
-## Unreleased
+## Suite 3.24.0: pruned migration copies and larger Registry answers
 
-Controller requests and diagnostics accept Registry observations and Skills manifests larger than
-128 KiB. This controller change requires no datastore migration or configuration adjustment.
+3.24.0 pins Hive Registry 1.8.1 (image 2.0.19) and changes the controller. Every other product pin
+is that of 3.23.3.
+
+**From 3.23.x** the upgrade needs no `--allow-migrations`: no product migrates data, and no
+setting is new, renamed or removed. A code-only `./hive.sh rollback` to 3.23.3 is possible; the
+Registry's store is unchanged.
+
+```bash
+./hive.sh plan    --config ~/.config/hive/ID/installation.json --release 3.24.0
+./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release 3.24.0
+```
+
+From 3.23.0, everything in [the notes for 3.23.1](#suite-3231-magnus-can-renew-hivemem-identities-it-did-not-enroll)
+applies too; run `./hive.sh post-upgrade` afterwards for the Magnus 4.5.1 host agent. **From
+3.21.3 or 3.22.x** the upgrade crosses 3.23.0 in the same step: follow
+[Suite 3.23.0](#suite-3230-product-security-releases-the-oathweave-key-store-and-signed-backups)
+with 3.24.0 as the release (`--allow-migrations` is required).
+
+**What you get:**
+
+- **Old product migration copies are pruned.** Every product migration keeps a verified copy of
+  that product's store in its data directory, and until now nothing removed them, so every later
+  backup carried them. `backups list` and `backups prune` now show them as `migration-copy`, and
+  `prune --apply` and the daily prune remove one once it is older than `keepDays` and a newer
+  restorable pair is kept. Run `./hive.sh backups prune` after the upgrade to see what it would
+  free. See [product migration copies](deployment/BACKUPS.md#product-migration-copies).
+- **Larger Registry answers and diagnostics.** Registry writes, host diagnostics, JSON `status` and
+  `doctor` reports, support bundles and `skills-prepare` hand their data on through files and
+  streams, so data over Linux's 128 KiB argument limit no longer stops them. `status` and `doctor`
+  also ask the Registry only for the versions the active manifests pin (Hive Registry 1.8.1 serves
+  them; with an older Registry they read the full catalog, as before).
+
+**Rolling back to 3.23.3** keeps every pruned copy pruned and returns `backups prune` to leaving
+migration copies alone.
 
 ## Suite 3.23.3: status and doctor on a long Registry history
 
