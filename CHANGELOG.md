@@ -7,14 +7,18 @@ All notable changes to this project are documented in this file. The format is b
 ## [Unreleased]
 
 - Registry drift checks request the versions from active signed manifests. This keeps diagnosis independent of how much catalog history has been retained.
-- Hive Registry 1.8.0 (image 2.0.18) serves those exact version requests; a caller that names no
-  versions gets the full catalog as before.
+- Hive Registry 1.8.1 (image 2.0.19) serves those exact version requests; a caller that names no
+  versions gets the full catalog as before. Image 2.0.18 (Registry 1.8.0) is not used by any
+  release: its in-container client refused the percent-encoded, dotted version pins, so `status`
+  and `doctor` found the Registry unavailable. The client now accepts a percent-encoded query and
+  still refuses a path that is not plain, and the controller falls back to the full catalog when
+  a Registry client refuses the pins.
 
 ### Added
 
 - `backups prune` removes the copies that product migrations leave in their data directories
-  (`data/PRODUCT/migration-backups/pre-migrate-*`, and `FILE.pre-migrate-STAMP.bak` beside a
-  database) once they are older than `keepDays` and a newer restorable pair covers them. They
+  (`data/PRODUCT/migration-backups/pre-migrate-*`, `data/PRODUCT/STORE/backups/pre-migrate-*`
+  from a product's own first-start migration, and `FILE.pre-migrate-STAMP.bak` beside a database) once they are older than `keepDays` and a newer restorable pair covers them. They
   stayed for ever before, and every later backup carried them. `backups list` shows them as
   `migration-copy`; a copy a state file names, or one behind a symlink, stays. Each removal is
   recorded in `retention/migration-copies-*.json`. See
