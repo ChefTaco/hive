@@ -4,7 +4,14 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [3.23.3] - 2026-12-04
+
+A controller fix: `status` and `doctor` work again on installations whose Hive Registry has
+recorded many releases. Every product pin is that of 3.23.2. No product migrates data and no
+setting changes: from 3.23.0, 3.23.1 or 3.23.2 the upgrade needs no `--allow-migrations`. From a
+release before 3.23.0 the upgrade crosses 3.23.0 in the same step, and everything in
+[its upgrade notes](UPGRADING.md#suite-3230-product-security-releases-the-oathweave-key-store-and-signed-backups)
+applies. See [the notes for 3.23.3](UPGRADING.md#suite-3233-status-and-doctor-on-a-long-registry-history).
 
 ### Fixed
 

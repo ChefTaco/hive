@@ -70,15 +70,15 @@ original launcher checkout when selecting a new release with `--release latest`.
 installed or upgraded the installation, from any directory (see
 [the hive command](deployment/README.md#the-hive-command)).
 
-For example, release 3.23.2 verifies `releases/3.23.2.json` against `releases/3.23.2.json.sig` with the publisher key
+For example, release 3.23.3 verifies `releases/3.23.3.json` against `releases/3.23.3.json.sig` with the publisher key
 in `trust/publisher.pub` before installing product resources, and refuses a manifest pinned to a different
 controller. The setup writes a protected installation file that the same commands accept
 unattended. Use the exact version setup reported for repeatable planning and applying
-(the following is an example for 3.23.2):
+(the following is an example for 3.23.3):
 
 ```bash
-./hive.sh plan    --config ~/.config/hive/ID/installation.json --release 3.23.2
-./hive.sh install --config ~/.config/hive/ID/installation.json --release 3.23.2 --non-interactive --yes
+./hive.sh plan    --config ~/.config/hive/ID/installation.json --release 3.23.3
+./hive.sh install --config ~/.config/hive/ID/installation.json --release 3.23.3 --non-interactive --yes
 ./hive.sh status  --config ~/.config/hive/ID/installation.json
 ./hive.sh doctor  --config ~/.config/hive/ID/installation.json
 ```
