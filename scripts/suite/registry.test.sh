@@ -282,7 +282,7 @@ if [[ "$1" == compose ]]; then
         # The real client (services/hive-registry/src/request-path.ts) refuses anything else.
         [[ "${*: -2:1}" =~ ^/v1/[A-Za-z0-9/_-]*(\?[A-Za-z0-9_=\&%.~+-]*)?$ ]] || exit 2
         [[ ! -e "$state/refuse-pinned" ]] || exit 2
-        cat "$state/products.json";;
+        if [[ -e "$state/pinned-products.json" ]]; then cat "$state/pinned-products.json"; else cat "$state/products.json"; fi;;
       *' GET /v1/products '*) printf '%s\n' "$*" >> "$state/reads.log"; cat "$state/products.json";;
       *' PUT /v1/observations write '*) [[ ! -e "$state/refuse-observations" ]] || exit 1; cat > "$state/observations.json"; printf '{"schema":1,"changes":1,"revision":0}\n';;
       *) exit 1;;
@@ -296,7 +296,7 @@ chmod 700 "$temporary/bin/docker"
 export PATH="$temporary/bin:$PATH" HIVE_FIXTURE="$temporary/fixture"
 mkdir "$HIVE_FIXTURE"
 reset_fixture() {
-  rm -f "$HIVE_FIXTURE/unavailable" "$HIVE_FIXTURE/refuse-pinned"; : > "$HIVE_FIXTURE/reads.log"
+  rm -f "$HIVE_FIXTURE/unavailable" "$HIVE_FIXTURE/refuse-pinned" "$HIVE_FIXTURE/pinned-products.json"; : > "$HIVE_FIXTURE/reads.log"
   jq . "$temporary/compose.json" > "$directory/compose.json"
   printf '{"installation":"example-suite","host":"control","uuid":"fixture"}' > "$directory/installation.json"
   jq -n --arg digest "$(sha256sum "$temporary/release.json"|cut -d ' ' -f1)" '{version:"0.1.0",digest:$digest,plan:"p"}' > "$directory/receipt.json"
@@ -326,6 +326,17 @@ grep -q 'GET /v1/products?versions=pinned&pin=' "$HIVE_FIXTURE/reads.log" && ! g
 grep -q 'GET /v1/products?versions=pinned' "$HIVE_FIXTURE/reads.log" && grep -q ' GET /v1/products read' "$HIVE_FIXTURE/reads.log" ||
   { cat "$HIVE_FIXTURE/reads.log" >&2; fail 'Status did not fall back to the full catalog'; }
 rm -f "$HIVE_FIXTURE/refuse-pinned"
+# A pinned answer from a Registry before 1.8.3 may hold an older image of a pinned version: the
+# report confirms a catalog mismatch against the full catalog before reporting it.
+: > "$HIVE_FIXTURE/reads.log"
+jq '.products[0].versions[0].image="registry.example.com/rebuilt@sha256:"+("e"*64)' "$HIVE_FIXTURE/products.json" > "$HIVE_FIXTURE/pinned-products.json"
+[[ $(status | jq -r .state) == in-sync ]] || { status >&2; fail 'An older image in a pinned answer reported drift that the full catalog does not have'; }
+grep -q 'GET /v1/products?versions=pinned' "$HIVE_FIXTURE/reads.log" && grep -q ' GET /v1/products read' "$HIVE_FIXTURE/reads.log" ||
+  { cat "$HIVE_FIXTURE/reads.log" >&2; fail 'Status did not confirm the mismatch against the full catalog'; }
+# Real drift stays drift: the full catalog has the older image too.
+cp "$HIVE_FIXTURE/products.json" "$HIVE_FIXTURE/products.saved.json"; cp "$HIVE_FIXTURE/pinned-products.json" "$HIVE_FIXTURE/products.json"
+expect_drift catalog-mismatch
+cp "$HIVE_FIXTURE/products.saved.json" "$HIVE_FIXTURE/products.json"; rm -f "$HIVE_FIXTURE/pinned-products.json" "$HIVE_FIXTURE/products.saved.json"
 # Status lists the pending setup checklist items for the operator on stderr, and in the JSON.
 "$ROOT/hive.sh" status --config "$temporary/config.json" 2> "$temporary/status.err" | jq -e '.registry|has("setup")|not' >/dev/null || fail 'A registry without a checklist reported one'
 ! grep -q 'Setup checklist' "$temporary/status.err" || fail 'Status listed a checklist the registry does not have'

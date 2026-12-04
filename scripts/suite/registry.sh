@@ -234,7 +234,7 @@ hive_registry_failed() {
 
 # Compares the registry to what the hosts actually run. Prints one JSON object.
 hive_registry_report() {
-  local observed host path pins summary='null' list='null'
+  local observed host path='' pins summary='null' list='null' report
   observed=$(hive_registry_observed)
   host=$(hive_registry_host)
   if jq -e 'any(.[];.active) and (any(.[].services[];.service=="hive-registry")|not)' <<< "$observed" >/dev/null; then
@@ -261,6 +261,20 @@ hive_registry_report() {
     # A registry that serves the inventory view keeps the latest observation for it.
     hive_registry_record_observations "$observed" "$(jq -r 'any(.products[]?;.id=="hive-registry" and .capabilities["inventory.v1"]!=null)' <<< "$list" 2>/dev/null || printf 'false')"
   fi
+  report=$(hive_registry_compare "$observed" "$summary" "$list") || return 1
+  # A pinned answer from a Registry before 1.8.3 holds one image per version, which may be an older
+  # rebuild than the one the release pins: confirm a catalog mismatch against the full catalog.
+  if [[ "$path" == *'versions=pinned'* ]] && jq -e 'any(.drift[]?;.code=="catalog-mismatch")' <<< "$report" >/dev/null; then
+    list=$(hive_registry_action "$host" registry-read '{"path":"/v1/products"}' 2>/dev/null) || list=null
+    jq -e . <<< "$list" >/dev/null 2>&1 || list=null
+    report=$(hive_registry_compare "$observed" "$summary" "$list") || return 1
+  fi
+  printf '%s\n' "$report"
+}
+
+# The report of OBSERVED hosts against the Registry's SUMMARY and product LIST. Prints one JSON object.
+hive_registry_compare() {
+  local observed=$1 summary=$2 list=$3
   # Through files, not arguments: the product list alone can exceed the 128 KiB argument limit.
   jq -n --slurpfile observed <(printf '%s' "$observed") --slurpfile summary <(printf '%s' "$summary") --slurpfile list <(printf '%s' "$list") \
       --argjson external "$(jq -c '.external // {}|keys' "$HIVE_CONFIG")" '

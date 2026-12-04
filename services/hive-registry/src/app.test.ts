@@ -234,6 +234,25 @@ describe('Hive Registry API', () => {
       assert.ok(Buffer.byteLength(JSON.stringify(result.body)) < 10_000);
     });
 
+    it('returns every recorded image of a pinned version', async () => {
+      // A rebuilt image records the same version again under a new digest; the pinned answer must
+      // still contain the one the signed release pins, whichever was recorded first.
+      const data = await start();
+      assert.equal((await call('POST', '/v1/sync', { token: writeToken, body: syncBody('complete', 'installed') })).status, 200);
+      const db = new DatabaseSync(join(data, 'registry.sqlite'));
+      try {
+        db.prepare(`INSERT INTO catalog_versions VALUES ('emberpath', '1.0.0', ?, ?, 'emberpath-v1', '0.9.0', '2000-01-01T00:00:00Z')`)
+          .run('registry.example.com/emberpath@' + digest('e'), digest('e'));
+      } finally { db.close(); }
+      const all = (await call('GET', '/v1/products/emberpath', { token: readToken })).body.versions;
+      const result = await call('GET', '/v1/products?versions=pinned&pin=emberpath%401.0.0', { token: readToken });
+      assert.equal(result.status, 200);
+      const pinned = result.body.products.find((product: { id: string }) => product.id === 'emberpath').versions;
+      assert.equal(pinned.length, 2);
+      assert.deepEqual(new Set(pinned.map((version: { image: string }) => version.image)), new Set(all.filter((version: { version: string }) => version.version === '1.0.0').map((version: { image: string }) => version.image)));
+      assert.equal(pinned[0].image, 'registry.example.com/emberpath@' + digest('e'));
+    });
+
     it('drops a removed release product only on completion and keeps its catalog versions', async () => {
       await sync();
       const body = syncBody('begin', 'activating', 'd') as any;
