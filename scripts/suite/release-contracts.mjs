@@ -171,6 +171,8 @@ export function applyStorageRecovery(manifest, recovery) {
 // installs initialize with automatic migration and record the new format directly.
 // Releases pinning older product versions keep their original formats byte for byte.
 const PRODUCT_FORMATS = Object.freeze({
+  // Studio 0.12.0 adds migrations 13–17. The previous image refuses the migrated database.
+  ardentstudio: Object.freeze([{ since: '0.12.0', storageFormat: 'ardentstudio-schema-17', from: 'ardentstudio-v1' }]),
   // Emberpath 2.6.0's managed-format-3 adds the nullable execution columns and indexes of Trace;
   // it migrates from managed-format-2, so an installation still on emberpath-v1 (a release before
   // 3.4.0) upgrades through a release that pins Emberpath 2.2.0 to 2.5.x first.
@@ -189,7 +191,14 @@ const PRODUCT_FORMATS = Object.freeze({
   // Oathweave 2.5.0 and 2.6.0 add five SQLite migrations, one of which drops a column, and refuse to
   // start with any of them pending while HIVE_AUTO_MIGRATE is false; no earlier Oathweave reads the
   // migrated database. Its migrate takes the same backup directory argument.
-  oathweave: Object.freeze([{ since: '2.5.0', storageFormat: 'oathweave-managed-format-2', from: 'oathweave-v1' }]),
+  // Oathweave 2.10.0 adds the key store migration (two tables and a permission on the system
+  // roles). It refuses to start with it pending, and 2.9.3 and older refuse a database that has it,
+  // so a code-only rollback across it is refused too. An installation still on oathweave-v1 (a
+  // release before 3.15.0) upgrades through a release that pins Oathweave 2.5.0 to 2.9.x first.
+  oathweave: Object.freeze([
+    { since: '2.5.0', storageFormat: 'oathweave-managed-format-2', from: 'oathweave-v1' },
+    { since: '2.10.0', storageFormat: 'oathweave-managed-format-3', from: 'oathweave-managed-format-2' },
+  ]),
 });
 const PRODUCT_MIGRATION = Object.freeze(['migrate', '--backup-dir', '/data/migration-backups']);
 const atLeast = (version, since) => compareVersions(version, since) >= 0;

@@ -3,6 +3,7 @@
 // over `docker compose exec`, so a controller and a host need no Node runtime and the
 // write credential stays in its protected file, mounted only in this container.
 import { readFileSync } from 'node:fs';
+import { requestPathAllowed } from './request-path.js';
 
 const port = process.env.HIVE_REGISTRY_PORT ?? '8095';
 const base = `http://127.0.0.1:${port}`;
@@ -40,7 +41,7 @@ switch (command) {
   }
   case 'request': {
     const [method, path, kind = 'read'] = args;
-    if (!method || !path || !/^(GET|POST|PUT|DELETE)$/.test(method) || !/^\/v1\/[A-Za-z0-9/_?=&-]*$/.test(path) || !/^(public|read|write)$/.test(kind)) {
+    if (!method || !path || !/^(GET|POST|PUT|DELETE)$/.test(method) || !requestPathAllowed(path) || !/^(public|read|write)$/.test(kind)) {
       console.error('Usage: request METHOD /v1/PATH [public|read|write]');
       process.exit(2);
     }

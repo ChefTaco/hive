@@ -5,7 +5,9 @@
 # controller lock, only the names the controller passes that this host still finds removable, and
 # records what it removed under retention/. retention-release releases the restored copies of
 # passed rehearsals (rehearsal-copy-host.sh) for the names the controller passes, keeping the
-# newest keepFull; it never removes a backup or a rehearsal's evidence.
+# newest keepFull; it never removes a backup or a rehearsal's evidence. retention-migration removes
+# the product migration copies the controller passes that this host still finds removable
+# (migration_copies); every plan lists them as migrationCopies.
 # On an installation with several hosts, pairs are removed in phases instead of retention-apply,
 # each under this host's lock. retention-hold sets aside the names that this host still finds
 # removable (renamed to .held-TOKEN-NAME beside them, where no command finds them) and records
@@ -69,8 +71,8 @@ mtime() { stat -c %Y -- "$1" 2>/dev/null || printf '0\n'; }
 # backup digest or path in any of them protects that archive. Plans protect a rehearsal only
 # from the receipt, the transaction and the recovery records: every schema-upgrade record names
 # its own plan, and would otherwise keep every rehearsal for ever.
-references=$(mktemp); plans=$(mktemp)
-trap 'rm -f -- "$references" "$plans"; if declare -F restore_installation_owner >/dev/null; then restore_installation_owner; fi' EXIT
+references=$(mktemp); plans=$(mktemp); entries_file=$(mktemp)
+trap 'rm -f -- "$references" "$plans" "$entries_file"; if declare -F restore_installation_owner >/dev/null; then restore_installation_owner; fi' EXIT
 for file in "$directory"/*.json; do
   [[ -f "$file" && ! -L "$file" ]] || continue
   jq -r --arg file "${file##*/}" '..|strings|select(test("[\t\n]")|not)|$file+"\t"+.' "$file" >> "$references" 2>/dev/null || true
@@ -177,7 +179,54 @@ plan_entries() {
       .copyNote=([$mine[]|select(.release|not)|.reason|select(.!="")]|unique|join("; ")))' <<< "$entries"
 }
 
-# The set-aside path of NAME in PARENT (backups, rehearsals, rehearsal-history) under TOKEN.
+# Product migration copies. Every product migration keeps a verified copy of that product's store:
+# a pre-migrate-* directory in data/PRODUCT/migration-backups/ (the --backup-dir the controller
+# passes) or, for a migration a product runs on its own first start, in
+# data/PRODUCT/STORE/backups/, and some products also a FILE.pre-migrate-STAMP.bak beside their
+# database. Nothing reads
+# them once the migration finished, yet every later backup carries them. One is removable when it
+# is older than keepDays and a restorable pair taken after it is kept, so the migrated state has a
+# verified way back of its own; a state file that mentions it keeps it. Removing one never changes
+# what can be restored. ENTRIES is a file holding the JSON array of plan_entries.
+migration_pattern='^data/[a-z0-9][a-z0-9-]{0,47}/(migration-backups/pre-migrate-[A-Za-z0-9-]{1,96}|[A-Za-z0-9][A-Za-z0-9._-]{0,63}/backups/pre-migrate-[A-Za-z0-9-]{1,96}|[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}\.pre-migrate-[0-9]{8}T[0-9]{6}Z\.bak)$'
+# True when DIRECTORY/RELATIVE and every directory between them is a real path, not a link.
+migration_path_safe() { # RELATIVE
+  local relative=$1 path=$directory part
+  local -a parts
+  [[ "$relative" =~ $migration_pattern ]] || return 1
+  IFS=/ read -r -a parts <<< "$relative"
+  for part in "${parts[@]}"; do
+    path="$path/$part"
+    [[ ! -L "$path" ]] || return 1
+  done
+  [[ -e "$path" ]]
+}
+migration_copies() { # ENTRIES
+  local entries=$1 path relative
+  {
+    if [[ -d "$directory/data" && ! -L "$directory/data" ]]; then
+      for path in "$directory"/data/*/migration-backups/pre-migrate-* "$directory"/data/*/*/backups/pre-migrate-* "$directory"/data/*/*/*.pre-migrate-*.bak; do
+        [[ -e "$path" || -L "$path" ]] || continue
+        relative=${path#"$directory"/}
+        if migration_path_safe "$relative"; then
+          jq -nc --arg path "$relative" --arg product "$(cut -d/ -f2 <<< "$relative")" --argjson created "$(mtime "$path")" --argjson kib "$(kib "$path")" \
+            '{path:$path,name:($path|split("/")|last),product:$product,createdAt:$created,kib:$kib}'
+        else
+          jq -nc --arg path "$relative" '{path:$path,name:($path|split("/")|last),product:"",createdAt:0,kib:0,unsafe:true}'
+        fi
+      done
+    fi
+  } | jq -sc --slurpfile entries "$entries" --argjson days "$keep_days" --argjson now "$(date +%s)" --rawfile references "$references" '
+    ($references|split("\n")|map(select(length>0)|split("\t")|{file:.[0],value:(.[1:]|join("\t"))})) as $refs |
+    # The newest restorable pair this prune keeps: the rules never remove the newest one.
+    ([$entries[0][]|select(.kind=="restorable" and (.remove|not))|.createdAt]|max // 0) as $restorable |
+    map(. as $c | .reasons=([
+      (if .unsafe then "a link or an unexpected name: review it" else empty end),
+      (if (.unsafe|not) and ($now - .createdAt) < ($days*86400) then "newer than \($days) days" else empty end),
+      (if (.unsafe|not) and $restorable <= .createdAt then "no restorable pair taken after it" else empty end),
+      ([$refs[]|select(.value|contains($c.name))|.file]|unique[]|"named by \(.)")
+    ]) | .remove=((.reasons|length)==0)) | sort_by(.createdAt,.path)'
+}
 token_pattern='^[a-f0-9]{16}$'
 held_path() { printf '%s/%s/.held-%s-%s\n' "$directory" "$1" "$2" "$3"; }
 hold_record() { printf '%s/retention/hold-%s.json\n' "$directory" "$1"; }
@@ -214,9 +263,10 @@ put_back() { # TOKEN [COMMITTED]
 }
 
 report() {
-  jq -c --arg host "$host" --arg directory "$directory" --argjson keep "$keep" --argjson days "$keep_days" --arg release "$(jq -r '.version // ""' "$directory/receipt.json" 2>/dev/null || true)" \
+  cat > "$entries_file"
+  jq -c --slurpfile migration <(migration_copies "$entries_file") --arg host "$host" --arg directory "$directory" --argjson keep "$keep" --argjson days "$keep_days" --arg release "$(jq -r '.version // ""' "$directory/receipt.json" 2>/dev/null || true)" \
     --argjson free "$(df -Pk -- "$directory" | awk 'NR==2 {print $4}')" \
-    --argjson keepFull "$keep_full" --argjson holds "$(holds)" '{schema:1,host:$host,directory:$directory,release:$release,keep:$keep,keepDays:$days,keepFull:$keepFull,freeKiB:$free,holds:$holds,held:([$holds[].names[]]|unique),entries:.}'
+    --argjson keepFull "$keep_full" --argjson holds "$(holds)" '{schema:1,host:$host,directory:$directory,release:$release,keep:$keep,keepDays:$days,keepFull:$keepFull,freeKiB:$free,holds:$holds,held:([$holds[].names[]]|unique),entries:.,migrationCopies:$migration[0]}' "$entries_file"
 }
 
 # Writes the prune record of REMOVED (a JSON array) under retention/.
@@ -353,6 +403,33 @@ case "$action" in
       chmod 600 "$record.tmp"; mv -T -- "$record.tmp" "$record"
     fi
     jq -nc --arg host "$host" --argjson results "$results" '{host:$host,released:[$results[]|select(.status=="released")],refused:[$results[]|select(.status!="released" and .status!="already-released")]}'
+    exit "$status";;
+  retention-migration)
+    # Removes the product migration copies the controller passes that this host still finds
+    # removable now, and records them under retention/.
+    requested=$(jq -c '.retention.migrationCopies // []' <<< "$input")
+    jq -e 'type=="array" and all(.[]; type=="string")' <<< "$requested" >/dev/null || die 'Invalid retention request'
+    trigger=$(jq -r '.retention.trigger // "prune"' <<< "$input")
+    [[ "$trigger" =~ ^(prune|schedule|upgrade)$ ]] || die 'Invalid retention trigger'
+    plan_entries > "$entries_file"
+    copies=$(migration_copies "$entries_file")
+    removed='[]' status=0
+    while IFS= read -r relative; do
+      migration_path_safe "$relative" || { printf 'Hive host: %s is no longer a plain path; it was kept\n' "$relative" >&2; status=1; continue; }
+      rm -rf --one-file-system -- "${directory:?}/$relative" || { printf 'Hive host: %s could not be removed completely; review it\n' "$relative" >&2; status=1; break; }
+      removed=$(jq -c --argjson copy "$(jq -c --arg path "$relative" '.[]|select(.path==$path)' <<< "$copies")" '.+[$copy|{path,product,createdAt:(.createdAt|todate),bytes:(.kib*1024)}]' <<< "$removed")
+    done < <(jq -r --argjson requested "$requested" '.[]|select(.remove and (.path as $path|$requested|index($path)!=null))|.path' <<< "$copies")
+    if [[ $(jq length <<< "$removed") != 0 ]]; then
+      [[ ! -L "$directory/retention" ]] || die 'Unsafe retention record directory'
+      install -d -m 700 "$directory/retention"
+      record="$directory/retention/migration-copies-$(date -u +%Y%m%dT%H%M%SZ)-$(openssl rand -hex 4).json"
+      jq -n --argjson removed "$removed" --arg at "$(date -u +%FT%TZ)" --arg host "$host" --arg installation "$installation" --arg release "$(jq -r '.version // ""' "$directory/receipt.json" 2>/dev/null || true)" \
+        --arg trigger "$trigger" --argjson days "$keep_days" \
+        '{schema:1,at:$at,trigger:$trigger,installation:$installation,host:$host,release:$release,keepDays:$days,removedMigrationCopies:$removed,freedBytes:([$removed[].bytes]|add // 0)}' > "$record.tmp"
+      chmod 600 "$record.tmp"; mv -T -- "$record.tmp" "$record"
+    fi
+    jq -nc --arg host "$host" --argjson requested "$requested" --argjson removed "$removed" \
+      '{host:$host,removed:$removed,refused:[$requested[]|select(. as $path|[$removed[].path]|index($path)|not)]}'
     exit "$status";;
   *) die 'Unknown retention action';;
 esac

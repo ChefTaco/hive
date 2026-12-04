@@ -54,7 +54,8 @@ const names=['__Host-oathweave_sso','iam_refresh','hive_router_admin','hivemem_d
 const server=https.createServer({key:fs.readFileSync('/config/console.key'),cert:fs.readFileSync('/config/console.crt')},(req,res)=>{
  if(req.url==='/v1/stream'||req.url==='/api/v1/events/stream'){res.writeHead(200,{'Content-Type':'text/event-stream'});res.write('data: first\\n\\n');setTimeout(()=>res.end('data: last\\n\\n'),350);return;}
  res.setHeader('Set-Cookie',names.map(name=>name+'=obviously-fake-native; Path=/; Secure; HttpOnly'));
- res.setHeader('Content-Type','application/json');const chunks=[];req.on('data',chunk=>chunks.push(chunk));req.on('end',()=>res.end(JSON.stringify({path:req.url,method:req.method,authorization:req.headers.authorization,cookie:req.headers.cookie,origin:req.headers.origin,headers:req.headers,body:Buffer.concat(chunks).toString()})));
+ if(req.url.includes('own-policy'))res.setHeader('Content-Security-Policy',"default-src 'self'");
+ res.setHeader('Content-Type','application/json');const chunks=[];let size=0;req.on('data',chunk=>{size+=chunk.length;if(size<=65536)chunks.push(chunk);});req.on('end',()=>res.end(JSON.stringify({path:req.url,method:req.method,authorization:req.headers.authorization,cookie:req.headers.cookie,origin:req.headers.origin,headers:req.headers,size,body:Buffer.concat(chunks).toString()})));
 });
 server.on('upgrade',(req,socket)=>{const accept=crypto.createHash('sha1').update(req.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');socket.write('HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: '+accept+'\\r\\nX-Fixture-Cookie: '+req.headers.cookie+'\\r\\n\\r\\n');socket.write(Buffer.from([129,2,111,107]));setTimeout(()=>socket.destroy(),2000);});
 server.listen(9443,'0.0.0.0');
@@ -63,7 +64,7 @@ plain.listen(8096,'0.0.0.0');
 const studio=http.createServer((req,res)=>{
  res.setHeader('Set-Cookie','hive_studio_forged=obviously-fake; Path=/');
  if(req.url.endsWith('/stream')){res.writeHead(200,{'Content-Type':'text/event-stream'});res.write('data: first\\n\\n');setTimeout(()=>res.end('data: last\\n\\n'),350);return;}
- res.setHeader('Content-Type','application/json');const chunks=[];req.on('data',chunk=>chunks.push(chunk));req.on('end',()=>res.end(JSON.stringify({path:req.url,method:req.method,headers:req.headers,body:Buffer.concat(chunks).toString()})));
+ res.setHeader('Content-Type','application/json');const chunks=[];let size=0;req.on('data',chunk=>{size+=chunk.length;if(size<=65536)chunks.push(chunk);});req.on('end',()=>res.end(JSON.stringify({path:req.url,method:req.method,headers:req.headers,size,body:Buffer.concat(chunks).toString()})));
 });
 studio.listen(8097,'0.0.0.0');
 const registry=http.createServer((req,res)=>{res.setHeader('Set-Cookie','hive_registry_forged=obviously-fake; Path=/');res.setHeader('Content-Type','application/json');res.end(JSON.stringify({path:req.url,method:req.method,authorization:req.headers.authorization,cookie:req.headers.cookie,origin:req.headers.origin}));});
@@ -318,13 +319,87 @@ gateway.listen(4310,'0.0.0.0');
     503,
     'Mismatched upstream certificate name was accepted',
   );
+  // A product path that could read differently at the ingress and at the product never reaches
+  // a product: empty and dot segments (also encoded), backslashes, encoded slashes and control
+  // bytes, under every product prefix and whatever the cleaned path would have matched.
+  for (const prefix of ['/api/emberpath', '/api/oathweave', '/api/hivemem', '/api/hiveskills', '/api/cindertrace', '/api/chattermost', '/api/ardentstudio', '/api/emberfold', '/api/v4', '/api/v1/security-fusion', '/v1', '/memory'])
+    for (const suffix of ['//users', '/a//b', '/a/../b', '/a/./b', '/a/..', '/a/.', '/a/..?x=1', '/a/%2e%2e/b', '/a/%2E/b', '/a/.%2e/b', '/a%2Fb', '/a%2fb', '/a/..%2fb', '/a%5Cb', '/a\\b', '/a%00', '/a%0d%0ab', '/a%7f']) {
+      const result = await request(prefix + suffix, headers);
+      assert.equal(result.status, 404, prefix + suffix + ' was not refused');
+      assert.equal(result.body, 'API unavailable', prefix + suffix + ' reached a product: ' + result.body.slice(0, 200));
+    }
+  for (const path of ['//api/emberpath/providers', '/x/../api/oathweave/users', '/./v1/models', '/API/hivemem/a%2fb', '/ui/..%2f../memory/v1/memories', '/api%2Fhivemem/memories', '/api-docs//x']) {
+    const result = await request(path, headers);
+    assert.equal(result.status, 404, path + ' was not refused');
+    assert.doesNotMatch(result.body, /"path"/, path + ' reached a product');
+  }
+  // Ordinary names keep working: dots inside a segment, other encoded characters and a query
+  // that carries slashes or dot segments.
+  for (const [input, expected] of [
+    ['/api/hivemem/memories/a.b..c', '/v1/memories/a.b..c'],
+    ['/api/emberpath/providers/.hidden', '/api/providers/.hidden'],
+    ['/v1/models/example-4.1', '/v1/models/example-4.1'],
+    ['/api/oathweave/users/alice@example.com', '/api/v1/users/alice@example.com'],
+    ['/api/chattermost/api/v4/files/a%20b%2525', '/api/v4/files/a%20b%2525'],
+    ['/memory/v1/memories?path=%2F..%2Fa//b&next=/a/../b', '/v1/memories?path=%2F..%2Fa//b&next=/a/../b'],
+  ]) {
+    const result = await request(input, headers);
+    assert.equal(result.status, 200, input + ' was refused');
+    assert.equal(JSON.parse(result.body).path, expected, input);
+  }
+  // Forwarded and X-Real-IP name a client address to servers that read them; no product gets
+  // one a caller sent, over either kind of upstream.
+  for (const input of ['/api/emberpath/providers', '/api/oathweave/users', '/v1/models', '/memory/v1/memories', '/api/emberfold/v1/health', '/api/ardentstudio/v1/projects']) {
+    const received = JSON.parse((await request(input, { ...headers, Forwarded: 'for=192.0.2.1;proto=https', 'X-Real-IP': '192.0.2.1' })).body);
+    assert.equal(received.headers.forwarded, undefined, input + ' passed on a caller Forwarded header');
+    assert.equal(received.headers['x-real-ip'], undefined, input + ' passed on a caller X-Real-IP header');
+  }
+  // An API answer without a policy of its own gets one that renders it inert as a document; a
+  // product's own policy stays, and paths outside /api/ are left alone.
+  const inert = "default-src 'none'; frame-ancestors 'none'; sandbox";
+  for (const path of ['/api/hivemem/memories', '/api/oathweave/users', '/api/v4/users/me', '/api/unknown', '/api/emberpath/a//b'])
+    assert.equal((await request(path, headers)).headers['content-security-policy'], inert, path + ' has no fallback content policy');
+  assert.equal((await request('/api/emberpath/own-policy', headers)).headers['content-security-policy'], "default-src 'self'", 'A product content policy was replaced');
+  for (const path of ['/v1/models', '/memory/v1/memories'])
+    assert.equal((await request(path, headers)).headers['content-security-policy'], undefined, path + ' got an API content policy');
+  assert.notEqual(console_.headers['content-security-policy'], inert, 'The console lost its own content policy');
+  // Request bodies: each route takes its product's largest request and no more.
+  const sized = (bytes) => Buffer.alloc(bytes, 'x');
+  const post = (path, bytes, target = options) => request(path, { Authorization: headers.Authorization, 'Content-Type': 'application/octet-stream', 'Content-Length': String(bytes) }, 'POST', sized(bytes), target);
+  const MiB = 1024 * 1024;
+  for (const [path, limit] of [
+    ['/api/cindertrace/security-fusion/ingest/events', 1 * MiB],
+    ['/api/v1/security-fusion/ingest/events', 1 * MiB],
+    ['/api/emberpath/config/import', 4 * MiB],
+    ['/api/oathweave/users', 10 * MiB],
+    ['/api/emberfold/v1/recall', 16 * MiB],
+    ['/api/chattermost/api/v4/files', 32 * MiB],
+    ['/api/v4/files', 32 * MiB],
+    ['/api/hivemem/admin/workspaces/w1/import', 64 * MiB],
+    ['/memory/v1/admin/workspaces/w1/import', 64 * MiB],
+    ['/v1/audio/transcriptions', 64 * MiB],
+    ['/api/ardentstudio/v1/projects/p1/files', 64 * MiB],
+  ]) {
+    const accepted = await post(path, limit);
+    assert.equal(accepted.status, 200, path + ' refused a body at its limit');
+    if ('size' in JSON.parse(accepted.body)) assert.equal(JSON.parse(accepted.body).size, limit, path + ' did not deliver the whole body');
+    assert.equal((await post(path, limit + 1)).status, 413, path + ' accepted a body over its limit');
+  }
+  assert.equal((await post('/api/magnus/commands', 4 * MiB + 1)).status, 413, 'The Magnus browser routes accepted a body over their limit');
+  assert.equal((await post('/api/magnus/commands', 1 * MiB)).status, 200, 'The Magnus browser routes refused an ordinary body');
+  assert.equal((await post('/api/magnus/terminal/input', 256 * 1024 + 1)).status, 413, 'The terminal routes accepted a body over their limit');
+  assert.equal((await request('/api/registry/v1/products', { Authorization: headers.Authorization, 'Content-Length': String(16 * 1024 + 1) }, 'GET', sized(16 * 1024 + 1))).status, 413, 'The registry routes accepted a request body');
   // Behind an outer reverse proxy (HIVE_INGRESS_TRUSTED_PROXIES): the proxy's X-Forwarded-For is
   // read from the right, skipping trusted proxies, and the product still receives one address.
   // This test connects from a private address, as that proxy would.
   const proxiedName = network + '-edge-proxied';
   containers.push(proxiedName);
-  const viaProxy = { ...options, port: await startIngress(proxiedName, [...env, '-e', 'HIVE_INGRESS_TRUSTED_PROXIES=private_ranges'], join(temporary, 'state-proxied')) };
+  const viaProxy = { ...options, port: await startIngress(proxiedName, [...env, '-e', 'HIVE_INGRESS_TRUSTED_PROXIES=private_ranges', '-e', 'HIVE_INGRESS_MAX_BODY_CINDERTRACE=2MiB'], join(temporary, 'state-proxied')) };
   await waitReady(viaProxy);
+  // config/ingress.env raises one product's ceiling for an installation configured to take more.
+  assert.equal((await post('/api/cindertrace/security-fusion/ingest/events', 2 * MiB, viaProxy)).status, 200, 'A raised body limit was not applied');
+  assert.equal((await post('/api/cindertrace/security-fusion/ingest/events', 2 * MiB + 1, viaProxy)).status, 413, 'A raised body limit was not enforced');
+  assert.equal((await post('/api/oathweave/users', 10 * MiB + 1, viaProxy)).status, 413, 'Raising one body limit changed another');
   for (const [sent, expected] of [
     ['198.51.100.7', '198.51.100.7'],
     ['203.0.113.9, 198.51.100.7', '198.51.100.7'],
@@ -403,6 +478,15 @@ gateway.listen(4310,'0.0.0.0');
     ['/api/magnus/hermes/summary', '/api/v1/hermes/summary'],
     ['/api/magnus/heartbeat/stream/stats', '/api/v1/heartbeat/stream/stats'],
     ['/api/magnus/discovery/scan', '/api/v1/discovery/scan', 'POST', '{"synthetic":true}'],
+    // The console's review of captured skills: the captures that wait, one revision to read, and
+    // an administrator's decision (browser routes from the Magnus release that publishes their
+    // contracts). Consent is recorded for any kind of revision; only a skill can be refused.
+    ['/api/magnus/hermes-registry/held-captures', '/api/v1/hermes-registry/held-captures'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3', '/api/v1/hermes-registry/revisions/skill/example-skill/3'],
+    ['/api/magnus/hermes-registry/revisions/plugin/example-plugin/12', '/api/v1/hermes-registry/revisions/plugin/example-plugin/12'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3/consent', '/api/v1/hermes-registry/revisions/skill/example-skill/3/consent', 'POST', '{"evidence":"Synthetic evidence of a review."}'],
+    ['/api/magnus/hermes-registry/revisions/plugin/example-plugin/12/consent', '/api/v1/hermes-registry/revisions/plugin/example-plugin/12/consent', 'POST', '{"evidence":"Synthetic evidence of a review."}'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3/reject', '/api/v1/hermes-registry/revisions/skill/example-skill/3/reject', 'POST', '{"reason":"Synthetic reason."}'],
   ]) {
     const result = await request(input, magnusHeaders, method, payload);
     assert.equal(result.status, 200, input);
@@ -438,8 +522,84 @@ gateway.listen(4310,'0.0.0.0');
       assert.equal(JSON.parse((await request(content, { ...magnusHeaders, Range: 'bytes=0-1', 'If-Range': '"x"' })).body).headers[name], undefined, 'A range request forwarded ' + name);
   }
   assert.equal((await request('/api/magnus/console/session', { Authorization: 'Basic b2JfdmlvdXNseQ==' })).status, 401, 'Non-bearer Authorization reached Magnus');
+  // The review routes are browser routes like any other: a person's bearer token or nothing. A
+  // registry client's own token is never passed on from this port, so it opens nothing here, and
+  // these routes are not on the port where that token is passed on (checked with the agent port).
+  const reviewed = '/api/magnus/hermes-registry/revisions/skill/example-skill/3';
+  for (const [path, method, payload] of [
+    ['/api/magnus/hermes-registry/held-captures'], [reviewed],
+    [reviewed + '/consent', 'POST', '{"evidence":"Synthetic evidence of a review."}'], [reviewed + '/reject', 'POST', '{}'],
+  ]) {
+    const registryToken = { 'X-Hermes-Registry-Token': 'obviously-fake-registry-token', 'Content-Type': 'application/json' };
+    const machine = JSON.parse((await request(path, registryToken, method, payload)).body);
+    assert.equal(machine.headers['x-hermes-registry-token'], undefined, path + ' passed a registry token on from the console port');
+    assert(!machine.authorization, path + ' invented a credential for a registry token');
+    const person = JSON.parse((await request(path, { ...magnusHeaders, ...registryToken }, method, payload)).body);
+    assert.equal(person.headers['x-hermes-registry-token'], undefined, path + ' passed a registry token on beside a bearer token');
+    assert.equal(person.authorization, headers.Authorization);
+    for (const authorization of ['Basic b2JfdmlvdXNseQ==', 'Bearer two words', 'obviously-fake-registry-token'])
+      assert.equal((await request(path, { ...registryToken, Authorization: authorization }, method, payload)).status, 401, path + ' took a credential that is not a bearer token');
+  }
+  // A decision is a short text. Its largest form, 2,000 characters of evidence that each need
+  // escaping, passes whole; nothing much larger does, while other Magnus routes keep their ceiling.
+  const evidence = JSON.stringify({ evidence: '\u0001'.repeat(2000) });
+  const longest = await request(reviewed + '/consent', magnusHeaders, 'POST', evidence);
+  assert.equal(longest.status, 200, 'The longest consent was refused');
+  assert.equal(JSON.parse(longest.body).body, evidence, 'The longest consent did not arrive whole');
+  for (const decision of ['/consent', '/reject']) {
+    assert.equal((await post(reviewed + decision, 16 * 1024)).status, 200, decision + ' refused a body at its limit');
+    assert.equal((await post(reviewed + decision, 16 * 1024 + 1)).status, 413, decision + ' accepted a body over its limit');
+  }
+  assert.equal((await post('/api/magnus/commands', 16 * 1024 + 1)).status, 200, 'The decision limit reached another Magnus route');
   for (const [input, method] of [
     ['/api/magnus/heartbeat', 'POST'],
+    // The review routes take their own methods and shapes only, and only a skill can be refused.
+    ['/api/magnus/hermes-registry/held-captures', 'POST'],
+    ['/api/magnus/hermes-registry/held-captures', 'DELETE'],
+    ['/api/magnus/hermes-registry/held-captures/extra'],
+    ['/api/magnus/hermes-registry/held-captures/'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3', 'POST'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3', 'PUT'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3', 'PATCH'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3', 'DELETE'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3/extra'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3/'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill'],
+    ['/api/magnus/hermes-registry/revisions/skill'],
+    ['/api/magnus/hermes-registry/revisions'],
+    ['/api/magnus/hermes-registry/revisions/skill/example%2Fskill/3'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3/consent'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3/consent', 'PUT'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3/consent', 'DELETE'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3/consent/extra', 'POST'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/consent', 'POST'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3/approve', 'POST'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3/reject'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/3/reject/extra', 'POST'],
+    ['/api/magnus/hermes-registry/revisions/skill/example-skill/reject', 'POST'],
+    ['/api/magnus/hermes-registry/revisions/plugin/example-plugin/12/reject', 'POST'],
+    ['/api/magnus/Hermes-Registry/held-captures'],
+    // The rest of the registry stays machine-only for a browser: its status, publishing and
+    // assignment, and every route a registry client calls with its own token.
+    ['/api/magnus/hermes-registry/status'],
+    ['/api/magnus/hermes-registry'],
+    ['/api/magnus/hermes-registry/'],
+    ['/api/magnus/hermes-registry/revisions', 'POST'],
+    ['/api/magnus/hermes-registry/clients', 'POST'],
+    ['/api/magnus/hermes-registry/sources/refresh', 'POST'],
+    ['/api/magnus/hermes-registry/targets', 'POST'],
+    ['/api/magnus/hermes-registry/profile-groups/profile-1', 'PUT'],
+    ['/api/magnus/hermes-registry/manifest'],
+    ['/api/magnus/hermes-registry/profiles'],
+    ['/api/magnus/hermes-registry/policy'],
+    ['/api/magnus/hermes-registry/artifacts/skill/example-skill/3'],
+    ['/api/magnus/hermes-registry/core/slot', 'POST'],
+    ['/api/magnus/hermes-registry/core/receipts', 'POST'],
+    ['/api/magnus/hermes-registry/tool-surface', 'POST'],
+    ['/api/magnus/hermes-registry/policy/receipts', 'POST'],
+    ['/api/magnus/hermes-registry/capture', 'POST'],
+    ['/api/magnus/hermes-registry/receipts', 'POST'],
+    ['/api/magnus/hermes-registry/inventory', 'POST'],
     // The agent-facing enrollment routes and token issuing are not browser routes.
     ['/api/magnus/node-enrollment/server-key'],
     ['/api/magnus/node-enrollment/enroll', 'POST'],
@@ -485,6 +645,11 @@ gateway.listen(4310,'0.0.0.0');
     ['/api/magnus/hive/events/extra'],
     ['/api/magnus/hive'],
     ['/api/magnus/ardent/installations/node-1/profiles/main/context-release'],
+    ['/api/magnus/ardent/installations/node-1/profiles/main/context-releases'],
+    ['/api/magnus/ardent/installations/node-1/profiles/main/context-release-history'],
+    ['/api/magnus/ardent/installations/node-1/profiles/main/context-release/'],
+    ['/api/magnus/ardent/installations/node-1/profiles/main/context-release/current'],
+    ['/api/magnus/ardent/installations/node-1/profiles/main/context-release.json'],
     ['/api/magnus/ardent/installations/node-1/profiles/main/context-adoptions/release-1'],
     ['/api/magnus/nodes', 'DELETE'],
     ['/api/magnus/nodes', 'OPTIONS'],
@@ -912,6 +1077,11 @@ gateway.listen(4310,'0.0.0.0');
     ['POST', '/api/v1/hermes-registry/clients'],
     ['POST', '/api/v1/hermes-registry/revisions'],
     ['GET', '/api/v1/hermes-registry/status'],
+    // A person reviews captured skills in the console: a registry token gains none of it here.
+    ['GET', '/api/v1/hermes-registry/held-captures'],
+    ['GET', '/api/v1/hermes-registry/revisions/skill/example-skill/3'],
+    ['POST', '/api/v1/hermes-registry/revisions/skill/example-skill/3/consent'],
+    ['POST', '/api/v1/hermes-registry/revisions/skill/example-skill/3/reject'],
     ['POST', '/api/v1/cron/sync'],
     ['GET', '/api/v1/heartbeat'],
     ['GET', '/api/v1/resource-leases/enrollment/terminal-claim'],
@@ -942,6 +1112,10 @@ gateway.listen(4310,'0.0.0.0');
     assert.equal(result.status, 404, method + ' ' + path + ' passed the agent port allowlist: ' + result.body.slice(0, 200));
     assert.doesNotMatch(result.body, /"path"/, method + ' ' + path + ' reached Magnus from the agent port');
   }
+  // The agent port takes a Hermes capture (at most 4.5 MB) and nothing much larger.
+  const capture = (bytes) => request('/api/v1/hermes-registry/capture', { ...forged, 'Content-Length': String(bytes) }, 'POST', sized(bytes), agents);
+  assert.equal((await capture(4500000)).status, 200, 'The agent port refused a full Hermes capture');
+  assert.equal((await capture(8 * MiB + 1)).status, 413, 'The agent port accepted a body over its limit');
   // The console port keeps refusing agent credentials and agent routes.
   const consoleHeartbeat = await request('/api/magnus/heartbeat', { Authorization: headers.Authorization, 'X-Node-Token': 'obviously-fake-node-token', 'Content-Type': 'application/json' }, 'POST', '{}');
   assert.equal(consoleHeartbeat.status, 404, 'The console port served an agent route');
@@ -966,9 +1140,44 @@ gateway.listen(4310,'0.0.0.0');
     assert.equal(body.headers['x-log-token'], 'obviously-fake-log-token');
   }
   assert.equal((await request('/api/v1/node-enrollment/legacy-upgrade', forged, 'POST', '{}', keysOnly)).status, 404, 'The Magnus 3 agent port routed the legacy upgrade');
+  // A migrated installation (hive.sh migrate-native) adds the native console paths on this port.
+  // Emberpath's native routes carry Emberpath's own session only, in both directions, and a
+  // prefix that belongs to a product stays that product's while the product is not installed.
+  const migratedDirectory = join(temporary, 'migrated');
+  mkdirSync(migratedDirectory, { mode: 0o700 });
+  const nativeRoutes = execFileSync('bash', ['-c', 'source <(sed -n "/^native_routes_caddy() {$/,/^}$/p" "$1/scripts/suite/migrate-native-host.sh"); native_routes_caddy', 'routes', root], { encoding: 'utf8' });
+  writeFileSync(join(migratedDirectory, 'native-routes.caddy'), nativeRoutes, { mode: 0o600 });
+  const migratedCaddyfile = readFileSync(join(root, 'deployment/Caddyfile'), 'utf8').replace('import /config/native-routes*.caddy', 'import /migrated/native-routes*.caddy');
+  assert.match(migratedCaddyfile, /import \/migrated\/native-routes/);
+  writeFileSync(join(migratedDirectory, 'Caddyfile'), migratedCaddyfile, { mode: 0o600 });
+  const migratedName = network + '-edge-migrated';
+  containers.push(migratedName);
+  const migrated = { ...options, port: await startIngress(migratedName, env, join(temporary, 'state-migrated'), [], [`${migratedDirectory}:/migrated:ro`], '/migrated/Caddyfile') };
+  await waitReady(migrated);
+  for (const [input, expected, allowed] of [
+    ['/api/providers?limit=1', '/api/providers?limit=1', ['hive_router_admin']],
+    ['/health/ready', '/health/ready', ['hive_router_admin']],
+    ['/api/emberpath/providers', '/api/providers', ['hive_router_admin']],
+    ['/v1/memories', '/v1/memories', ['hivemem_dash']],
+    ['/v1/models', '/v1/models', []],
+    ['/api/oathweave/users', '/api/v1/users', ['__Host-oathweave_sso', 'iam_refresh']],
+  ]) {
+    const result = await request(input, headers, 'GET', undefined, migrated);
+    assert.equal(result.status, 200, 'migrated ' + input);
+    const body = JSON.parse(result.body);
+    assert.equal(body.path, expected, 'migrated ' + input);
+    assert.deepEqual(cookieKeys(body.cookie), [...allowed].sort(), 'migrated ' + input + ' forwarded another product session');
+    assert.deepEqual((result.cookies || []).filter(Boolean).map(cookie => cookie.split('=')[0]).sort(), [...allowed].sort(), 'migrated ' + input + ' accepted another product Set-Cookie');
+  }
+  for (const path of ['/api/ardentstudio/v1/projects', '/api/embermend/v1/jobs', '/api/unknown-product/x']) {
+    const result = await request(path, headers, 'GET', undefined, migrated);
+    if (path.startsWith('/api/unknown-product/')) { assert.equal(JSON.parse(result.body).path, path, 'An unclaimed native path no longer reaches the native admin API'); continue; }
+    assert.equal(result.status, 404, 'migrated ' + path + ' without its product was served: ' + result.body.slice(0, 200));
+    assert.doesNotMatch(result.body, /"path"/, 'migrated ' + path + ' reached another product');
+  }
   passed = true;
   console.log(
-    'PASS: non-root static UI/Caddy, verified upstream TLS rejection, explicit mappings, product cookie isolation, native sessions, streaming, WebSocket transport, the Magnus route allowlist with machine credentials and acting subjects stripped, the optional Ardent Project Studio route with its prefix kept, no cookies and unbuffered streams, the exact fleet gateway browser routes with Origin and Sec-Fetch-Site intact, an external Magnus verified against the system trust store on its own name while every other product keeps the suite authority, and the Magnus host agent port with its own allowlist and no client-asserted identity, without the shared node secret for Magnus 3.',
+    'PASS: non-root static UI/Caddy, verified upstream TLS rejection, explicit mappings, product cookie isolation, native sessions, streaming, WebSocket transport, the Magnus route allowlist with machine credentials and acting subjects stripped, the optional Ardent Project Studio route with its prefix kept, no cookies and unbuffered streams, the exact fleet gateway browser routes with Origin and Sec-Fetch-Site intact, an external Magnus verified against the system trust store on its own name while every other product keeps the suite authority, and the Magnus host agent port with its own allowlist and no client-asserted identity, without the shared node secret for Magnus 3, a migrated console port that keeps product cookies and prefixes apart, ambiguous product paths refused under every prefix, caller Forwarded and X-Real-IP headers dropped, the fallback content policy on API answers, and a request body ceiling per route, and the captured-skill review routes for a bearer token only.',
   );
 } catch (error) {
   for (const container of containers) {

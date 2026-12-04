@@ -277,7 +277,13 @@ if [[ "$1" == compose ]]; then
     [[ ! -e "$state/unavailable" ]] || exit 1
     case " $* " in
       *' GET /v1/installation '*) cat "$state/installation.json";;
-      *' GET /v1/products '*) cat "$state/products.json";;
+      *' GET /v1/products?versions=pinned'*)
+        printf '%s\n' "$*" >> "$state/reads.log"
+        # The real client (services/hive-registry/src/request-path.ts) refuses anything else.
+        [[ "${*: -2:1}" =~ ^/v1/[A-Za-z0-9/_-]*(\?[A-Za-z0-9_=\&%.~+-]*)?$ ]] || exit 2
+        [[ ! -e "$state/refuse-pinned" ]] || exit 2
+        if [[ -e "$state/pinned-products.json" ]]; then cat "$state/pinned-products.json"; else cat "$state/products.json"; fi;;
+      *' GET /v1/products '*) printf '%s\n' "$*" >> "$state/reads.log"; cat "$state/products.json";;
       *' PUT /v1/observations write '*) [[ ! -e "$state/refuse-observations" ]] || exit 1; cat > "$state/observations.json"; printf '{"schema":1,"changes":1,"revision":0}\n';;
       *) exit 1;;
     esac
@@ -290,7 +296,7 @@ chmod 700 "$temporary/bin/docker"
 export PATH="$temporary/bin:$PATH" HIVE_FIXTURE="$temporary/fixture"
 mkdir "$HIVE_FIXTURE"
 reset_fixture() {
-  rm -f "$HIVE_FIXTURE/unavailable"
+  rm -f "$HIVE_FIXTURE/unavailable" "$HIVE_FIXTURE/refuse-pinned" "$HIVE_FIXTURE/pinned-products.json"; : > "$HIVE_FIXTURE/reads.log"
   jq . "$temporary/compose.json" > "$directory/compose.json"
   printf '{"installation":"example-suite","host":"control","uuid":"fixture"}' > "$directory/installation.json"
   jq -n --arg digest "$(sha256sum "$temporary/release.json"|cut -d ' ' -f1)" '{version:"0.1.0",digest:$digest,plan:"p"}' > "$directory/receipt.json"
@@ -311,6 +317,26 @@ expect_drift() { # CODE
 }
 reset_fixture
 [[ $(status | jq -r .state) == in-sync ]] || { status >&2; fail 'A matching registry reported drift'; }
+# Status asks for the pinned versions, in a path the Registry client accepts.
+grep -q 'GET /v1/products?versions=pinned&pin=' "$HIVE_FIXTURE/reads.log" && ! grep -q ' GET /v1/products read' "$HIVE_FIXTURE/reads.log" ||
+  { cat "$HIVE_FIXTURE/reads.log" >&2; fail 'Status did not read the pinned versions alone'; }
+# A Registry client that refuses the pins (before Registry 1.8.1) still yields a report, from the full catalog.
+: > "$HIVE_FIXTURE/reads.log"; touch "$HIVE_FIXTURE/refuse-pinned"
+[[ $(status | jq -r .state) == in-sync ]] || { status >&2; fail 'A Registry client that refuses the pins made the report fail'; }
+grep -q 'GET /v1/products?versions=pinned' "$HIVE_FIXTURE/reads.log" && grep -q ' GET /v1/products read' "$HIVE_FIXTURE/reads.log" ||
+  { cat "$HIVE_FIXTURE/reads.log" >&2; fail 'Status did not fall back to the full catalog'; }
+rm -f "$HIVE_FIXTURE/refuse-pinned"
+# A pinned answer from a Registry before 1.8.3 may hold an older image of a pinned version: the
+# report confirms a catalog mismatch against the full catalog before reporting it.
+: > "$HIVE_FIXTURE/reads.log"
+jq '.products[0].versions[0].image="registry.example.com/rebuilt@sha256:"+("e"*64)' "$HIVE_FIXTURE/products.json" > "$HIVE_FIXTURE/pinned-products.json"
+[[ $(status | jq -r .state) == in-sync ]] || { status >&2; fail 'An older image in a pinned answer reported drift that the full catalog does not have'; }
+grep -q 'GET /v1/products?versions=pinned' "$HIVE_FIXTURE/reads.log" && grep -q ' GET /v1/products read' "$HIVE_FIXTURE/reads.log" ||
+  { cat "$HIVE_FIXTURE/reads.log" >&2; fail 'Status did not confirm the mismatch against the full catalog'; }
+# Real drift stays drift: the full catalog has the older image too.
+cp "$HIVE_FIXTURE/products.json" "$HIVE_FIXTURE/products.saved.json"; cp "$HIVE_FIXTURE/pinned-products.json" "$HIVE_FIXTURE/products.json"
+expect_drift catalog-mismatch
+cp "$HIVE_FIXTURE/products.saved.json" "$HIVE_FIXTURE/products.json"; rm -f "$HIVE_FIXTURE/pinned-products.json" "$HIVE_FIXTURE/products.saved.json"
 # Status lists the pending setup checklist items for the operator on stderr, and in the JSON.
 "$ROOT/hive.sh" status --config "$temporary/config.json" 2> "$temporary/status.err" | jq -e '.registry|has("setup")|not' >/dev/null || fail 'A registry without a checklist reported one'
 ! grep -q 'Setup checklist' "$temporary/status.err" || fail 'Status listed a checklist the registry does not have'
@@ -350,6 +376,12 @@ jq 'del(.services.emberpath)' "$directory/compose.json" > "$HIVE_FIXTURE/next"; 
 jq '.release.version="9.9.9"' "$HIVE_FIXTURE/installation.json" > "$HIVE_FIXTURE/next"; mv "$HIVE_FIXTURE/next" "$HIVE_FIXTURE/installation.json"; expect_drift release-mismatch; reset_fixture
 jq '(.products[]|select(.id=="emberpath")|.versions[0].image)="example.com/wrong@sha256:'"$(printf 'c%.0s' {1..64})"'"' "$HIVE_FIXTURE/products.json" > "$HIVE_FIXTURE/next"; mv "$HIVE_FIXTURE/next" "$HIVE_FIXTURE/products.json"; expect_drift catalog-mismatch; reset_fixture
 printf '{"phase":"ready"}' > "$directory/transaction.json"; expect_drift incomplete-transaction; reset_fixture
+# A registry that has recorded many releases answers with a product list larger than one command
+# line argument may be on Linux (128 KiB); the report still compares it.
+jq '(.products[]|select(.id=="emberpath")|.versions)+=[range(0;1500)|{version:("0.0."+tostring),image:("example.com/emberpath@sha256:"+("d"*64)),storageFormat:"emberpath-v1"}]' "$HIVE_FIXTURE/products.json" > "$HIVE_FIXTURE/next"; mv "$HIVE_FIXTURE/next" "$HIVE_FIXTURE/products.json"
+(( $(wc -c < "$HIVE_FIXTURE/products.json") > 131072 )) || fail 'The large product list fixture is not larger than one argument may be'
+[[ $(status | jq -r .state) == in-sync ]] || { status >&2; fail 'A product list larger than one argument was not compared'; }
+reset_fixture
 # A transaction aborted in its read-only checks changed nothing: it is not drift, but a prepared one is.
 printf '{"phase":"prepared"}' > "$directory/transaction.json"; expect_drift incomplete-transaction; reset_fixture
 printf '{"phase":"aborted","abortedStep":"compatibility"}' > "$directory/transaction.json"

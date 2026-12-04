@@ -321,7 +321,12 @@ internal_certificates() {
 native_routes_caddy() {
   local prefix
   local proxy_memory='import product_backend {$HIVEMEM_TLS_NAME} "__Host-oathweave_sso|iam_refresh|hive_router_admin|hive_skills_session|cindertrace_session|MMSID|MMUSERID|MMCSRF"'
-  local proxy_models='import verified_backend {$EMBERPATH_TLS_NAME}'
+  # Emberpath's native console routes get the same cookies as /api/emberpath/* in the Caddyfile:
+  # its own session, never another product's, in both directions.
+  local proxy_models='import product_backend {$EMBERPATH_TLS_NAME} "__Host-oathweave_sso|iam_refresh|hivemem_dash|hive_skills_session|cindertrace_session|MMSID|MMUSERID|MMCSRF"'
+  # The same request body ceilings as the Caddyfile's /api/hivemem/* and /api/emberpath/* routes.
+  local limit_memory=$'\trequest_body {\n\t\tmax_size {$HIVE_INGRESS_MAX_BODY_HIVEMEM:64MiB}\n\t}\n'
+  local limit_admin=$'\trequest_body {\n\t\tmax_size {$HIVE_INGRESS_MAX_BODY_EMBERPATH:4MiB}\n\t}\n'
   # Every top-level /v1 route HiveMem serves. None of them is a model API route.
   local native_memory_prefixes=(actor-credentials admin agents archive audit auth backup capabilities conclusions conflicts
     consolidation context embed episodes graph health knowledge lifecycle memories peers profile queue reasoning restore
@@ -334,12 +339,14 @@ native_routes_caddy() {
     printf '@native_memory {\n\tpath /v1/chat\n'
     for prefix in "${native_memory_prefixes[@]}"; do printf '\tpath /v1/%s /v1/%s/*\n' "$prefix" "$prefix"; done
     printf '}\n'
-    printf 'handle @native_memory {\n\treverse_proxy {$HIVEMEM_ENDPOINT} {\n\t\t%s\n\t}\n}\n' "$proxy_memory"
-    printf 'handle /dashboard {\n\treverse_proxy {$HIVEMEM_ENDPOINT} {\n\t\t%s\n\t}\n}\n' "$proxy_memory"
+    printf 'handle @native_memory {\n%s\treverse_proxy {$HIVEMEM_ENDPOINT} {\n\t\t%s\n\t}\n}\n' "$limit_memory" "$proxy_memory"
+    printf 'handle /dashboard {\n%s\treverse_proxy {$HIVEMEM_ENDPOINT} {\n\t\t%s\n\t}\n}\n' "$limit_memory" "$proxy_memory"
     printf '@native_health path /health /health/live /health/ready /health/dependencies\n'
     printf 'handle @native_health {\n\treverse_proxy {$EMBERPATH_ENDPOINT} {\n\t\t%s\n\t}\n}\n' "$proxy_models"
-    printf '@native_admin {\n\tpath /api/*\n\tnot path /api/oathweave/* /api/emberpath/* /api/hivemem/* /api/hiveskills/* /api/cindertrace/* /api/chattermost/* /api/magnus/* /api/registry/* /api/emberfold/* /api/v4/* /api/v1/security-fusion/*\n}\n'
-    printf 'handle @native_admin {\n\treverse_proxy {$EMBERPATH_ENDPOINT} {\n\t\t%s\n\t}\n}\n' "$proxy_models"
+    # Every prefix the Caddyfile gives to a product stays that product's, also while the product
+    # is not installed: an optional product's unconfigured prefix answers 404 there.
+    printf '@native_admin {\n\tpath /api/*\n\tnot path /api/oathweave/* /api/emberpath/* /api/hivemem/* /api/hiveskills/* /api/cindertrace/* /api/chattermost/* /api/magnus/* /api/registry/* /api/ardentstudio/* /api/embermend/* /api/emberfold/* /api/v4/* /api/v1/security-fusion/*\n}\n'
+    printf 'handle @native_admin {\n%s\treverse_proxy {$EMBERPATH_ENDPOINT} {\n\t\t%s\n\t}\n}\n' "$limit_admin" "$proxy_models"
   }
 }
 # The suite service behind each native listener, as listeners_json names it. The console port

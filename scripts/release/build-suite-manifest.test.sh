@@ -16,6 +16,11 @@ while IFS= read -r file; do
   cp "$root/$file" "$fixture/$file"
 done < <({ hive_runtime_files; printf '%s\n' scripts/release/build-suite-manifest.mjs scripts/release/check-suite-release.sh \
   scripts/suite/release-contracts.mjs scripts/suite/suite-catalog.mjs scripts/suite/suite-catalog.json examples/installation.json; })
+# The fixture controller's ingress does not allow the captured-skill review routes: the builder
+# ships those only with Magnus 4.5.0 or newer, and most builds below pin an older Magnus on
+# purpose. The pairing rule is tested further down by adding the route to this copy.
+grep -q '"/api/v1/hermes-registry/held-captures"' "$fixture/deployment/Caddyfile" || { echo 'The ingress no longer names the captured-skill review route; update this fixture' >&2; exit 1; }
+sed -i '\#"/api/v1/hermes-registry/held-captures"#d' "$fixture/deployment/Caddyfile"
 git -C "$fixture" init -q
 git -C "$fixture" add .
 git -C "$fixture" -c user.name='Synthetic Test' -c user.email=test@example.com commit -qm 'Synthetic release fixture'
@@ -192,6 +197,12 @@ diff <(jq 'del(.components.ardentstudio)' "$temporary/studio.json") <(jq . "$tem
 jq '.products["unreviewed-product"]=.products.ardentstudio' "$temporary/studio-inputs.json" > "$temporary/bad-inputs.json"
 jq '.["unreviewed-product"]=.ardentstudio' "$temporary/studio-pinned.json" > "$temporary/bad-pinned.json"
 if node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/bad-inputs.json" --pinned "$temporary/bad-pinned.json" --output "$temporary/bad.json" >/dev/null 2>&1; then echo 'An unknown product image passed' >&2; exit 1; fi
+# Crossing Studio schema 17 must rehearse a migration and roll back via the backup.
+jq '.products.ardentstudio |= (.version="0.12.0" | .image="ghcr.io/example/ardent-studio:0.12.0")' "$temporary/studio-inputs.json" > "$temporary/studio-upgrade-inputs.json"
+node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/studio-upgrade-inputs.json" --pinned "$temporary/studio-pinned.json" --output "$temporary/studio-upgrade.json" >/dev/null
+jq -e '.components.ardentstudio | .storageFormat=="ardentstudio-schema-17" and
+  .readableFormats==[.storageFormat] and .migration=={from:"ardentstudio-v1",command:["migrate","--backup-dir","/data/migration-backups"]}' "$temporary/studio-upgrade.json" >/dev/null
+[[ $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/studio.json" "$temporary/studio-upgrade.json") == ardentstudio ]] || { echo 'Studio rollback must restore the pre-migration data' >&2; exit 1; }
 # Explicit hardened datastore selection preserves historical defaults and declares each
 # collation transition. Test input failures before any network or host mutation.
 jq '.datastoreProfile="runtime-2026-11" | .version="3.2.1"' "$temporary/inputs.json" > "$temporary/runtime-inputs.json"
@@ -357,21 +368,42 @@ for versions in '2.1.0 1.4.0 emberpath-v1 hiveskills-v1' '2.2.0 1.4.0 emberpath-
   diff <(jq 'del(.components.emberpath, .components.hiveskills)' "$temporary/format.json") <(jq 'del(.components.emberpath, .components.hiveskills)' "$temporary/original.json") >/dev/null || { echo 'A product data format changed another component' >&2; exit 1; }
 done
 # HiveSkills 1.10.0 moves from managed-format-3 to -5, and Oathweave 2.5.0 from oathweave-v1 to
-# managed-format-2, each with its own migrate; earlier pins keep their formats.
-for versions in '1.9.1 2.4.0 hiveskills-managed-format-3 oathweave-v1' '1.10.0 2.4.0 hiveskills-managed-format-5 oathweave-v1' '1.11.1 2.5.0 hiveskills-managed-format-5 oathweave-managed-format-2' '1.11.1 2.6.0 hiveskills-managed-format-5 oathweave-managed-format-2' '1.12.0 2.6.0 hiveskills-managed-format-6 oathweave-managed-format-2' '2.0.0 2.6.0 hiveskills-managed-format-6 oathweave-managed-format-2'; do
+# managed-format-2, each with its own migrate; earlier pins keep their formats. Oathweave 2.10.0
+# (the key store migration) moves from managed-format-2 to -3; 2.9.3 stays on -2.
+compact_verifier_pins='
+  .products["hive-registry"].version="1.8.2" |
+  .products.emberpath.version="2.14.1" |
+  .products.hivemem.version="1.15.2" |
+  .products.hiveskills.version="1.13.1" |
+  .products.magnus.version="4.5.2" |
+  .products["magnus-gateway"].version="4.5.2" |
+  .products.cindertrace.version="0.13.1" |
+  .products.chattermost.version="0.13.2" |
+  .products.emberfold.version="0.8.1"'
+for versions in '1.9.1 2.4.0 hiveskills-managed-format-3 oathweave-v1' '1.10.0 2.4.0 hiveskills-managed-format-5 oathweave-v1' '1.11.1 2.5.0 hiveskills-managed-format-5 oathweave-managed-format-2' '1.11.1 2.6.0 hiveskills-managed-format-5 oathweave-managed-format-2' '1.12.0 2.6.0 hiveskills-managed-format-6 oathweave-managed-format-2' '2.0.0 2.6.0 hiveskills-managed-format-6 oathweave-managed-format-2' \
+  '1.12.1 2.9.3 hiveskills-managed-format-6 oathweave-managed-format-2' '1.12.2 2.10.0 hiveskills-managed-format-6 oathweave-managed-format-3' '1.13.1 2.11.4 hiveskills-managed-format-6 oathweave-managed-format-3' '1.13.2 3.0.0 hiveskills-managed-format-6 oathweave-managed-format-3'; do
   read -r skills identity skills_format identity_format <<< "$versions"
   case "$skills_format" in hiveskills-managed-format-5) skills_from=hiveskills-managed-format-3;; hiveskills-managed-format-6) skills_from=hiveskills-managed-format-5;; *) skills_from=hiveskills-v1;; esac
-  jq --arg skills "$skills" --arg identity "$identity" '.products.emberpath.version="2.6.0" | .products.hiveskills.version=$skills | .products.oathweave.version=$identity' "$temporary/inputs.json" > "$temporary/format-inputs.json"
+  identity_from=oathweave-v1; [[ "$identity_format" != oathweave-managed-format-3 ]] || identity_from=oathweave-managed-format-2
+  format_inputs='.products.emberpath.version="2.6.0"'
+  if [[ "$identity" == 2.11.4 || "$identity" == 3.0.0 ]]; then format_inputs=$compact_verifier_pins; fi
+  jq --arg skills "$skills" --arg identity "$identity" "$format_inputs"' | .products.hiveskills.version=$skills | .products.oathweave.version=$identity' "$temporary/inputs.json" > "$temporary/format-inputs.json"
   node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/format-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/format.json" >/dev/null
-  jq -e --arg skills "$skills_format" --arg skills_from "$skills_from" --arg identity "$identity_format" '
+  jq -e --arg skills "$skills_format" --arg skills_from "$skills_from" --arg identity "$identity_format" --arg identity_from "$identity_from" '
     .components.hiveskills as $h | .components.oathweave as $o |
     $h.storageFormat==$skills and $h.readableFormats==[$skills] and $h.migration=={from:$skills_from,command:["migrate","--backup-dir","/data/migration-backups"]} and
     $o.storageFormat==$identity and
     (if $identity=="oathweave-v1" then ($o|has("migration") or has("readableFormats")|not)
-     else $o.readableFormats==[$identity] and $o.migration=={from:"oathweave-v1",command:["migrate","--backup-dir","/data/migration-backups"]} end)
+     else $o.readableFormats==[$identity] and $o.migration=={from:$identity_from,command:["migrate","--backup-dir","/data/migration-backups"]} end)
   ' "$temporary/format.json" >/dev/null || { echo "The HiveSkills or Oathweave data format contract is wrong for $versions" >&2; exit 1; }
   cp "$temporary/format.json" "$temporary/format-$skills.json"
 done
+# Oathweave 2.9.3 and older refuse a database that has the key store migration: a code-only rollback
+# from a release pinning 2.10.0 to one pinning 2.9.3 crosses it, and one between two releases on
+# managed-format-3 does not. The upgrade the other way is the declared migration.
+[[ $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/format-1.12.1.json" "$temporary/format-1.12.2.json") == oathweave ]] || { echo 'A rollback across Oathweave managed-format-3 is not refused' >&2; exit 1; }
+[[ -z $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/format-1.12.2.json" "$temporary/format-1.13.1.json") ]] || { echo 'A rollback within Oathweave managed-format-3 is refused' >&2; exit 1; }
+jq -e '.components.oathweave.migration.from=="oathweave-managed-format-2"' "$temporary/format-1.12.2.json" >/dev/null || { echo 'Oathweave managed-format-3 does not migrate from managed-format-2' >&2; exit 1; }
 # HiveSkills 1.12.0 refuses a downgrade across managed-format-6: a code-only rollback to a release
 # pinning 1.11.1 crosses it, and one between two releases on format-6 does not.
 [[ $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/format-1.11.1.json" "$temporary/format-1.12.0.json") == hiveskills ]] || { echo 'A rollback across HiveSkills managed-format-6 is not refused' >&2; exit 1; }
@@ -403,6 +435,41 @@ for change in 'del(.products.magnus.embermendProtocol)' '.products.magnus.emberm
   jq "$change" "$temporary/embermend-inputs.json" > "$temporary/embermend-bad.json"
   if node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/embermend-bad.json" --pinned "$temporary/embermend-pinned.json" --output "$temporary/bad.json" >/dev/null 2>&1; then echo 'An undeclared/incompatible Magnus bridge passed' >&2; exit 1; fi
 done
+# Product versions that work only together are refused apart: Emberpath's operator token exchange
+# and Studio's exchanged tokens need Oathweave 2.10.0, Studio's also Magnus 4.5.0, and that Magnus
+# needs a Studio that exchanges. Each pair passes together, and earlier pins are unaffected.
+compatible() { # NAME INPUTS-FILTER [PINNED]: builds, or fails naming the pair
+  jq "$2" "$temporary/studio-inputs.json" > "$temporary/pair-inputs.json"
+  node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/pair-inputs.json" --pinned "$temporary/${3:-studio-pinned.json}" --output "$temporary/pair.json" > /dev/null 2> "$temporary/pair.err"
+}
+studio_at() { printf '.products.ardentstudio |= (.version="%s" | .image="ghcr.io/example/ardent-studio:%s")' "$1" "$1"; }
+compatible together "$(studio_at 0.13.0) | .products.oathweave.version=\"2.10.0\" | .products.magnus.version=\"4.5.0\" | .products.emberpath.version=\"2.14.0\"" || { cat "$temporary/pair.err" >&2; echo 'A compatible set of products was refused' >&2; exit 1; }
+compatible earlier "$(studio_at 0.12.0) | .products.oathweave.version=\"2.9.3\" | .products.magnus.version=\"4.4.1\" | .products.emberpath.version=\"2.13.2\"" || { cat "$temporary/pair.err" >&2; echo 'The earlier set of products was refused' >&2; exit 1; }
+compatible no-studio 'del(.products.ardentstudio) | .products.oathweave.version="2.10.0" | .products.magnus.version="4.5.0"' pinned.json || { cat "$temporary/pair.err" >&2; echo 'Magnus 4.5.0 without Studio was refused' >&2; exit 1; }
+for pair in \
+  ".products.emberpath.version=\"2.13.3\" | .products.oathweave.version=\"2.9.3\"#Emberpath after 2.13.2 requires Oathweave 2.10.0" \
+  "$(studio_at 0.12.1) | .products.oathweave.version=\"2.9.3\" | .products.magnus.version=\"4.5.0\"#Studio after 0.12.0 requires Oathweave 2.10.0" \
+  "$(studio_at 0.13.0) | .products.oathweave.version=\"2.10.0\" | .products.magnus.version=\"4.4.1\"#Studio after 0.12.0 requires Magnus 4.5.0" \
+  "$(studio_at 0.12.0) | .products.oathweave.version=\"2.10.0\" | .products.magnus.version=\"4.5.0\"#Magnus 4.5.0 or newer requires an Ardent Project Studio after 0.12.0"; do
+  if compatible refused "${pair%%#*}"; then echo "A broken product combination was built: ${pair##*#}" >&2; exit 1; fi
+  grep -q "${pair##*#}" "$temporary/pair.err" || { cat "$temporary/pair.err" >&2; echo "The refusal does not name the pair: ${pair##*#}" >&2; exit 1; }
+done
+# The compact-grants issuer ships only with matched bundled verifiers.
+compact_pins="$compact_verifier_pins"' | .products.oathweave.version="2.10.1"'
+compatible compact "$(studio_at 0.13.1) | $compact_pins" || { cat "$temporary/pair.err" >&2; exit 1; }
+if compatible compact "$(studio_at 0.13.1) | $compact_pins | .products[\"hive-registry\"].version=\"1.8.1\""; then
+  echo 'Compact grants shipped with an incompatible Registry' >&2
+  exit 1
+fi
+grep -q 'compact grants require hive-registry 1.8.2' "$temporary/pair.err" || { cat "$temporary/pair.err" >&2; exit 1; }
+# An ingress that lets the captured-skill review routes through ships only with a Magnus that
+# classes them as browser routes.
+printf '# synthetic: {path} == "/api/v1/hermes-registry/held-captures"\n' >> "$root/deployment/Caddyfile"
+git -C "$root" -c user.name='Synthetic Test' -c user.email=test@example.com commit -qam 'Synthetic review routes'
+if compatible review-routes 'del(.products.ardentstudio) | .products.magnus.version="4.4.1"' pinned.json; then echo 'The review routes were shipped with a Magnus that does not class them as browser routes' >&2; exit 1; fi
+grep -q 'captured-skill review routes, which requires Magnus 4.5.0' "$temporary/pair.err" || { cat "$temporary/pair.err" >&2; echo 'The review route refusal does not say why' >&2; exit 1; }
+compatible review-routes 'del(.products.ardentstudio) | .products.magnus.version="4.5.0"' pinned.json || { cat "$temporary/pair.err" >&2; echo 'The review routes were refused with Magnus 4.5.0' >&2; exit 1; }
+git -C "$root" reset -q --hard HEAD~1
 # Magnus 4.0.0 carries its upgrade contract: the oldest Magnus it upgrades from and the settings
 # it removed. Older Magnus pins stay byte for byte, and only the magnus component changes.
 jq -e '.components.magnus|has("upgrade")|not' "$temporary/original.json" >/dev/null || { echo 'An older Magnus gained an upgrade contract' >&2; exit 1; }

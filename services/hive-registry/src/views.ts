@@ -78,7 +78,7 @@ export function publicProduct(row: ProductRow, installed: InstalledRow | undefin
 
 const versionView = (row: VersionRow) => ({ version: row.version, image: row.image, imageDigest: row.image_digest, storageFormat: row.storage_format, release: row.release_version, recordedAt: row.recorded_at });
 
-export function privateProduct(row: ProductRow, installed: InstalledRow | undefined, store: RegistryStore) {
+export function privateProduct(row: ProductRow, installed: InstalledRow | undefined, store: RegistryStore, pins?: ReadonlySet<string>) {
   return {
     ...productDetails(row, installed),
     dependencies: dependenciesOf(row),
@@ -86,7 +86,7 @@ export function privateProduct(row: ProductRow, installed: InstalledRow | undefi
     source: row.source,
     public: row.public === 1,
     offered: row.offered === 1,
-    versions: store.versions(row.id).map(versionView),
+    versions: (pins ? store.pinnedVersions(row.id, pins) : store.versions(row.id)).map(versionView),
     installation: installed
       ? { inventoryHost: installed.inventory_host, version: installed.version, image: installed.image, imageDigest: installed.image_digest, status: installed.status, installedAt: installed.installed_at, updatedAt: installed.updated_at, release: installed.release_version }
       : null,
@@ -112,10 +112,12 @@ export function privateConnection(row: ProductRow, installed: InstalledRow | und
   };
 }
 
-// The setup checklist is public: HiveXUI shows it to administrators. Its items carry titles,
+// The setup checklist tells a reader what is still unfinished on this installation, such as an
+// administrator whose first password is not yet changed, so only an authenticated caller gets
+// it: a signed-in administrator (HiveXUI) or the installer credentials. Its items carry titles,
 // hive.sh command lines and repository doc anchors only, which the schema enforces, and its
-// `updatedAt` is the one timestamp the public view carries. A registry that never received a
-// checklist omits the field.
+// `updatedAt` is the one timestamp these views carry. A registry that never received a checklist
+// omits the field, as the public view always does.
 function setupOf(store: RegistryStore) {
   const setup = store.setup();
   return setup ? { setup: { items: setup.items.map(canonicalSetupItem), updatedAt: setup.updatedAt } } : {};
@@ -129,14 +131,18 @@ export function publicInstallation(installation: InstallationRow | undefined, co
       const product = store.product(row.product_id);
       return product !== undefined && publicProductVisible(product) && row.status !== 'activating';
     }).map((row) => row.product_id),
-    ...setupOf(store),
   };
+}
+
+/** The public summary with the setup checklist, for a signed-in administrator. */
+export function signedInInstallation(installation: InstallationRow | undefined, configured: string, store: RegistryStore) {
+  return { ...publicInstallation(installation, configured, store), ...setupOf(store) };
 }
 
 export function privateInstallation(installation: InstallationRow | undefined, configured: string, store: RegistryStore) {
   const hosts = [...new Set(store.installed().flatMap((row) => (row.inventory_host ? [row.inventory_host] : [])))].sort();
   return {
-    ...publicInstallation(installation, configured, store),
+    ...signedInInstallation(installation, configured, store),
     origin: installation?.origin ?? null,
     profile: installation?.profile ?? null,
     release: installation ? { version: installation.release_version, manifestDigest: installation.manifest_digest, planDigest: installation.plan_digest } : null,

@@ -169,6 +169,8 @@ hive_memory_identity_relink() {
   hive_emberpath_issuer_files "$@"
   hive_magnus_removed_environment_files "$@"
   hive_embermend_grant_stage "$1" "$(jq -r '.embermendJobsRecover==true' <<< "$input")"
+  hive_studio_exchange_stage "$1"
+  hive_magnus_control_host_stage "$1"
   (( ${#hive_identity_staged[@]} == 0 )) || hive_identity_commit "$1" "$journal"
   # Reported once the change is in place and pinned, not when it is staged.
   if (( ${#hive_magnus_removed_notes[@]} )); then printf '%s\n' "${hive_magnus_removed_notes[@]}" >&2; fi
@@ -222,7 +224,8 @@ hive_env_preflight_keys() {
     "embermend-worker":{EMBERMEND_IDENTITY_GRANTS:"array",OATHWEAVE_NATIVE_ISSUERS:"string"},
     hiveskills:{OATHWEAVE_NATIVE_ISSUERS:"string"},
     ardentstudio:{OATHWEAVE_NATIVE_ISSUERS:"string"},
-    oathweave:{JWT_ISSUER:"string",IAM_BROWSER_ISSUER:"string",IAM_BROWSER_CLIENT_POLICIES:"object",IAM_MACHINE_CLIENT_POLICIES:"object",IAM_MACHINE_CLIENT_SECRETS:"object"}
+    oathweave:{JWT_ISSUER:"string",IAM_BROWSER_ISSUER:"string",IAM_BROWSER_CLIENT_POLICIES:"object",IAM_MACHINE_CLIENT_POLICIES:"object",IAM_MACHINE_CLIENT_SECRETS:"object",IAM_TOKEN_EXCHANGE_POLICIES:"object"},
+    magnus:{MAGNUS_CONTROL_HOST_NODES:"string"}
   }|to_entries[]|.key as $component|.value|to_entries[]|[$component,.key,.value]|@tsv'
 }
 hive_env_preflight() { # CANDIDATE
@@ -346,6 +349,76 @@ hive_embermend_grant_stage() { # DEFINITION WANT
     hive_identity_env_stage "$file" EMBERMEND_IDENTITY_GRANTS "$next"
     printf 'Embermend grants: the operator grant in %s %s jobs:recover\n' "$file" "$([[ "$want" == true ]] && printf 'now includes' || printf 'no longer includes')" >&2
   done < <(hive_embermend_grant_env_files "$definition")
+}
+# Ardent Project Studio acts for a signed-in person in Magnus through Oathweave token exchange, as
+# its Magnus client. Fresh setup and add write that client's IAM_TOKEN_EXCHANGE_POLICIES entry
+# (hive_full_exchange_policies in initialize-full-host.sh, which does not travel with an upgrade,
+# so the entry is repeated here; studio-exchange.test.sh holds the two equal). An upgrade gives an
+# installation that already runs Studio the same entry, on the host that runs Oathweave, after the
+# pre-change backup and with the memory identity change above (staged, journaled and pinned the
+# same way). Only where the controller says so (studioTokenExchange: Studio and Oathweave are in
+# the installation, and its Magnus is one the suite does not run or one that accepts an exchanged
+# token on its Ardent bridge alone), and only for the client the suite declared
+# (IAM_MACHINE_CLIENT_POLICIES names it). Entries of other clients stay as they are; an entry
+# under Studio's client that differs was written by hand and is kept. A repeat changes nothing.
+# A rollback leaves the entry: an Oathweave that cannot use it ignores it.
+hive_studio_exchange_policy() {
+  jq -nc '{"ardentstudio-magnus":{subjectAudiences:["ardentstudio"],audiences:{magnus:{permissions:["magnus:view","magnus:operate","magnus:admin"],lifetimeSeconds:120}}}}'
+}
+hive_studio_exchange_stage() { # DEFINITION
+  local definition=$1 file source current clients wanted client
+  jq -e '.placements.oathweave!=null and .studioTokenExchange==true' <<< "$input" >/dev/null || return 0
+  wanted=$(hive_studio_exchange_policy); client=$(jq -r 'keys[0]' <<< "$wanted")
+  while IFS= read -r file; do
+    [[ -n "$file" && -f "$file" && ! -L "$file" ]] || continue
+    source=${hive_identity_staged[$file]:-$file}
+    clients=$(hive_identity_env_get "$source" IAM_MACHINE_CLIENT_POLICIES) || exit 1
+    [[ -n "$clients" ]] && jq -e --arg id "$client" 'type=="object" and has($id)' <<< "$clients" >/dev/null 2>&1 || continue
+    current=$(hive_identity_env_get "$source" IAM_TOKEN_EXCHANGE_POLICIES) || exit 1
+    [[ -n "$current" ]] || current='{}'
+    jq -e 'type=="object"' <<< "$current" >/dev/null 2>&1 || die "IAM_TOKEN_EXCHANGE_POLICIES in $file is not a JSON object; fix it by hand first"
+    if jq -e --arg id "$client" 'has($id)' <<< "$current" >/dev/null; then
+      jq -e --arg id "$client" --argjson wanted "$wanted" '.[$id]==$wanted[$id]' <<< "$current" >/dev/null ||
+        printf 'Studio token exchange: the %s entry of IAM_TOKEN_EXCHANGE_POLICIES in %s differs from the one Hive writes and was kept\n' "$client" "$file" >&2
+      continue
+    fi
+    assert_deployment_inputs "$definition"
+    hive_identity_env_stage "$file" IAM_TOKEN_EXCHANGE_POLICIES "$(jq -c --argjson wanted "$wanted" '. + $wanted' <<< "$current")"
+    printf 'Studio token exchange: %s now has the %s entry of IAM_TOKEN_EXCHANGE_POLICIES\n' "$file" "$client" >&2
+  done < <(jq -r '.services.oathweave.env_file[]? | if type=="string" then . else .path end' "$definition")
+}
+# From Magnus 4.5.0 only an administrator may reach into the node Magnus itself runs on. A native
+# Magnus recognises its own host; in a container it cannot, and reads the node's id, name or host
+# name from MAGNUS_CONTROL_HOST_NODES (comma-separated, compared without regard to case; a name
+# no node has is ignored). Fresh setup writes the setting (initialize-full-host.sh); an upgrade
+# gives an installation whose Magnus the suite already runs the same one, on the Magnus host, after
+# the pre-change backup and with the memory identity change above (staged, journaled and pinned the
+# same way). Only where the controller knows the name (magnusControlHostNodes: Magnus runs on the
+# console host, whose agent registers under the console's host name), and only while the setting
+# is absent: a value already there, also an empty one, was chosen by the operator and is kept, with
+# a note when it does not name that node. A repeat changes nothing. A rollback leaves the setting:
+# an earlier Magnus does not read it.
+hive_magnus_control_host_stage() { # DEFINITION
+  local definition=$1 file source wanted current last=''
+  jq -e '.placements.magnus!=null and (.magnusControlHostNodes|type=="array" and length>0)' <<< "$input" >/dev/null 2>&1 || return 0
+  wanted=$(jq -r '.magnusControlHostNodes|join(",")' <<< "$input")
+  [[ "$wanted" =~ ^[a-z0-9.-]+(,[a-z0-9.-]+)*$ ]] || die 'A control host node name is invalid'
+  while IFS= read -r file; do
+    [[ -n "$file" && -f "$file" && ! -L "$file" ]] || continue
+    source=${hive_identity_staged[$file]:-$file}
+    if hive_env_has "$source" MAGNUS_CONTROL_HOST_NODES; then
+      current=$(hive_identity_env_get "$source" MAGNUS_CONTROL_HOST_NODES) || exit 1
+      [[ ",${current,,}," == *",$wanted,"* ]] ||
+        printf 'Magnus control host: MAGNUS_CONTROL_HOST_NODES in %s was kept; it does not name %s, the node Hive registers for this host\n' "$file" "$wanted" >&2
+      return 0
+    fi
+    last=$file
+  done < <(jq -r '.services.magnus.env_file[]? | if type=="string" then . else .path end' "$definition")
+  [[ -n "$last" ]] || return 0
+  assert_deployment_inputs "$definition"
+  hive_env_check_file "$last" || die "$last cannot be rewritten safely; nothing was changed"
+  hive_identity_env_stage "$last" MAGNUS_CONTROL_HOST_NODES "$wanted"
+  printf 'Magnus control host: %s now names %s in MAGNUS_CONTROL_HOST_NODES; only an administrator may reach into that node\n' "$last" "$wanted" >&2
 }
 # Before a rollback activates: the grants the target Embermend reads, staged, journaled, moved and
 # pinned as an upgrade's identity change is (a rerun finishes exactly this change).

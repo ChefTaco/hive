@@ -56,22 +56,52 @@ case "$action" in
     mkdir "$staging/content"
     tar -C "$staging/content" --no-same-owner --no-same-permissions -xf "$staging/stream.tar"
     verified "$staging/content/$archive" || die "The imported backup $archive is not a verified backup of installation $installation on host $host; nothing was imported"
+    # What the controller's signature check found (backup-signing.sh). A verified export's signed
+    # manifest names this host's backup by the SHA-256 of its state.tar.gz: it must be this one.
+    evidence=$(jq -c '.backupTransfer.export // null' <<< "$input")
+    if [[ $(jq -r '.status // empty' <<< "$evidence") == verified ]]; then
+      signed_sha=$(jq -r '.manifest // empty' <<< "$evidence" | base64 -d 2>/dev/null | jq -r --arg host "$host" '.hosts[$host].backupSHA256 // empty' 2>/dev/null) || signed_sha=''
+      [[ -n "$signed_sha" && "$signed_sha" == "$(jq -r .sha256 "$staging/content/$archive/receipt.json")" ]] ||
+        die "The imported backup $archive is not the one its signed export names for host $host; nothing was imported"
+    fi
+    import_record() { # ALREADY_PRESENT [COMPOSE_SHA256 COMPOSE_KNOWN]
+      local record
+      [[ ! -L "$directory/retention" ]] || die 'Unsafe retention record directory'
+      install -d -m 700 "$directory/retention"
+      record="$directory/retention/import-$(date -u +%Y%m%dT%H%M%SZ)-$(openssl rand -hex 4).json"
+      jq -n --arg archive "$archive" --arg at "$(date -u +%FT%TZ)" --arg host "$host" --arg sha "$(jq -r .sha256 "$backup/receipt.json")" \
+        --arg compose "${2:-}" --argjson known "${3:-null}" --argjson present "$1" --argjson export "$evidence" \
+        '{schema:1,at:$at,host:$host,imported:$archive,sha256:$sha} + (if $compose=="" then {} else {composeSHA256:$compose,composeRunHere:$known} end) +
+          (if $present then {alreadyPresent:true} else {} end) + (if $export==null then {} else {export:$export} end)' > "$record.tmp"
+      chmod 600 "$record.tmp"; mv -T -- "$record.tmp" "$record"
+    }
     # A repeated import after another host failed: the copy here is accepted when it verifies and
     # is the same archive; any other backup of that name is never replaced.
     if [[ -e "$backup" ]]; then
       verified "$backup" && [[ $(jq -r .sha256 "$backup/receipt.json") == "$(jq -r .sha256 "$staging/content/$archive/receipt.json")" ]] ||
         die "Backup $archive already exists on this host and is not the imported one; nothing was imported"
+      # The copy already here is the one this export names: what was found about the export is kept with it.
+      [[ "$evidence" == null ]] || import_record true
       jq -nc --arg host "$host" --arg archive "$archive" --arg sha "$(jq -r .sha256 "$backup/receipt.json")" '{host:$host,archive:$archive,imported:true,alreadyPresent:true,sha256:$sha}'
       exit 0
     fi
+    # A restore starts the archive's Compose definition. An export can be changed where it is
+    # kept, receipt and checksums included, so that definition must be one this host has run: the
+    # active one, or one kept with a release this host activated from its signed manifest. Any
+    # other is imported only when the controller names its SHA-256 as reviewed.
+    compose_sha=$( set -o pipefail; tar -xOzf "$staging/content/$archive/state.tar.gz" compose.json 2>/dev/null | sha256sum | cut -d ' ' -f1 ) ||
+      die "The imported backup $archive holds no Compose definition; nothing was imported"
+    compose_known=false
+    for reference in "$directory/compose.json" "$directory"/releases/*/compose.json; do
+      [[ -f "$reference" && ! -L "$reference" ]] || continue
+      if [[ $(digest "$reference") == "$compose_sha" ]]; then compose_known=true; break; fi
+    done
+    if [[ "$compose_known" != true ]] && ! jq -e --arg sha "$compose_sha" '(.backupTransfer.acceptCompose // []) | index($sha) != null' <<< "$input" >/dev/null; then
+      die "The Compose definition in the imported backup $archive is not one host $host has run (SHA-256 $compose_sha); nothing was imported. A restore would start it, and an export that was changed after it was made can name other software. If you have read compose.json in this export's state.tar.gz and it is this installation's, repeat the import with HIVE_BACKUP_ACCEPT_COMPOSE=$compose_sha"
+    fi
     chmod -R go-rwx -- "$staging/content/$archive"
     mv -T -- "$staging/content/$archive" "$backup"
-    [[ ! -L "$directory/retention" ]] || die 'Unsafe retention record directory'
-    install -d -m 700 "$directory/retention"
-    record="$directory/retention/import-$(date -u +%Y%m%dT%H%M%SZ)-$(openssl rand -hex 4).json"
-    jq -n --arg archive "$archive" --arg at "$(date -u +%FT%TZ)" --arg host "$host" --arg sha "$(jq -r .sha256 "$backup/receipt.json")" \
-      '{schema:1,at:$at,host:$host,imported:$archive,sha256:$sha}' > "$record.tmp"
-    chmod 600 "$record.tmp"; mv -T -- "$record.tmp" "$record"
+    import_record false "$compose_sha" "$compose_known"
     jq -nc --arg host "$host" --arg archive "$archive" --arg sha "$(jq -r .sha256 "$backup/receipt.json")" '{host:$host,archive:$archive,imported:true,sha256:$sha}'
     ;;
   *) die 'Unknown backup transfer action';;

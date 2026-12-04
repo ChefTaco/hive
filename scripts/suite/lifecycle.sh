@@ -241,6 +241,8 @@ hive_lifecycle() {
       ;;
     rehearse)
       [[ -n "$HIVE_ARCHIVE" ]] || hive_die '--archive ID is required'
+      # A backup that came in through backups import is checked against its signed export first.
+      if declare -F hive_backup_signing_restore_check >/dev/null; then hive_backup_signing_restore_check "$HIVE_ARCHIVE" || hive_die 'The backup was not rehearsed'; fi
       hive_stage
       hive_all rehearse || hive_die 'Rehearsal failed; original installation is unchanged'
       hive_all complete || hive_die 'Rehearsal receipt could not be finalized'
@@ -248,6 +250,8 @@ hive_lifecycle() {
     restore)
       [[ -n "$HIVE_ARCHIVE" ]] || hive_die 'Restore requires --archive ID'
       local host
+      # A backup that came in through backups import is checked against its signed export first.
+      if declare -F hive_backup_signing_restore_check >/dev/null; then hive_backup_signing_restore_check "$HIVE_ARCHIVE" || hive_die 'Nothing was restored or stopped'; fi
       if [[ "${HIVE_PREPARE_RECONCILIATION:-false}" == true ]]; then
         hive_all restore-preview-check || hive_die 'Restore archive validation failed; nothing was stopped'
       else

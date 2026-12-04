@@ -32,13 +32,26 @@ cat > "$temporary/bin/install" <<INSTALL
 if [[ -n "\${FAKE_CORRUPT_LOCAL:-}" && "\${!#}" == *.partial/* ]]; then printf x >> "\${!#}"; fi
 INSTALL
 chmod 700 "$temporary/bin/install"
+# A sha256sum that, on request, lets the file at the export change right after it was hashed there
+# or copied from there: FAKE_SWAP_AFTER_HASH names the file, and FILE.next replaces it.
+cat > "$temporary/bin/sha256sum" <<'SUM'
+#!/usr/bin/env bash
+/usr/bin/sha256sum "$@"; status=$?
+if [[ -n "${FAKE_SWAP_AFTER_HASH:-}" && -f "$FAKE_SWAP_AFTER_HASH.next" ]] && { [[ "${!#}" == "$FAKE_SWAP_AFTER_HASH" ]] || { [[ "${!#}" == */incoming ]] && cmp -s -- "${!#}" "$FAKE_SWAP_AFTER_HASH"; }; }; then mv -f -- "$FAKE_SWAP_AFTER_HASH.next" "$FAKE_SWAP_AFTER_HASH"; fi
+exit "$status"
+SUM
+chmod 700 "$temporary/bin/sha256sum"
 export PATH="$temporary/bin:$PATH"
 
+compose_fixture='{"name":"example-suite","services":{"example":{"image":"registry.example.com/example@sha256:1111111111111111111111111111111111111111111111111111111111111111"}}}'
 ago() { date -d "@$(( $(date +%s) - $1 * 86400 - 600 ))" '+%Y-%m-%d %H:%M:%S'; }
 backup() { # HOST NAME DAYS
   local base="$temporary/$1"
-  mkdir -p "$base/backups/$2"
-  printf 'synthetic archive %s %s\n' "$1" "$2" | gzip -n > "$base/backups/$2/state.tar.gz"
+  mkdir -p "$base/backups/$2" "$temporary/members"
+  # A real archive: the Compose definition the host runs, and a member that tells archives apart.
+  printf '%s\n' "$compose_fixture" > "$temporary/members/compose.json"
+  printf 'synthetic archive %s %s\n' "$1" "$2" > "$temporary/members/receipt.json"
+  tar -C "$temporary/members" --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - compose.json receipt.json | gzip -n > "$base/backups/$2/state.tar.gz"
   jq -n --arg host "$1" --arg sha "$(sha256sum "$base/backups/$2/state.tar.gz" | cut -d ' ' -f1)" '{schema:1,uuid:"fixture-uuid",installation:"example-suite",host:$host,sha256:$sha,verified:true}' > "$base/backups/$2/receipt.json"
   touch -d "$(ago "$3")" "$base/backups/$2/receipt.json"
 }
@@ -48,6 +61,7 @@ setup() {
     mkdir -p "$temporary/$host"
     jq -nc --arg host "$host" '{installation:"example-suite",host:$host,uuid:"fixture-uuid"}' > "$temporary/$host/installation.json"
     printf '{"version":"0.1.0"}\n' > "$temporary/$host/receipt.json"
+    printf '%s\n' "$compose_fixture" > "$temporary/$host/compose.json"
     printf '{"phase":"complete"}\n' > "$temporary/$host/transaction.json"
     backup "$host" manual-one 3
   done
@@ -114,6 +128,18 @@ jq -nc --arg base "$temporary" '{installation:"example-suite",release:"0.1.0",or
   rm -rf -- "$temporary/a/backups/manual-one" "$temporary/b/backups/manual-one"
   if (HIVE_BACKUP_FROM=$temporary/changed hive_backups_import) > /dev/null 2> "$temporary/changed.err"; then exit 23; fi
   grep -q 'does not match the export manifest' "$temporary/changed.err" && [[ ! -e "$temporary/a/backups/manual-one" ]] || exit 24
+  # A file replaced where the export lies after it was checked (a share another account can
+  # write) is not what gets imported: the bytes that were checked are the bytes that are used.
+  cp -a "$export_dir" "$temporary/raced"; mkdir -p "$temporary/swap/manual-one" "$temporary/swap-members"
+  printf '%s\n' "$compose_fixture" > "$temporary/swap-members/compose.json"; printf 'replaced after the check\n' > "$temporary/swap-members/receipt.json"
+  tar -C "$temporary/swap-members" -czf "$temporary/swap/manual-one/state.tar.gz" compose.json receipt.json
+  jq -n --arg sha "$(sha256sum "$temporary/swap/manual-one/state.tar.gz" | cut -d ' ' -f1)" '{schema:1,uuid:"fixture-uuid",installation:"example-suite",host:"b",sha256:$sha,verified:true}' > "$temporary/swap/manual-one/receipt.json"
+  tar -C "$temporary/swap" -cf "$temporary/raced/b.tar.next" manual-one
+  rm -rf -- "$temporary/a/backups/manual-one" "$temporary/b/backups/manual-one"
+  FAKE_SWAP_AFTER_HASH=$temporary/raced/b.tar HIVE_BACKUP_FROM=$temporary/raced hive_backups_import > /dev/null 2>&1 || exit 24
+  [[ ! -e "$temporary/raced/b.tar.next" ]] && ! cmp -s "$temporary/raced/b.tar" "$export_dir/b.tar" || exit 24
+  tar -xOf "$export_dir/b.tar" manual-one/state.tar.gz | cmp -s - "$temporary/b/backups/manual-one/state.tar.gz" || exit 24
+  rm -rf -- "$temporary/a/backups/manual-one" "$temporary/b/backups/manual-one"
   # Another installation's export, or one of other hosts, is refused.
   jq '.installation="other-suite"' "$export_dir/manifest.json" > "$temporary/changed/manifest.json"
   if (HIVE_BACKUP_FROM=$temporary/changed hive_backups_import) > /dev/null 2>&1; then exit 25; fi
@@ -131,6 +157,62 @@ jq -nc --arg base "$temporary" '{installation:"example-suite",release:"0.1.0",or
   setup; tar -C "$temporary/b/backups" -cf "$temporary/b.tar" manual-one; rm -rf -- "$temporary/a/backups/manual-one"
   if (hive_backup_transfer_action a backup-import manual-one "$temporary/b.tar") > /dev/null 2> "$temporary/host.err"; then exit 31; fi
   grep -q 'is not a verified backup of installation example-suite on host a' "$temporary/host.err" || exit 32
+  # An export changed where it was kept: another Compose definition with the receipt, checksum
+  # and manifest recomputed around it. Every earlier check passes; the host refuses it because it
+  # never ran that definition, and nothing is imported.
+  setup
+  forge() { # EXPORT_DIRECTORY COMPOSE_JSON: rebuild every host's archive around COMPOSE_JSON
+    local directory=$1 host work
+    for host in a b; do
+      work=$(mktemp -d "$temporary/forge.XXXXXX")
+      tar -C "$work" -xf "$directory/$host.tar"
+      mkdir "$work/members"; tar -C "$work/members" -xzf "$work/manual-one/state.tar.gz"
+      printf '%s\n' "$2" > "$work/members/compose.json"
+      tar -C "$work/members" -czf "$work/manual-one/state.tar.gz" compose.json receipt.json
+      jq --arg sha "$(sha256sum "$work/manual-one/state.tar.gz" | cut -d ' ' -f1)" '.sha256=$sha' "$work/manual-one/receipt.json" > "$work/receipt.json" && mv "$work/receipt.json" "$work/manual-one/receipt.json"
+      tar -C "$work" -cf "$directory/$host.tar" manual-one
+      jq --arg host "$host" --arg sha "$(sha256sum "$directory/$host.tar" | cut -d ' ' -f1)" '.hosts[$host].sha256=$sha' "$directory/manifest.json" > "$work/manifest.json" && mv "$work/manifest.json" "$directory/manifest.json"
+    done
+  }
+  cp -a "$export_dir" "$temporary/forged"
+  other_compose='{"name":"example-suite","services":{"example":{"image":"registry.example.com/other@sha256:2222222222222222222222222222222222222222222222222222222222222222","privileged":true}}}'
+  forge "$temporary/forged" "$other_compose"
+  other_sha=$(printf '%s\n' "$other_compose" | sha256sum | cut -d ' ' -f1)
+  rm -rf -- "$temporary/a/backups/manual-one" "$temporary/b/backups/manual-one" "$temporary/a/retention" "$temporary/b/retention"
+  if (HIVE_BACKUP_FROM=$temporary/forged hive_backups_import) > /dev/null 2> "$temporary/forged.err"; then exit 33; fi
+  grep -q "The Compose definition in the imported backup manual-one is not one host a has run (SHA-256 $other_sha); nothing was imported" "$temporary/forged.err" || { cat "$temporary/forged.err" >&2; exit 34; }
+  [[ ! -e "$temporary/a/backups/manual-one" && ! -e "$temporary/b/backups/manual-one" ]] && ! compgen -G "$temporary/a/retention/import-*" >/dev/null || exit 35
+  # A definition kept with a release this host activated is known too, as for a pre-upgrade backup.
+  for host in a b; do mkdir -p "$temporary/$host/releases/0.0.9"; printf '%s\n' "$other_compose" > "$temporary/$host/releases/0.0.9/compose.json"; done
+  HIVE_BACKUP_FROM=$temporary/forged hive_backups_import > /dev/null 2>&1 || exit 36
+  jq -e --arg sha "$other_sha" '.composeSHA256==$sha and .composeRunHere==true' "$temporary/a"/retention/import-*.json >/dev/null || exit 37
+  # A reviewed definition the host never ran is imported only by naming its SHA-256, for every host.
+  rm -rf -- "$temporary"/{a,b}/backups/manual-one "$temporary"/{a,b}/retention "$temporary"/{a,b}/releases
+  if (HIVE_BACKUP_ACCEPT_COMPOSE=$(printf '%064d' 3) HIVE_BACKUP_FROM=$temporary/forged hive_backups_import) > /dev/null 2>&1; then exit 38; fi
+  if (HIVE_BACKUP_ACCEPT_COMPOSE='not-a-digest' HIVE_BACKUP_FROM=$temporary/forged hive_backups_import) > /dev/null 2> "$temporary/accept.err"; then exit 39; fi
+  grep -q 'HIVE_BACKUP_ACCEPT_COMPOSE takes the SHA-256' "$temporary/accept.err" && [[ ! -e "$temporary/a/backups/manual-one" ]] || exit 40
+  HIVE_BACKUP_ACCEPT_COMPOSE="$(printf '%064d' 3) $other_sha" HIVE_BACKUP_FROM=$temporary/forged hive_backups_import > /dev/null 2>&1 || exit 41
+  jq -e '.composeRunHere==false' "$temporary/b"/retention/import-*.json >/dev/null && [[ -f "$temporary/b/backups/manual-one/state.tar.gz" ]] || exit 42
+  # An archive without a Compose definition is no backup of an installation.
+  setup; rm -rf -- "$temporary/a/backups/manual-one"; mkdir -p "$temporary/empty/manual-one"
+  printf 'x\n' > "$temporary/members/receipt.json"; tar -C "$temporary/members" -czf "$temporary/empty/manual-one/state.tar.gz" receipt.json
+  jq -n --arg sha "$(sha256sum "$temporary/empty/manual-one/state.tar.gz" | cut -d ' ' -f1)" '{schema:1,uuid:"fixture-uuid",installation:"example-suite",host:"a",sha256:$sha,verified:true}' > "$temporary/empty/manual-one/receipt.json"
+  tar -C "$temporary/empty" -cf "$temporary/empty.tar" manual-one
+  if (hive_backup_transfer_action a backup-import manual-one "$temporary/empty.tar") > /dev/null 2> "$temporary/empty.err"; then exit 43; fi
+  grep -q 'holds no Compose definition' "$temporary/empty.err" && [[ ! -e "$temporary/a/backups/manual-one" ]] || exit 44
+  # An installation that encrypts its off-host copies takes back encrypted exports only, unless
+  # the plain export of exactly that archive is accepted on purpose.
+  setup; rm -rf -- "$temporary/a/backups/manual-one" "$temporary/b/backups/manual-one"
+  jq '.retention={backup:{keep:3,copy:{to:"/mnt/backup",encrypt:"age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqs3290gq"}}}' "$temporary/config.json" > "$temporary/encrypting.json"
+  if (HIVE_CONFIG=$temporary/encrypting.json HIVE_BACKUP_FROM=$export_dir hive_backups_import) > /dev/null 2> "$temporary/plain.err"; then exit 45; fi
+  grep -q 'this export of manual-one is not encrypted; nothing was imported' "$temporary/plain.err" && [[ ! -e "$temporary/a/backups/manual-one" && ! -e "$temporary/b/backups/manual-one" ]] || { cat "$temporary/plain.err" >&2; exit 46; }
+  # A manifest that only claims encryption does not pass plain files.
+  cp -a "$export_dir" "$temporary/claimed"; jq '.encrypted=true' "$export_dir/manifest.json" > "$temporary/claimed/manifest.json"
+  if (HIVE_CONFIG=$temporary/encrypting.json HIVE_BACKUP_FROM=$temporary/claimed hive_backups_import) > /dev/null 2> "$temporary/claimed.err"; then exit 47; fi
+  grep -q 'is not encrypted; nothing was imported' "$temporary/claimed.err" && [[ ! -e "$temporary/a/backups/manual-one" ]] || exit 48
+  if (HIVE_CONFIG=$temporary/encrypting.json HIVE_BACKUP_ACCEPT_PLAINTEXT=another-archive HIVE_BACKUP_FROM=$export_dir hive_backups_import) > /dev/null 2>&1; then exit 49; fi
+  (HIVE_CONFIG=$temporary/encrypting.json HIVE_BACKUP_ACCEPT_PLAINTEXT=manual-one HIVE_BACKUP_FROM=$export_dir hive_backups_import) > /dev/null 2>&1 || exit 50
+  [[ -f "$temporary/a/backups/manual-one/state.tar.gz" && -f "$temporary/b/backups/manual-one/state.tar.gz" ]] || exit 51
 ) || fail "Backup export or import failed (status $?)"
 
 # Scheduled backups have their own count; every other backup without a rehearsal stays.
@@ -312,4 +394,4 @@ jq -nc --arg base "$temporary" '{installation:"example-suite",release:"0.1.0",or
   jq --arg to "deploy@backup.example.com:$temporary/remote-copies" '.retention={backup:{copy:{to:$to}}}' "$temporary/config.json" > "$temporary/up.json"
   (HIVE_CONFIG=$temporary/up.json; hive_retention_schedule_copy_check) || exit 23
 ) || fail "Scheduled copies were not made, verified or pruned as configured (status $?)"
-printf 'Passed: exports are owner-only with a manifest, locally and over SSH, only of verified backups, read back after the copy and only to safe destinations; imports check every file and member before any host changes; scheduled backups keep their own count; the daily run backs up first, copies off the host when asked and keeps the newest copies there.\n'
+printf 'Passed: exports are owner-only with a manifest, locally and over SSH, only of verified backups, read back after the copy and only to safe destinations; imports check every file and member before any host changes, take only a Compose definition the host has run or one named as reviewed, and refuse a plain export where copies are encrypted; scheduled backups keep their own count; the daily run backs up first, copies off the host when asked and keeps the newest copies there.\n'

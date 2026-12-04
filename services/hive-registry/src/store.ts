@@ -86,6 +86,13 @@ export class RegistryStore {
     return this.db.prepare('SELECT * FROM installed_products WHERE product_id = ?').get(id) as InstalledRow | undefined;
   }
 
+  // Every recorded image of each pinned version: a version keeps one row per image digest, as a
+  // rebuilt image (a datastore's security rebuild, for example) records the same version again.
+  pinnedVersions(id: string, versions: ReadonlySet<string>): VersionRow[] {
+    const read = this.db.prepare('SELECT * FROM catalog_versions WHERE product_id = ? AND version = ? ORDER BY recorded_at, image_digest');
+    return [...versions].flatMap((version) => read.all(id, version) as VersionRow[]);
+  }
+
   versions(id: string): VersionRow[] {
     return this.db.prepare('SELECT * FROM catalog_versions WHERE product_id = ? ORDER BY recorded_at, version').all(id) as VersionRow[];
   }

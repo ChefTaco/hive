@@ -33,6 +33,8 @@ on:
     paths:
       - scripts/suite/release-upgrade-roundtrip.sh
       - scripts/release/upgrade-pair.sh
+      - scripts/release/upgrade-control-host.sh
+      - scripts/release/environment-added.sh
       - .github/workflows/release-upgrade.yml
 
 permissions:

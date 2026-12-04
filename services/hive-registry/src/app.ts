@@ -5,11 +5,14 @@ import type { InventoryAuthorizer } from './identity.js';
 import { capabilityName, externalProduct, observationsRequest, productId, setupItemId, setupItemUpdate, syncRequest } from './schema.js';
 import { findSecret } from './secrets.js';
 import { Conflict, Missing, type RegistryStore } from './store.js';
-import { historyView, inventoryView, privateConnection, privateInstallation, privateProduct, publicConnection, publicInstallation, publicProduct, publicProductVisible, serviceCapabilitiesOf } from './views.js';
+import { historyView, inventoryView, privateConnection, privateInstallation, privateProduct, publicConnection, publicInstallation, publicProduct, publicProductVisible, serviceCapabilitiesOf, signedInInstallation } from './views.js';
 
 export type AppOptions = {
   store: RegistryStore; installation: string; readToken: string; writeToken: string; readOnly: boolean; log?: (line: string) => void;
-  /** Oathweave sign-in for GET /v1/inventory. Without it, only the shared credentials read it. */
+  /**
+   * Oathweave sign-in for GET /v1/inventory and for the setup checklist on GET /v1/installation.
+   * Without it, only the shared credentials read them.
+   */
   inventoryAuthorizer?: InventoryAuthorizer;
 };
 type Access = 'public' | 'read' | 'write' | 'invalid';
@@ -90,9 +93,26 @@ export function createApp(options: AppOptions): RequestListener {
     const offers = (id: string): boolean => capability === null || serviceCapabilitiesOf(store.installedProduct(id), capability).length > 0;
     if (route.length === 1) {
       const installedFilter = url.searchParams.get('installed');
+      const versionMode = url.searchParams.get('versions');
+      const pins = new Map<string, Set<string>>();
+      const pinned = versionMode === 'pinned';
+      if (pinned) {
+        if (!privileged) return failure(401, 'credential_required', 'Catalog pins require a registry read credential');
+        const requested = url.searchParams.getAll('pin');
+        if (requested.length > 200) return failure(422, 'invalid_request', 'At most 200 catalog pins can be requested');
+        for (const pin of requested) {
+          const match = /^([a-z][a-z0-9-]{0,47})@([0-9A-Za-z][0-9A-Za-z.+_-]{0,63})$/.exec(pin);
+          if (!match) return failure(422, 'invalid_request', 'pin: Expected a product ID and version');
+          const id = match[1]!;
+          let versions = pins.get(id);
+          if (!versions) { versions = new Set<string>(); pins.set(id, versions); }
+          versions.add(match[2]!);
+        }
+      }
+      const noPins = new Set<string>();
       const items = store.products().filter((row) => (privileged || publicProductVisible(row)) && offers(row.id)).map((row) => {
         const installed = store.installedProduct(row.id);
-        return privileged ? privateProduct(row, installed, store) : publicProduct(row, installed, store);
+        return privileged ? privateProduct(row, installed, store, pinned ? pins.get(row.id) ?? noPins : undefined) : publicProduct(row, installed, store);
       }).filter((item) => (installedFilter === 'true' ? item.installed : installedFilter === 'false' ? !item.installed : true));
       return { status: 200, body: { schema: 1, products: items } };
     }
@@ -154,6 +174,14 @@ export function createApp(options: AppOptions): RequestListener {
       const verdict = await options.inventoryAuthorizer(request.headers.authorization ?? '');
       if (!verdict.ok) return failure(verdict.status, verdict.code, verdict.message, verdict.status === 401 ? { 'WWW-Authenticate': 'Bearer' } : undefined);
       return { status: 200, body: inventoryView(store.installation(), options.installation, store) };
+    }
+    // The installation summary is public, without its setup checklist. A signed-in administrator
+    // (the same Oathweave token as for the inventory) reads the same summary with the checklist;
+    // the shared credentials keep reading the private view, which carries it too.
+    if (route.length === 1 && route[0] === 'installation' && method === 'GET' && level === 'invalid' && options.inventoryAuthorizer) {
+      const verdict = await options.inventoryAuthorizer(request.headers.authorization ?? '');
+      if (!verdict.ok) return failure(verdict.status, verdict.code, verdict.message, verdict.status === 401 ? { 'WWW-Authenticate': 'Bearer' } : undefined);
+      return { status: 200, body: signedInInstallation(store.installation(), options.installation, store) };
     }
     if (level === 'invalid') return failure(401, 'invalid_credential', 'Registry credential was not accepted');
     if (method === 'GET') return read(route, url, level);

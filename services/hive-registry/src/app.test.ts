@@ -212,6 +212,47 @@ describe('Hive Registry API', () => {
       assert.equal(before.versions.length, 1);
       assert.equal((await call('GET', '/v1/installation', { token: readToken })).body.phase, 'complete');
     });
+    it('returns only the requested pins from a catalog with oversized retained history', async () => {
+      const data = await start();
+      assert.equal((await call('POST', '/v1/sync', { token: writeToken, body: syncBody('complete', 'installed') })).status, 200);
+      const db = new DatabaseSync(join(data, 'registry.sqlite'));
+      try {
+        db.prepare(`INSERT INTO catalog_versions
+          SELECT 'emberpath', '0.1.' || value, ?, ?, 'emberpath-v1', '1.0.0', '2026-01-01T00:00:00Z'
+          FROM json_each(?)`).run('registry.example.com/emberpath@' + digest('a'), digest('a'), JSON.stringify(Array.from({ length: 1500 }, (_, n) => n)));
+      } finally { db.close(); }
+      const all = await call('GET', '/v1/products', { token: readToken });
+      assert.ok(Buffer.byteLength(JSON.stringify(all.body)) > 131_072);
+      const query = '/v1/products?versions=pinned&pin=emberpath%401.0.0&pin=not-selected%401.0.0';
+      assert.equal((await call('GET', query)).status, 401);
+      const result = await call('GET', query, { token: readToken });
+      assert.equal(result.status, 200);
+      const versions = (id: string) => result.body.products.find((product: { id: string }) => product.id === id).versions.map((version: { version: string }) => version.version);
+      assert.deepEqual(versions('emberpath'), ['1.0.0']);
+      assert.deepEqual(versions('not-selected'), ['1.0.0']);
+      assert.deepEqual(versions('hive-registry'), []);
+      assert.ok(Buffer.byteLength(JSON.stringify(result.body)) < 10_000);
+    });
+
+    it('returns every recorded image of a pinned version', async () => {
+      // A rebuilt image records the same version again under a new digest; the pinned answer must
+      // still contain the one the signed release pins, whichever was recorded first.
+      const data = await start();
+      assert.equal((await call('POST', '/v1/sync', { token: writeToken, body: syncBody('complete', 'installed') })).status, 200);
+      const db = new DatabaseSync(join(data, 'registry.sqlite'));
+      try {
+        db.prepare(`INSERT INTO catalog_versions VALUES ('emberpath', '1.0.0', ?, ?, 'emberpath-v1', '0.9.0', '2000-01-01T00:00:00Z')`)
+          .run('registry.example.com/emberpath@' + digest('e'), digest('e'));
+      } finally { db.close(); }
+      const all = (await call('GET', '/v1/products/emberpath', { token: readToken })).body.versions;
+      const result = await call('GET', '/v1/products?versions=pinned&pin=emberpath%401.0.0', { token: readToken });
+      assert.equal(result.status, 200);
+      const pinned = result.body.products.find((product: { id: string }) => product.id === 'emberpath').versions;
+      assert.equal(pinned.length, 2);
+      assert.deepEqual(new Set(pinned.map((version: { image: string }) => version.image)), new Set(all.filter((version: { version: string }) => version.version === '1.0.0').map((version: { image: string }) => version.image)));
+      assert.equal(pinned[0].image, 'registry.example.com/emberpath@' + digest('e'));
+    });
+
     it('drops a removed release product only on completion and keeps its catalog versions', async () => {
       await sync();
       const body = syncBody('begin', 'activating', 'd') as any;
@@ -533,23 +574,28 @@ describe('Hive Registry API', () => {
     const settle = (id: string, status: string, token = writeToken) => call('PUT', `/v1/setup/items/${id}`, { token, body: { status } });
     const setupHistory = async () => (await call('GET', '/v1/history', { token: readToken })).body.entries.filter((entry: any) => entry.subject === 'setup');
 
-    it('publishes the recorded checklist with the installation, publicly and privately', async () => {
+    it('publishes the recorded checklist with the installation to the installer credentials only', async () => {
       assert.equal((await sync(withSetup([agent, certificate]))).status, 200);
-      const summary = (await call('GET', '/v1/installation')).body;
+      // Without a credential the summary keeps its shape and says nothing about unfinished setup.
+      const anonymous = (await call('GET', '/v1/installation')).body;
+      assert.deepEqual(anonymous, { schema: 1, id: 'fixture', products: ['emberpath', 'hive-registry'] });
+      assert.equal(registryInstallationSchema.parse(anonymous).setup, undefined);
+      assert.doesNotMatch(JSON.stringify(anonymous), /setup|pending|magnus-agent-enrolled/);
+      const summary = (await call('GET', '/v1/installation', { token: readToken })).body;
       assert.deepEqual(summary.setup.items, [agent, certificate]);
       assert.match(summary.setup.updatedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/);
-      assert.deepEqual(Object.keys(summary).sort(), ['id', 'products', 'schema', 'setup']);
-      assert.deepEqual((await call('GET', '/v1/installation', { token: readToken })).body.setup, summary.setup);
+      assert.deepEqual((await call('GET', '/v1/installation', { token: writeToken })).body.setup, summary.setup);
       const parsed = registryInstallationSchema.parse(summary);
       assert.equal(parsed.setup?.items[1]?.check, undefined);
       assert.equal(registryBrowserContractVersion, 5);
     });
     it('keeps the recorded checklist when a sync omits it, and a retried sync adds no history', async () => {
       await sync(withSetup([agent]));
-      const before = (await call('GET', '/v1/installation')).body.setup;
+      const before = (await call('GET', '/v1/installation', { token: readToken })).body.setup;
+      assert.deepEqual(before.items, [agent]);
       assert.equal((await sync(withSetup([agent]))).body.changes, 0);
       assert.equal((await sync()).body.changes, 0);
-      assert.deepEqual((await call('GET', '/v1/installation')).body.setup, before);
+      assert.deepEqual((await call('GET', '/v1/installation', { token: readToken })).body.setup, before);
       assert.equal((await setupHistory()).length, 1);
       // A new list replaces the old one, as one recorded change with both lists.
       assert.equal((await sync(withSetup([{ ...agent, status: 'done' }, certificate]))).body.changes, 1);
@@ -578,7 +624,7 @@ describe('Hive Registry API', () => {
       for (const token of [undefined, readToken]) assert.equal((await call('PUT', '/v1/setup/items/certificate-renewal', { ...(token ? { token } : {}), body: { status: 'done' } })).status, 401);
       assert.equal((await settle('certificate-renewal', 'skipped')).body.changes, 1);
       assert.equal((await settle('certificate-renewal', 'skipped')).body.changes, 0);
-      const items = (await call('GET', '/v1/installation')).body.setup.items;
+      const items = (await call('GET', '/v1/installation', { token: readToken })).body.setup.items;
       assert.deepEqual(items.map((item: any) => [item.id, item.status]), [['magnus-agent-enrolled', 'pending'], ['certificate-renewal', 'skipped']]);
       const entry = (await setupHistory()).at(-1);
       assert.equal(entry.actor, 'hive.sh setup');
@@ -605,7 +651,7 @@ describe('Hive Registry API', () => {
     it('accepts unknown item ids and checks, which readers show generically', async () => {
       const later = { id: 'some-future-step', title: 'A step a newer controller knows', status: 'pending', command: './hive.sh post-upgrade', docs: 'README.md', check: 'future.probe' };
       assert.equal((await sync(withSetup([later]))).status, 200);
-      assert.deepEqual(registryInstallationSchema.parse((await call('GET', '/v1/installation')).body).setup?.items, [later]);
+      assert.deepEqual(registryInstallationSchema.parse((await call('GET', '/v1/installation', { token: readToken })).body).setup?.items, [later]);
     });
   });
 

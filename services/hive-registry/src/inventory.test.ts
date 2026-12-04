@@ -137,9 +137,37 @@ describe('Hive Registry inventory', async () => {
       await prepare();
       for (const bearer of [readToken, writeToken]) assert.equal((await call('GET', '/v1/inventory', { bearer })).status, 200);
     });
+    it('gives the setup checklist to a signed-in administrator, in the public shape', async () => {
+      const item = { id: 'first-admin', title: 'Change the first administrator password', status: 'pending', command: './hive.sh admin-access setup', docs: 'deployment/QUICKSTART.md', check: 'iam.first-admin' };
+      assert.equal((await call('POST', '/v1/sync', { bearer: writeToken, body: { ...syncBody, setup: { items: [item] } } })).status, 200);
+      const anonymous = await call('GET', '/v1/installation');
+      assert.equal(anonymous.status, 200);
+      assert.deepEqual(Object.keys(anonymous.body).sort(), ['id', 'products', 'schema']);
+      const signedIn = await call('GET', '/v1/installation', { bearer: await token() });
+      assert.equal(signedIn.status, 200);
+      // The public fields and the checklist: never the origin, release, hosts or revision.
+      assert.deepEqual(Object.keys(signedIn.body).sort(), ['id', 'products', 'schema', 'setup']);
+      assert.deepEqual(signedIn.body.setup.items, [item]);
+      assert.deepEqual({ ...signedIn.body, setup: undefined }, { ...anonymous.body, setup: undefined });
+      assert.deepEqual((await call('GET', '/v1/installation', { bearer: readToken })).body.setup, signedIn.body.setup);
+    });
+    it('refuses the checklist to a token it would refuse the inventory', async () => {
+      for (const [bearer, status, code] of [
+        [await token({ permissions: ['magnus:admin'] }), 403, 'insufficient_permission'],
+        [await token({}, { audience: 'magnus' }), 401, 'invalid_audience'],
+        [await token({}, { key: other.privateKey }), 401, 'invalid_signature'],
+        [await token({ actorType: 'SERVICE_ACCOUNT', clientId: 'user-1', token_type: 'access', sessionId: undefined }), 401, 'wrong_principal_kind'],
+        ['not-a-token', 401, undefined],
+      ] as const) {
+        const response = await call('GET', '/v1/installation', { bearer });
+        assert.equal(response.status, status, code);
+        if (code) assert.equal(response.body.error.code, code);
+        assert.equal('setup' in response.body, false);
+      }
+    });
     it('accepts an Oathweave token nowhere else', async () => {
       const bearer = await token();
-      for (const path of ['/v1/installation', '/v1/products', '/v1/products/hivexui', '/v1/history']) {
+      for (const path of ['/v1/products', '/v1/products/hivexui', '/v1/history']) {
         const response = await call('GET', path, { bearer });
         assert.equal(response.status, 401, path);
         assert.equal(response.body.error.code, 'invalid_credential', path);
@@ -151,6 +179,27 @@ describe('Hive Registry inventory', async () => {
       await start(false);
       assert.equal((await call('GET', '/v1/inventory', { bearer: await token() })).status, 401);
       assert.equal((await call('GET', '/v1/inventory', { bearer: readToken })).status, 200);
+      // The installation summary likewise: a person's token is refused, never answered without
+      // the checklist, and the anonymous summary and the shared credentials keep working.
+      const person = await call('GET', '/v1/installation', { bearer: await token() });
+      assert.equal(person.status, 401);
+      assert.equal(person.body.error.code, 'invalid_credential');
+      assert.equal((await call('GET', '/v1/installation')).status, 200);
+      assert.equal((await call('GET', '/v1/installation', { bearer: readToken })).status, 200);
+    });
+    it('answers 503, not a summary, when the sign-in service cannot be reached', async () => {
+      await stop();
+      const data = mkdtempSync(join(tmpdir(), 'hive-registry-inventory-'));
+      directories.push(data);
+      store = new RegistryStore(openDatabase({ dataDirectory: data, autoMigrate: false, readOnly: false }), 'fixture');
+      const unreachable = inventoryAuthorizer({ verifyAuthorization: async () => { throw new Error('connect ECONNREFUSED'); } } as unknown as Parameters<typeof inventoryAuthorizer>[0]);
+      server = createServer(createApp({ store, installation: 'fixture', readToken, writeToken, readOnly: false, inventoryAuthorizer: unreachable }));
+      await new Promise<void>((done) => server!.listen(0, '127.0.0.1', done));
+      base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const response = await call('GET', '/v1/installation', { bearer: await token() });
+      assert.equal(response.status, 503);
+      assert.equal(response.body.error.code, 'identity_unavailable');
+      assert.equal((await call('GET', '/v1/installation')).status, 200);
     });
     it('records observations only with the write credential', async () => {
       for (const bearer of [undefined, readToken]) {

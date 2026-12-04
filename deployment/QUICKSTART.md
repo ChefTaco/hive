@@ -29,7 +29,7 @@ cd hive
 ```
 
 Run the preparation commands from this checkout. `--release latest` resolves the published
-release once and runs its matching tagged controller; an exact `--release 3.21.2` selects that
+release once and runs its matching tagged controller; an exact `--release 3.25.0` selects that
 version instead. The launcher prints the version and retained checkout path, under
 `${XDG_DATA_HOME:-$HOME/.local/share}/hive/releases/`. The signed release still pins the exact
 controller source. After setup, switch to the retained release checkout printed by the launcher
@@ -42,6 +42,12 @@ installation. Choose the local installation and setup detects the host architect
 to prepare Docker and the required tools, using sudo after showing its changes and asking for
 consent. A new Docker group membership takes effect in a child shell. Setup then offers to create
 the installation directory.
+
+Setup runs these preparation steps with sudo only from the controller of a signed release: a
+checkout whose controller files a signed manifest pins, such as a release tag. From a checkout
+that has changed since the newest release, the launcher first verifies the release you selected
+and continues setup in its signed controller. For that it needs `curl`, `git`, `jq` and `openssl`
+on the machine; when one is missing, setup stops and names the packages to install.
 
 If Tailscale is already logged in with HTTPS certificates enabled, setup suggests this host's
 HTTPS name and can obtain and use its certificate. Enter `tailscale` when asked for a bind address
@@ -164,7 +170,7 @@ questions. Press Enter to accept the default shown in brackets.
 | Deploy the Magnus web terminal gateway | `no`. For `yes`, first create the restricted account and key in [preparing nodes](FULL.md#preparing-nodes-and-the-gateway-key) |
 | Port for Magnus host agents | blank for none (guided setup suggests `4000`; answer `none` there). Give a port, such as `4000`, to let hosts, this one included, join the Magnus fleet and run Ardent agents: a running Magnus cannot get one later. See [Magnus host agents](FULL.md#magnus-host-agents) |
 | Existing external inference HTTPS endpoint | blank to skip; see [external inference](INFERENCE.md). A model server without HTTPS, such as llama.cpp on a private network, can still serve Ardent agents: give its URL to Ardent setup or New Agent instead |
-| Native agent runtime | Release 3.21.2 skips this question because it pins no native runtime artifacts; the guided local setup offers a Magnus host agent after installation, as in [Magnus host agents](FULL.md#magnus-host-agents) |
+| Native agent runtime | Release 3.25.0 skips this question because it pins no native runtime artifacts; the guided local setup offers a Magnus host agent after installation, as in [Magnus host agents](FULL.md#magnus-host-agents) |
 | Prune old backups and rehearsals daily | the default, `yes`: from 3.9.4, a line in your crontab removes old backup and rehearsal pairs every day at 03:40, local time, keeping the newest 5 restorable pairs, everything from the last 14 days and anything a recovery needs. Give another time such as `04:15`, or `no`. Asked only for a single-host installation; see [daily pruning](BACKUPS.md#daily-pruning) |
 | Write protected installation configuration to | the default, `~/.config/hive/hive/installation.json` |
 
@@ -177,10 +183,10 @@ If it stops after writing the configuration file, fix the cause and run `./hive.
 X.Y.Z` again from the retained checkout, replacing `X.Y.Z` with the exact version it reported.
 After the installation name,
 it offers to continue with the saved file instead of asking everything again. Use that exact version for retries and for planning then applying,
-so a new release cannot change the plan between commands. Unattended, for example with 3.21.2:
+so a new release cannot change the plan between commands. Unattended, for example with 3.25.0:
 
 ```bash
-./hive.sh install --config ~/.config/hive/hive/installation.json --release 3.21.2
+./hive.sh install --config ~/.config/hive/hive/installation.json --release 3.25.0
 ```
 
 After setup, change to the retained release checkout path printed by the launcher before
@@ -335,7 +341,21 @@ across several releases needs the flag when any release it crosses does):
 | [3.20.2](../UPGRADING.md#suite-3202-native-backups-of-lucent-02-profiles) | 3.18.0, 3.18.1, 3.18.2, 3.19.1, 3.20.0 or 3.20.1 | No | Magnus 4.2.3 (stages Ardent 3.8.3, which lets Lucent 0.2 profiles be backed up natively; reviewed Lucent 0.2.2), no migration. |
 | [3.21.0](../UPGRADING.md#suite-3210-lucent-030-and-guided-setup-fixes) | 3.18.0, 3.18.1, 3.18.2, 3.19.1, 3.20.0, 3.20.1 or 3.20.2 | No | Magnus 4.3.0 (stages Ardent 3.8.4; reviewed Lucent 0.3.0 with the safety-only screen rubric), HiveXUI 0.20.0, guided-setup fixes and security rebuilds of Oathweave, Emberpath, Embermend, Cindertrace and the ingress, no migration. |
 | [3.21.1](../UPGRADING.md#suite-3211-fresh-agent-dependency-report) | 3.18.0, 3.18.1, 3.18.2, 3.19.1, 3.20.0, 3.20.1, 3.20.2 or 3.21.0 | No | Controller fix only (doctor and ardent setup ask Magnus for a fresh agent-dependency report); every product pin is that of 3.21.0, no migration. |
-| [3.21.2](../UPGRADING.md#suite-3212-magnus-432) | 3.18.0, 3.18.1, 3.18.2, 3.19.1, 3.20.0, 3.20.1, 3.20.2, 3.21.0 or 3.21.1 | No | Magnus 4.3.2 (resource enrollment without a console participant completes once console work is settled; scheduler discovery of large timer executables; the historical-mutation tool finds its node), no migration. |
+| [3.21.3](../UPGRADING.md#suite-3213-magnus-433-and-security-rebuilds) | 3.18.0, 3.18.1, 3.18.2, 3.19.1, 3.20.0, 3.20.1, 3.20.2, 3.21.0 or 3.21.1 | No | Magnus 4.3.3 (resource enrollment without a console participant, scheduler discovery and historical-mutation fixes) and OpenSSL security rebuilds of every product and datastore image, with ChatterMost 0.12.3 (ws 8.23.0) and HiveXUI 0.20.1; no migration. 3.21.2 was tagged but never published. |
+| [3.22.0](../UPGRADING.md#suite-3220-reviewed-agent-workflows-and-studio-schema-17) | 3.21.3 | Only when Studio is installed and its data is on the earlier format | Studio applies schema migrations 13–17. Retain the pre-upgrade backup for rollback. The new Magnus host agent stages Ardent 3.9.0. |
+| [3.22.1](../UPGRADING.md#suite-3221-node-unenrollment) | 3.21.3 or 3.22.0 | Only when Studio is installed and its data is on the earlier format | HiveXUI 0.21.1 adds Danger Operations. Magnus 4.4.1 supports unenrolling retired nodes. No migration from 3.22.0. |
+| [3.22.2](../UPGRADING.md#suite-3222-oathweave-293) | 3.21.3, 3.22.0 or 3.22.1 | Only when Studio is installed and its data is on the earlier format | Oathweave 2.9.3 stops returning TOTP secrets from its user routes; re-enroll authenticator apps afterwards. No migration from 3.22.0 or 3.22.1. |
+| [3.23.0](../UPGRADING.md#suite-3230-product-security-releases-the-oathweave-key-store-and-signed-backups) | 3.21.3, 3.22.0, 3.22.1 or 3.22.2 | Yes | Security releases of every product. Oathweave 2.10.0 migrates its store (the key store, `oathweave-managed-format-3`), and full installations also apply one Magnus 4.5.0 and one Embermend 0.8.0 migration; the way back is the pre-upgrade backup. Backup exports are signed from this release. With an external Magnus, upgrade it to 4.5.0 first. Run `post-upgrade` afterwards for the Magnus 4.5.0 host agent, which stages Ardent 3.10.0. From 3.21.3 with Studio, the upgrade also crosses the Studio schema 17 boundary of 3.22.0. |
+| [3.23.1](../UPGRADING.md#suite-3231-magnus-can-renew-hivemem-identities-it-did-not-enroll) | 3.21.3, 3.22.0, 3.22.1 or 3.22.2 | Yes | The upgrade to 3.23.0 and this release in one step: everything in the notes for 3.23.0 applies (Oathweave's key store migration, one Magnus and one Embermend migration on full installations, the pre-upgrade backup as the way back), and `post-upgrade` installs the Magnus 4.5.1 host agent. |
+| [3.23.1](../UPGRADING.md#suite-3231-magnus-can-renew-hivemem-identities-it-did-not-enroll) | 3.23.0 | No | HiveMem 1.15.0 and Magnus 4.5.1: Magnus can renew the HiveMem identity of an Ardent profile it did not enroll, once a HiveMem administrator assigns it. No migration and no setting change; the controller is that of 3.23.0. Run `post-upgrade` afterwards for the Magnus 4.5.1 host agent, which differs from 4.5.0 in its version only. |
+| [3.23.2](../UPGRADING.md#suite-3232-merge-an-old-hivemem-identity-into-a-live-one) | 3.21.3, 3.22.0, 3.22.1 or 3.22.2 | Yes | The upgrade to 3.23.0 and this release in one step: everything in the notes for 3.23.0 applies (Oathweave's key store migration, one Magnus and one Embermend migration on full installations, the pre-upgrade backup as the way back), and `post-upgrade` installs the Magnus 4.5.1 host agent. |
+| [3.23.2](../UPGRADING.md#suite-3232-merge-an-old-hivemem-identity-into-a-live-one) | 3.23.0 or 3.23.1 | No | HiveMem 1.15.1: `rename-agent` can merge an old identity into a live one, keeping the live one's credentials, and move the merged records to its workspace. No migration and no setting change; the controller is that of 3.23.1. From 3.23.0, run `post-upgrade` afterwards for the Magnus 4.5.1 host agent. |
+| [3.23.3](../UPGRADING.md#suite-3233-status-and-doctor-on-a-long-registry-history) | 3.21.3, 3.22.0, 3.22.1 or 3.22.2 | Yes | The upgrade to 3.23.0 and this release in one step: everything in the notes for 3.23.0 applies (Oathweave's key store migration, one Magnus and one Embermend migration on full installations, the pre-upgrade backup as the way back), and `post-upgrade` installs the Magnus 4.5.1 host agent. |
+| [3.23.3](../UPGRADING.md#suite-3233-status-and-doctor-on-a-long-registry-history) | 3.23.0, 3.23.1 or 3.23.2 | No | A controller fix: `status` and `doctor` no longer stop with `jq: Argument list too long` once the Hive Registry's product list passes 128 KiB. Every product pin is that of 3.23.2; no migration and no setting change. From 3.23.0, run `post-upgrade` afterwards for the Magnus 4.5.1 host agent. |
+| [3.24.0](../UPGRADING.md#suite-3240-pruned-migration-copies-and-larger-registry-answers) | 3.21.3, 3.22.0, 3.22.1 or 3.22.2 | Yes | The upgrade to 3.23.0 and this release in one step: everything in the notes for 3.23.0 applies (Oathweave's key store migration, one Magnus and one Embermend migration on full installations, the pre-upgrade backup as the way back), and `post-upgrade` installs the Magnus 4.5.1 host agent. |
+| [3.24.0](../UPGRADING.md#suite-3240-pruned-migration-copies-and-larger-registry-answers) | 3.23.0, 3.23.1, 3.23.2 or 3.23.3 | No | Hive Registry 1.8.1 and a controller that prunes old product migration copies and passes large Registry and diagnostics data through files. No migration and no setting change. From 3.23.0, run `post-upgrade` afterwards for the Magnus 4.5.1 host agent. |
+| [3.25.0](../UPGRADING.md#suite-3250-scale-fixes-for-hive-products) | 3.21.3, 3.22.0, 3.22.1 or 3.22.2 | Yes | Crosses the 3.23.0 Oathweave key-store migration. Embermend and ChatterMost apply paging indexes when installed. Upgrade external Oathweave verifiers first. |
+| [3.25.0](../UPGRADING.md#suite-3250-scale-fixes-for-hive-products) | 3.23.0, 3.23.1, 3.23.2, 3.23.3 or 3.24.0 | Only when suite-managed Embermend or ChatterMost is selected | Upgrade external Oathweave verifiers first. Run post-upgrade for the Magnus 4.5.2 host agent. |
 <!-- upgrade-matrix:end -->
 
 Use an exact version instead of `latest` to review and apply a specific release. Existing
@@ -346,11 +366,13 @@ Embermend store when moving from a release before 3.6.0 (see
 [UPGRADING](../UPGRADING.md#suite-36-the-setup-checklist-and-an-embermend-migration)), and an
 installation that runs Magnus when moving from a release before 3.8.0 (see
 [UPGRADING](../UPGRADING.md#suite-380-magnus-node-credentials-and-product-security-updates)),
-and every installation when moving to 3.14.0 or later from an earlier release:
+every installation when moving to 3.14.0 or later from an earlier release, and every
+installation when moving from a release before 3.23.0 to 3.23.0 or later (see
+[UPGRADING](../UPGRADING.md#suite-3230-product-security-releases-the-oathweave-key-store-and-signed-backups)):
 
 ```bash
-./hive.sh plan --config ~/.config/hive/hive/installation.json --release 3.21.2 --allow-migrations
-./hive.sh upgrade --config ~/.config/hive/hive/installation.json --release 3.21.2 --allow-migrations
+./hive.sh plan --config ~/.config/hive/hive/installation.json --release 3.25.0 --allow-migrations
+./hive.sh upgrade --config ~/.config/hive/hive/installation.json --release 3.25.0 --allow-migrations
 ```
 
 An installation that runs Magnus moves from 3.8.1 to 3.9.0 or later, which pin Magnus 3 or later
@@ -402,10 +424,10 @@ this case, so its receipt follows that checkout.
 Then finish maintenance from the retained release checkout with the individual commands:
 
 ```bash
-./hive.sh magnus-agent status --config ~/.config/hive/hive/installation.json --release 3.21.2
-./hive.sh magnus-agent install --config ~/.config/hive/hive/installation.json --release 3.21.2
-./hive.sh console-clients add --config ~/.config/hive/hive/installation.json --release 3.21.2
-./hive.sh doctor --config ~/.config/hive/hive/installation.json --release 3.21.2
+./hive.sh magnus-agent status --config ~/.config/hive/hive/installation.json --release 3.25.0
+./hive.sh magnus-agent install --config ~/.config/hive/hive/installation.json --release 3.25.0
+./hive.sh console-clients add --config ~/.config/hive/hive/installation.json --release 3.25.0
+./hive.sh doctor --config ~/.config/hive/hive/installation.json --release 3.25.0
 ```
 
 Run the Magnus commands only when this installation hosts Magnus and has a host agent to update;
@@ -463,6 +485,13 @@ owns the configuration.
 ```bash
 sudo ./scripts/console-certificate.sh schedule --config ~/.config/hive/hive/installation.json
 ```
+
+The timer runs as root from a checkout your account owns. `schedule` therefore records the
+SHA-256 of every controller file of that checkout in the root-owned
+`/etc/systemd/system/hive-console-certificate.sha256`, and the service checks the checkout against
+that record before each run: after any change to those files the renewal fails without running
+anything from the checkout, and `journalctl -u hive-console-certificate.service` names the file.
+Keep the release checkout unchanged. After a deliberate change, run `schedule` again.
 
 Tailscale certificates last 90 days, and `tailscale cert` returns a new one as expiry nears.
 `sudo ./scripts/console-certificate.sh renew --config FILE` runs the same step once. For a

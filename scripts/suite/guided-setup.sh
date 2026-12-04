@@ -4,6 +4,65 @@
 
 hive_setup_ask() { hive_confirm "$1"; }
 
+# Set only by the checks below, in this process; never taken from the environment.
+unset HIVE_SETUP_RELEASE_VERIFIED HIVE_SETUP_UNVERIFIED_NOTED HIVE_SETUP_DEFERRED
+
+# True when this checkout is the controller of a signed release: a manifest in releases/ pins
+# exactly these controller files, and its signature verifies with this checkout's publisher key.
+# It needs only sha256sum, grep and openssl, so it also works before setup has installed jq.
+hive_setup_release_verified() {
+  [[ ${HIVE_SETUP_RELEASE_VERIFIED:-} != yes ]] || return 0
+  local digest manifest
+  command -v openssl >/dev/null 2>&1 && command -v sha256sum >/dev/null 2>&1 && command -v grep >/dev/null 2>&1 || return 1
+  digest=$( (hive_controller_digest) 2>/dev/null ) || return 1
+  [[ $digest =~ ^[a-f0-9]{64}$ ]] || return 1
+  for manifest in "$HIVE_ROOT"/releases/*.json; do
+    [[ $manifest != *.inputs.json && -f $manifest && ! -L $manifest && -f $manifest.sig && ! -L $manifest.sig ]] || continue
+    grep -Eq "\"controllerSHA256\"[[:space:]]*:[[:space:]]*\"$digest\"" "$manifest" || continue
+    openssl pkeyutl -verify -pubin -inkey "$HIVE_ROOT/trust/publisher.pub" -rawin -in "$manifest" -sigfile "$manifest.sig" >/dev/null 2>&1 || continue
+    HIVE_SETUP_RELEASE_VERIFIED=yes
+    return 0
+  done
+  return 1
+}
+
+# Guided preparation runs this checkout's helper scripts with sudo before the controller has
+# checked its own source against a signed manifest, so it runs them only from the controller of a
+# signed release. Anywhere else the offer is skipped and setup asks for what it would have prepared.
+hive_setup_privileged() {
+  if hive_setup_release_verified; then return 0; fi
+  if [[ ${HIVE_SETUP_UNVERIFIED_NOTED:-} != yes ]]; then
+    HIVE_SETUP_UNVERIFIED_NOTED=yes
+    printf 'Hive: this checkout is not the controller of a signed release, so setup runs none of its preparation steps with sudo.\n' >&2
+  fi
+  return 1
+}
+
+# Prerequisites are missing and this checkout may not install them. With --release the launcher
+# verifies that release and continues setup in its signed controller, which then offers the same
+# preparation; the launcher's own tools must already be here for that.
+hive_setup_defer() { # RELEASE_GIVEN
+  local entry tool package
+  local -a tools=() packages=()
+  local reason='This checkout is not the controller of a signed release, so guided setup will not prepare this machine from it with sudo.'
+  [[ $1 == true ]] || hive_die "$reason Run ./hive.sh --release latest instead: the launcher verifies the release and continues setup from its signed controller. Or review and run scripts/install-prerequisites.sh yourself."
+  for entry in 'curl curl' 'git git' 'jq jq' 'openssl openssl' 'flock util-linux' 'cmp diffutils' 'sed sed' 'sha256sum coreutils'; do
+    read -r tool package <<< "$entry"
+    command -v "$tool" >/dev/null 2>&1 && continue
+    tools+=("$tool")
+    [[ " ${packages[*]} " == *" $package "* ]] || packages+=("$package")
+  done
+  ((${#tools[@]} == 0)) || hive_die "$reason The release launcher needs these tools to verify a release first: ${tools[*]}. Install them (on Debian or Ubuntu: sudo apt-get install -y ${packages[*]}), then run this again."
+  HIVE_SETUP_DEFERRED=yes
+}
+
+# After the launcher: it hands a deferred setup to the signed controller of the selected release
+# and does not return. When it does return, this checkout was selected and stays unverified.
+hive_setup_continue() {
+  [[ ${HIVE_SETUP_DEFERRED:-} == yes ]] || return 0
+  hive_die 'This checkout is not the controller of a signed release, and the selected release runs from it, so guided setup will not prepare this machine. Use a checkout of the release tag, or run ./hive.sh --release latest.'
+}
+
 hive_setup_sudo() {
   if [[ $(id -u) == 0 ]]; then "$@"; else sudo -- "$@"; fi
 }
@@ -20,7 +79,7 @@ hive_setup_refresh_groups() {
 
 hive_setup_start() {
   HIVE_GUIDED_SETUP=false
-  local command=install option
+  local command=install option release=false
   HIVE_SETUP_ARGUMENTS=("$@")
   [[ -t 0 ]] || return 0
   if (($#)) && [[ $1 != --* ]]; then command=$1; shift; fi
@@ -29,7 +88,7 @@ hive_setup_start() {
     option=$1; shift
     case "$option" in
       --config|--non-interactive|--help|-h|--manifest|--signature|--trust-key) return 0;;
-      --release) (($#)) || return 0; shift;;
+      --release) (($#)) || return 0; shift; release=true;;
       --yes|--relax-auth-limits) ;;
       *) return 0;;
     esac
@@ -45,6 +104,7 @@ hive_setup_start() {
   if [[ "$HIVE_SETUP_LOCAL" == no ]]; then preparation+=(--controller); fi
   local planned
   if ! bash "$HIVE_ROOT/scripts/install-prerequisites.sh" --check "${preparation[@]}" >/dev/null 2>&1; then
+    if ! hive_setup_release_verified; then hive_setup_defer "$release"; return 0; fi
     planned=$(bash "$HIVE_ROOT/scripts/install-prerequisites.sh" --dry-run --guided "${preparation[@]}") || { printf '%s\n' "$planned"; return 1; }
     # Nothing to change: the check failed only because this shell has not picked up an earlier
     # docker group membership yet, which the group refresh below handles without sudo.
@@ -71,6 +131,7 @@ hive_setup_directory() {
   [[ ${HIVE_GUIDED_SETUP:-false} == true && ${HIVE_SETUP_LOCAL:-no} == yes ]] || return 0
   if ! hive_writable_directory "$directory"; then
     [[ "$directory" == /* && "$directory" != / && "$directory" == "$(realpath -m -- "$directory")" ]] || return 0
+    hive_setup_privileged || return 0
     if hive_setup_ask "Create $directory for $(id -un) with sudo?"; then
       hive_setup_sudo bash "$HIVE_ROOT/scripts/install-prerequisites.sh" --yes --guided --directory "$directory"
     fi
@@ -99,6 +160,7 @@ hive_setup_certificate() {
   [[ ${HIVE_GUIDED_SETUP:-false} == true ]] && hive_setup_uses_tailscale "$1" || return 0
   local name=${HIVE_SETUP_ORIGIN#https://}
   if ! bash "$HIVE_ROOT/scripts/console-certificate.sh" check --cert /etc/hive/tls/console.crt --key /etc/hive/tls/console.key --name "$name" >/dev/null 2>&1; then
+    hive_setup_privileged || return 0
     printf 'Tailscale can obtain a trusted HTTPS certificate for this console. Its name will appear in public Certificate Transparency logs.\n'
     hive_setup_ask 'Obtain the console certificate with sudo?' || return 0
     printf 'Requesting the certificate from Let'"'"'s Encrypt through Tailscale. This usually takes one to two minutes.\n'
@@ -121,6 +183,7 @@ hive_setup_resume() {
 hive_setup_terminal() {
   HIVE_SETUP_TERMINAL_USER='' HIVE_SETUP_TERMINAL_KEY=''
   [[ ${HIVE_GUIDED_SETUP:-false} == true && ${HIVE_SETUP_LOCAL:-no} == yes ]] || return 0
+  hive_setup_privileged || return 0
   printf 'The local web terminal uses a dedicated account without sudo and its own SSH key.\n'
   if hive_setup_ask 'Prepare that account and key on this machine with sudo?'; then
     hive_setup_sudo bash "$HIVE_ROOT/scripts/prepare-terminal.sh" --owner "$(id -un)"

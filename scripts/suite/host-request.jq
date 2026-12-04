@@ -1,6 +1,6 @@
 # The request hive_host sends to a host script, on standard input with the program.
-# Input: the installation configuration. Every $variable is an --arg/--argjson that hive_host
-# (scripts/suite/controller.sh) sets from the controller's state. One field per line, so a
+# Input: the installation configuration. hive_host (scripts/suite/controller.sh) passes
+# the variables below from the controller's state. One field per line, so a
 # reviewer can see what reaches a host; keep it that way.
 {
   directory:.hosts[$host].directory,
@@ -13,7 +13,7 @@
   plan:$plan,
   controllerSourceSHA256:$controller,
   controllerArchiveSHA256:$controllerArchive,
-  registry:$registry,
+  registry:$registry[0],
   memoryCredential:$memoryCredential,
   auditCollection:$auditCollection,
   securityInventory:$securityInventory,
@@ -66,6 +66,20 @@
 + (if $embermendJobsRecover==true then {embermendJobsRecover:true} else {} end)
 + (if $magnusNodeKeysOnly==true then {magnusNodeKeysOnly:true} else {} end)
 + (if $emberpathNativeIssuers==true then {emberpathNativeIssuers:true} else {} end)
+# Studio may exchange a person's token for one addressed to Magnus (hive_magnus_exchange_bridge):
+# beside a suite Magnus that confines such a token to its Ardent bridge, or an external Magnus.
++ (if .components.ardentstudio!=null and .components.oathweave!=null and
+    (.components.magnus==null or $magnusExchangeBridge==true)
+   then {studioTokenExchange:true} else {} end)
+# The node a suite Magnus itself runs on (hive_magnus_control_host): the console's host name,
+# under which hive.sh magnus-agent install registers the agent of the console host.
++ (((.origin // "")|sub("^https://";"")|split(":")[0] // ""|ascii_downcase) as $name |
+   if $magnusControlHost==true and .components.magnus!=null and .console.host!=null and
+     .components.magnus.host==.console.host and ($name|test("^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$"))
+   then {magnusControlHostNodes:[$name]} else {} end)
+# Backup exports are signed with a key in Oathweave's key store (hive_oathweave_key_store): only
+# beside an Oathweave that has one, on an installation that places Oathweave.
++ (if $backupSigning==true and .components.oathweave!=null then {backupSigning:true} else {} end)
 # The settings the pinned Magnus removed (hive_magnus_removed_environment), by name only.
 + (if ($magnusRemovedEnvironment|length)>0 then {magnusRemovedEnvironment:$magnusRemovedEnvironment} else {} end)
 # HiveSkills reaches Magnus with its own Oathweave client (hive_skills_executor_oathweave): only

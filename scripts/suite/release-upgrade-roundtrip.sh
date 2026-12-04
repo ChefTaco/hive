@@ -17,7 +17,9 @@
 # upgrade, post-upgrade and the rollback must read it and leave that line byte for byte.
 # Into a release whose Magnus carries an upgrade contract (Magnus 4.0.0), a profile with Magnus also
 # checks that an IAM-mode Magnus is refused before any change, and that the settings the contract
-# removed, seeded by hand, are gone after the upgrade while the new Magnus starts.
+# removed, seeded by hand, are gone after the upgrade while the new Magnus starts. Magnus's
+# environment must then be exactly its earlier lines, with the one setting the upgrade itself adds
+# from a release that pins Magnus 4.5.0 (MAGNUS_CONTROL_HOST_NODES) and nothing else.
 # --to-checkout runs TO from that checkout (a release candidate whose releases/TO.json is signed but
 # not yet tagged) instead of the tag; the release workflow never uses it.
 set -Eeuo pipefail
@@ -138,9 +140,15 @@ check_grants() { # STEP
 # before anything changes; then the removed settings, seeded by hand in forms Docker Compose reads,
 # are gone after the upgrade, every other line is as it was, and the new Magnus starts. The
 # rollback starts the earlier Magnus on that file. Only digests of the file are kept.
+# From a release that pins Magnus 4.5.0 the upgrade also writes one setting by itself, where the
+# suite runs Magnus on the console host and the file has none: MAGNUS_CONTROL_HOST_NODES, the
+# console's host name (scripts/release/upgrade-control-host.sh has the controller's conditions).
+# The file after the upgrade must then be its earlier lines and exactly that line, and without
+# those conditions exactly its earlier lines (scripts/release/environment-added.sh).
 magnus_env=$(jq -r '.components.magnus.envFile // empty' "$config")
 magnus_contract=false
 if [[ -n "$magnus_env" ]] && jq -e '(.components.magnus.upgrade.removedEnvironment // [])|length>0' "$new/releases/$to.json" >/dev/null 2>&1; then magnus_contract=true; fi
+magnus_added=''
 magnus_digest() { sha256sum -- "$magnus_env" | cut -d ' ' -f1; }
 magnus_healthy() { # VERSION-PREFIX
   local attempt state version
@@ -156,6 +164,9 @@ magnus_healthy() { # VERSION-PREFIX
 }
 if [[ "$magnus_contract" == true ]]; then
   magnus_before=$(magnus_digest)
+  if ! (source "$new/scripts/suite/env-file-host.sh" && hive_env_has "$magnus_env" MAGNUS_CONTROL_HOST_NODES); then
+    magnus_added=$(bash "$ROOT/scripts/release/upgrade-control-host.sh" "$new/releases/$to.json" "$config")
+  fi
   printf 'IAM_CORE_URL=https://identity.example.com\n' >> "$magnus_env"
   if run "$new" upgrade --release "$to" --yes --allow-migrations; then die 'The upgrade moved a Magnus in external IAM mode to Magnus 4'; fi
   grep -q 'IAM_CORE_URL is set in' "$output/upgrade.log" || die 'The refusal of IAM_CORE_URL does not name it'
@@ -169,7 +180,13 @@ fi
 run "$new" upgrade --release "$to" --yes --allow-migrations
 check_grants upgrade
 if [[ "$magnus_contract" == true ]]; then
-  [[ $(magnus_digest) == "$magnus_before" ]] || die 'After the upgrade the Magnus environment is not exactly its other lines'
+  if [[ -n "$magnus_added" ]]; then
+    bash "$ROOT/scripts/release/environment-added.sh" "$new/scripts/suite/env-file-host.sh" "$magnus_env" "$magnus_before" MAGNUS_CONTROL_HOST_NODES "$magnus_added" ||
+      die 'After the upgrade the Magnus environment is not exactly its other lines and the control host setting'
+    step "magnus: the upgrade added MAGNUS_CONTROL_HOST_NODES=$magnus_added and changed no other line"
+  else
+    [[ $(magnus_digest) == "$magnus_before" ]] || die 'After the upgrade the Magnus environment is not exactly its other lines'
+  fi
   ( source "$new/scripts/suite/env-file-host.sh"
     for name in $(jq -r '.components.magnus.upgrade.removedEnvironment[]' "$new/releases/$to.json"); do ! hive_env_has "$magnus_env" "$name" || exit 1; done ) || die 'A removed Magnus setting stayed'
   magnus_healthy "$(jq -r .components.magnus.version "$new/releases/$to.json")" || die 'The new Magnus did not start after the removal'
@@ -179,7 +196,7 @@ check_grants post-upgrade
 run "$new" doctor --release "$to"
 # A code-only rollback is refused across a storage format the older release cannot read; the way
 # back from such an upgrade is its pre-upgrade backup, so the round trip ends after the upgrade.
-crossing=$(bash "$ROOT/scripts/release/rollback-crossing.sh" "$old/releases/$from.json" "$new/releases/$to.json" | tr '\n' ' ')
+crossing=$(bash "$ROOT/scripts/release/rollback-crossing.sh" "$old/releases/$from.json" "$new/releases/$to.json" "$config" | tr '\n' ' ')
 if [[ "$rollback" == true && -n "$crossing" ]]; then
   step "rollback skipped: $from cannot read the storage format of ${crossing% } after $to"
   rollback=false
@@ -195,8 +212,9 @@ fi
 # deployment inputs FROM's plan pinned. A rollback to that plan then stops with "Deployment input
 # artifacts changed for this plan" until the configuration has a new revision, as UPGRADING.md
 # tells operators; the round trip does the same.
-# The embermend profile's hand edit of the grant changes them the same way.
-if [[ "$rollback" == true ]] && { grep -q '^Added in ' "$output/post-upgrade.log" || [[ "$profile" == embermend ]]; }; then
+# The embermend profile's hand edit of the grant changes them the same way, and so does a setting
+# the upgrade itself added to Magnus's environment.
+if [[ "$rollback" == true ]] && { grep -q '^Added in ' "$output/post-upgrade.log" || [[ "$profile" == embermend || -n "$magnus_added" ]]; }; then
   revision=$(jq -r '.configurationRevision // "1"' "$config")
   jq --arg revision "$revision-rollback" '.configurationRevision=$revision' "$config" > "$config.next" && mv -- "$config.next" "$config"
   step "the configuration changed after the install: configurationRevision $revision -> $revision-rollback before the rollback"

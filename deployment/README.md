@@ -27,7 +27,7 @@ git clone https://github.com/ChefTaco/hive.git && cd hive
 ./hive.sh --release latest
 ```
 
-Replace `latest` with an exact version, such as `3.21.2`, to select it explicitly. The launcher
+Replace `latest` with an exact version, such as `3.25.0`, to select it explicitly. The launcher
 resolves `latest` for `install`/`init`, `plan`, `upgrade` and `admin-access`, and reports the exact
 version before starting setup. It retains matching tagged controllers under
 `${XDG_DATA_HOME:-$HOME/.local/share}/hive/releases/`, verifies their clean Git checkout and signed
@@ -291,6 +291,47 @@ that does not already carry its own (HiveXUI keeps its CSP and `no-referrer`, Oa
 HSTS names the console host only, without `includeSubDomains`; Oathweave already sent it for that
 host. Requests to the static console (everything outside `/api`, `/v1`, `/memory` and the other
 product routes) may carry at most 16 KB of body and are otherwise answered with 413.
+
+## Request limits at the ingress
+
+The ingress applies these to the console port before a product sees a request. They are in
+`deployment/Caddyfile`, which the controller installs with each release.
+
+- **Ambiguous product paths are refused.** Under `/api/`, `/v1/` and `/memory/` (and the native
+  console paths of a migrated installation), a request whose path has an empty segment (`//`), a
+  dot segment (`.` or `..`, also written `%2e`), a backslash (`\` or `%5c`), an encoded slash
+  (`%2f`) or an encoded control byte answers `404 API unavailable`. The query string is not
+  examined. `/api/magnus/` and `/api/registry/` also refuse `%25` and every `%2e`, as before.
+- **Forwarding headers.** `Forwarded` and `X-Real-IP` from a caller are dropped, like a caller's
+  `X-Forwarded-For`.
+- **A fallback content policy.** An answer under `/api/` that carries no
+  `Content-Security-Policy` gets `default-src 'none'; frame-ancestors 'none'; sandbox`, so a
+  browser that opens it as a page or in a frame renders it inert. A product's own policy is kept.
+- **Request body ceilings.** A larger body answers `413 Request body too large`. Each product
+  still applies its own, smaller limits per route.
+
+  | Route | Ceiling | Variable |
+  | --- | --- | --- |
+  | `/api/emberpath/*` | 4 MiB | `HIVE_INGRESS_MAX_BODY_EMBERPATH` |
+  | `/v1/*` (model API) | 64 MiB | `HIVE_INGRESS_MAX_BODY_MODELS` |
+  | `/api/oathweave/*` | 10 MiB | `HIVE_INGRESS_MAX_BODY_OATHWEAVE` |
+  | `/api/hivemem/*`, `/memory/*` | 64 MiB | `HIVE_INGRESS_MAX_BODY_HIVEMEM` |
+  | `/api/hiveskills/*` | 70 MiB | `HIVE_INGRESS_MAX_BODY_HIVESKILLS` |
+  | `/api/cindertrace/*`, `/api/v1/security-fusion/*` | 1 MiB | `HIVE_INGRESS_MAX_BODY_CINDERTRACE` |
+  | `/api/chattermost/*`, `/api/v4/*` | 32 MiB | `HIVE_INGRESS_MAX_BODY_CHATTERMOST` |
+  | `/api/magnus/*` (terminal routes: 256 KiB; registry consent and rejection: 16 KiB) | 4 MiB | `HIVE_INGRESS_MAX_BODY_MAGNUS` |
+  | Magnus host agent port | 8 MiB | `HIVE_INGRESS_MAX_BODY_MAGNUS_AGENTS` |
+  | `/api/ardentstudio/*` | 64 MiB | `HIVE_INGRESS_MAX_BODY_ARDENTSTUDIO` |
+  | `/api/embermend/*` | 4 MiB | `HIVE_INGRESS_MAX_BODY_EMBERMEND` |
+  | `/api/emberfold/*` | 16 MiB | `HIVE_INGRESS_MAX_BODY_EMBERFOLD` |
+  | `/api/registry/*`, readiness routes, the console itself | 16 KiB | none |
+
+  Each ceiling is at or above the largest request its product takes with default settings. When
+  you raise a product's own limit past it (for example `ARDENT_STUDIO_MAX_BLOB_BYTES`,
+  `MAX_REQUEST_BODY_BYTES` or `HIVEMEM_MAX_BODY_BYTES`), set the variable to the same size in
+  `config/ingress.env`, such as `HIVE_INGRESS_MAX_BODY_ARDENTSTUDIO='256MiB'`, and apply it the
+  way the section above describes for `HIVE_INGRESS_TRUSTED_PROXIES`. The native listeners of a
+  migrated installation pass requests through unchanged and have no ceiling of their own.
 
 ## The hive command
 
