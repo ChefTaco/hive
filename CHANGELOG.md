@@ -4,6 +4,19 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- `status` and `doctor` reported `catalog-mismatch` drift for products whose image was rebuilt under
+  the same version (such as the datastores' security rebuilds): the Registry keeps one catalog row
+  per version and image digest, and its version-pinned answer returned only the first row
+  recorded, which could be an older image than the one the release pins. Hive Registry 1.8.3
+  (image 2.0.21) returns every recorded image of a pinned version, and the controller confirms a
+  catalog mismatch in a pinned answer against the full catalog before reporting it, so a Registry
+  before 1.8.3 reports no false drift either. Hive Registry 1.8.2 (image 2.0.20) verifies compact
+  Oathweave access tokens with HiveCommon 0.12.2.
+
 ## [3.24.0] - 2026-12-04
 
 Controller and Hive Registry changes for installations that have grown: old product migration
