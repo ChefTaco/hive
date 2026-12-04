@@ -13,12 +13,14 @@ const root = resolve(import.meta.dirname, '../..');
 const example = JSON.parse(readFileSync(join(root, 'examples/installation.json'), 'utf8'));
 
 function controllerAccepts(config) {
-  const directory = mkdtempSync(join(tmpdir(), 'hive-schema-'));
+  const directory = mkdtempSync(join(tmpdir(), 'hive schema-'));
   try {
     const file = join(directory, 'installation.json');
     writeFileSync(file, JSON.stringify(config));
-    const script = `set -Eeuo pipefail; HIVE_ROOT=$1; source "$HIVE_ROOT/scripts/suite/controller.sh"; source "$HIVE_ROOT/scripts/suite/initialize.sh"; source "$HIVE_ROOT/scripts/suite/migrate-native.sh"; HIVE_CONFIG=$2 HIVE_VERSION=0.1.0; hive_validate`;
-    return spawnSync('bash', ['-c', script, 'validate', root, file], { encoding: 'utf8' }).status === 0;
+    return spawnSync('bash', ['scripts/suite/test-installation-schema-controller.sh', file], {
+      cwd: root,
+      encoding: 'utf8',
+    }).status === 0;
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }
 
