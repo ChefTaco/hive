@@ -34,6 +34,20 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Suite 3.25.2: Magnus 4.5.4 and optional Hermes health
+
+New installations with Magnus use the 4.5.4 server, fleet gateway and host agent package.
+An upgrade from 3.25.1 requires no migration approval.
+
+```bash
+./hive.sh plan --config ~/.config/hive/ID/installation.json --release 3.25.2
+./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release 3.25.2
+./hive.sh post-upgrade --config ~/.config/hive/ID/installation.json --release 3.25.2
+```
+
+Set `MAGNUS_HERMES_EXPECTED=true` in the Magnus agent's service environment on nodes expected
+to run Hermes. The default skips the Hermes CLI health check.
+
 ## Suite 3.25.1: ingress, Node runtime and Magnus 4.5.3
 
 Hive Ingress 2.0.9 and the Hive Registry 1.8.3 image use updated build and runtime bases.

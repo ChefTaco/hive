@@ -378,6 +378,13 @@
       "flag": "no",
       "note": "Ingress 2.0.9, Registry 1.8.3 image 2.0.22, and Magnus 4.5.3. Run post-upgrade for the host agent.",
       "upgrading": "suite-3251-ingress-node-runtime-and-magnus-453"
+    },
+    {
+      "to": "3.25.2",
+      "from": "3.25.1",
+      "flag": "no",
+      "note": "Magnus 4.5.4 makes Hermes CLI health checks opt-in. Run post-upgrade for the host agent.",
+      "upgrading": "suite-3252-magnus-454-and-optional-hermes-health"
     }
   ]
 }
