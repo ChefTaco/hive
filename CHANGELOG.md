@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
+## [3.25.2] - 2026-12-05
+
+- Pins Magnus 4.5.4 for the server, fleet gateway and host agent.
+- Magnus only checks the Hermes CLI on hosts configured with `MAGNUS_HERMES_EXPECTED=true`.
+  Those hosts report degraded health if the CLI is unavailable. Other hosts skip the check.
+- Upgrades from 3.25.1 need no database migration. See the
+  [3.25.2 upgrade notes](UPGRADING.md#suite-3252-magnus-454-and-optional-hermes-health).
+
 ## [3.25.1] - 2026-12-04
 
 - Pins Hive Ingress 2.0.9, built with Go 1.27.4 on the updated Caddy Alpine base.
