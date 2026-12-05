@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
+## [3.25.1] - 2026-12-04
+
+- Pins Hive Ingress 2.0.9, built with Go 1.27.4 on the updated Caddy Alpine base.
+- Rebuilds Hive Registry 1.8.3 as image 2.0.22 on the updated hardened Node 26.13.1 runtime.
+- Pins Magnus 4.5.3 for the server, fleet gateway and host agent. The release updates runtime
+  dependencies and production npm locks.
+- From 3.25.0, the upgrade needs no database migration or configuration change. See the
+  [3.25.1 upgrade notes](UPGRADING.md#suite-3251-ingress-node-runtime-and-magnus-453).
+
 ## [3.25.0] - 2026-12-04
 
 - Oathweave keeps large role and permission sets within the bearer transport budget. The suite

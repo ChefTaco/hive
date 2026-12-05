@@ -371,6 +371,13 @@
       "when": "suite-managed Embermend or ChatterMost is selected",
       "note": "Upgrade external Oathweave verifiers first. Run post-upgrade for the Magnus 4.5.2 host agent.",
       "upgrading": "suite-3250-scale-fixes-for-hive-products"
+    },
+    {
+      "to": "3.25.1",
+      "from": "3.25.0",
+      "flag": "no",
+      "note": "Ingress 2.0.9, Registry 1.8.3 image 2.0.22, and Magnus 4.5.3. Run post-upgrade for the host agent.",
+      "upgrading": "suite-3251-ingress-node-runtime-and-magnus-453"
     }
   ]
 }
