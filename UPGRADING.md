@@ -34,6 +34,21 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Suite 3.25.1: ingress, Node runtime and Magnus 4.5.3
+
+Hive Ingress 2.0.9 and the Hive Registry 1.8.3 image use updated build and runtime bases.
+Magnus 4.5.3 refreshes the production dependency locks for the server, fleet gateway,
+dashboard and host agent. From 3.25.0, this release requires no migration or new setting.
+
+```bash
+./hive.sh plan --config ~/.config/hive/ID/installation.json --release 3.25.1
+./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release 3.25.1
+```
+
+Run `./hive.sh post-upgrade` for the matching Magnus 4.5.3 host agent. Existing upgrade
+requirements apply when starting before 3.25.0, including external token verifier compatibility
+and `--allow-migrations` for selected Embermend and ChatterMost installations crossing that release.
+
 ## Suite 3.25.0: scale fixes for Hive products
 
 **Identity.** Oathweave 2.10.1 keeps ordinary access tokens in their existing format. When a
