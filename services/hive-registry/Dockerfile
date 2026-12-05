@@ -1,8 +1,8 @@
-ARG NODE_RUNTIME_IMAGE=ghcr.io/cheftaco/hive-node-runtime:26.13.1-2@sha256:af8ed6db09326ad4126e3df777c35b528c916ba1b1c1c7cdeed79fb3f7de39df
+ARG NODE_RUNTIME_IMAGE=ghcr.io/cheftaco/hive-node-runtime:26.13.1-3@sha256:35f30d3e15c1178dc2cae05e8a996f225aa3ec3016d7b6e3ad582deca7420a45
 # Hive Registry: the per-installation install catalog and lookup API.
 # Build with services/hive-registry as the context. Runs under any non-root UID the
 # release manifest selects, with a read-only root filesystem; only /data is written.
-FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS builder
+FROM node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9 AS builder
 WORKDIR /build
 COPY package.json package-lock.json tsconfig.json ./
 COPY src ./src
