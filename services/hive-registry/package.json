@@ -20,7 +20,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.19.4",
-    "jose": "^6.2.18",
+    "jose": "^6.2.19",
     "typescript": "6.0.3"
   }
 }
