@@ -1,0 +1,53 @@
+name: Verify Hive GHCR permissions
+on:
+  push:
+    branches: [codex/ghcr-publisher-verification]
+permissions:
+  packages: write
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.3
+      - name: Verify the repository token can initiate and cancel uploads
+        env:
+          PUBLISHER: ${{ github.actor }}
+          GHCR_CREDENTIAL: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          const registry = 'https://ghcr.io';
+          const names = ['hive-registry', 'hive-ingress', 'hive-postgres', 'hive-redis',
+            'hive-qdrant', 'hive-node-runtime', 'hive-ci-sudo-host'];
+          const basic = Buffer.from(`${process.env.PUBLISHER}:${process.env.GHCR_CREDENTIAL}`).toString('base64');
+          for (const name of names) {
+            try {
+              const repo = `hivemagnus/${name}`;
+              const exchangeUrl = new URL('/token', registry);
+              exchangeUrl.searchParams.set('service', 'ghcr.io');
+              exchangeUrl.searchParams.set('scope', `repository:${repo}:pull,push`);
+              const exchange = await fetch(exchangeUrl, {
+                headers: { Authorization: `Basic ${basic}` },
+                redirect: 'error',
+              });
+              if (!exchange.ok) throw new Error(`token exchange HTTP ${exchange.status}`);
+              const { token } = await exchange.json();
+              const headers = { Authorization: `Bearer ${token}` };
+              const path = `/v2/${repo}/blobs/uploads/`;
+              const begin = await fetch(new URL(path, registry), { method: 'POST', headers, redirect: 'error' });
+              if (begin.status !== 202) throw new Error(`upload start HTTP ${begin.status}`);
+              const upload = new URL(begin.headers.get('location'), registry);
+              if (upload.origin !== registry || !upload.pathname.startsWith(path)) {
+                throw new Error('unexpected upload address');
+              }
+              const cancel = await fetch(upload, { method: 'DELETE', headers, redirect: 'error' });
+              if (!cancel.ok) throw new Error(`upload cancellation HTTP ${cancel.status}`);
+              console.log(`${repo}: repository token can write`);
+            } catch (error) {
+              console.error(`${name}: ${error.message}`);
+              process.exitCode = 1;
+            }
+          }
+          JS
