@@ -40,6 +40,9 @@ Update a development clone with `git remote set-url origin https://github.com/Hi
 The launcher accepts existing signed release caches from before the move and fetches new ones
 from HiveMagnus. Existing installations need no configuration or data migration for this move.
 
+Newly signed releases may select the HiveMagnus GHCR images. Keep the original signed
+release and its image locations available for backups and rollbacks.
+
 ## Suite 3.25.2: Magnus 4.5.4 and optional Hermes health
 
 New installations with Magnus use the 4.5.4 server, fleet gateway and host agent package.

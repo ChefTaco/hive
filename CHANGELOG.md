@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Suite images publish under the HiveMagnus GHCR namespace. Release inputs can select
+  the reviewed HiveMagnus datastore images by name.
 - The release launcher, installation links and suite catalog use the canonical HiveMagnus
   repositories. Previously verified release caches remain usable.
 

@@ -85,6 +85,12 @@ export const DATASTORE_RELEASE_PROFILES = Object.freeze({
     postgres17: { image: 'ghcr.io/cheftaco/hive-postgres:17.12-4', version: '17.12' },
     postgres18: { image: 'ghcr.io/cheftaco/hive-postgres:18.7-4', version: '18.7' },
   }),
+  'runtime-2026-12-openssl404-hivemagnus': Object.freeze({
+    redis: { image: 'ghcr.io/hivemagnus/hive-redis:8.2.10-4', version: '8.2.10' },
+    qdrant: { image: 'ghcr.io/hivemagnus/hive-qdrant:1.18.3-4', version: '1.18.3' },
+    postgres17: { image: 'ghcr.io/hivemagnus/hive-postgres:17.12-4', version: '17.12' },
+    postgres18: { image: 'ghcr.io/hivemagnus/hive-postgres:18.7-4', version: '18.7' },
+  }),
 });
 // A superseded profile names the last suite release that may select it, so later releases
 // cannot carry a known-vulnerable datastore forward. Signed historical inputs still rebuild.
