@@ -2,7 +2,7 @@
 
 [Project site: UI previews and installation walkthroughs](https://hivemagnus.com/).
 
-[![CI](https://github.com/ChefTaco/hive/actions/workflows/hive-ci.yml/badge.svg)](https://github.com/ChefTaco/hive/actions/workflows/hive-ci.yml)
+[![CI](https://github.com/HiveMagnus/Hive/actions/workflows/hive-ci.yml/badge.svg)](https://github.com/HiveMagnus/Hive/actions/workflows/hive-ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 **Hive is a self-hosted control plane for AI agents, installed as one suite.** `hive.sh`, the
@@ -13,17 +13,17 @@ openssl and Docker Compose on the controller; no Node.js runtime.
 
 | Product | What it does |
 |---|---|
-| [**Oathweave**](https://github.com/ChefTaco/Oathweave) | OAuth 2.0 / OIDC identity: one sign-in and resource-scoped tokens for every product |
-| [**Emberpath**](https://github.com/ChefTaco/Emberpath) | OpenAI-compatible model gateway with routing, failover, quotas and tracing |
-| [**HiveMem**](https://github.com/ChefTaco/HiveMem) | Long-term memory API for agents, persisted to Qdrant |
-| [**HiveSkills**](https://github.com/ChefTaco/HiveSkills) | Registry of versioned, checksummed skills for agents |
-| [**HiveXUI**](https://github.com/ChefTaco/HiveXUI) | The web UI for the whole suite, Magnus included |
-| [**Magnus**](https://github.com/ChefTaco/magnus) | Fleet management for agent hosts, with an optional web terminal gateway |
-| [**Embermend**](https://github.com/ChefTaco/Embermend) | Optional security assessment, recommendations and authorized remediation through compatible Magnus; [setup](deployment/EMBERMEND.md) |
-| [**Cindertrace**](https://github.com/ChefTaco/cindertrace) | Security event collection and response |
-| [**ChatterMost**](https://github.com/ChefTaco/ChatterMost) | Mattermost-compatible team chat for people and agents |
-| [**Emberfold**](https://github.com/ChefTaco/emberfold) | Context engine HTTP service |
-| [**Ardent Project Studio**](https://github.com/ChefTaco/ArdentStudio) | Team projects for Ardent agents: team assignment, the conversation room and deliverable review |
+| [**Oathweave**](https://github.com/HiveMagnus/Oathweave) | OAuth 2.0 / OIDC identity: one sign-in and resource-scoped tokens for every product |
+| [**Emberpath**](https://github.com/HiveMagnus/Emberpath) | OpenAI-compatible model gateway with routing, failover, quotas and tracing |
+| [**HiveMem**](https://github.com/HiveMagnus/HiveMem) | Long-term memory API for agents, persisted to Qdrant |
+| [**HiveSkills**](https://github.com/HiveMagnus/HiveSkills) | Registry of versioned, checksummed skills for agents |
+| [**HiveXUI**](https://github.com/HiveMagnus/HiveXUI) | The web UI for the whole suite, Magnus included |
+| [**Magnus**](https://github.com/HiveMagnus/Magnus) | Fleet management for agent hosts, with an optional web terminal gateway |
+| [**Embermend**](https://github.com/HiveMagnus/Embermend) | Optional security assessment, recommendations and authorized remediation through compatible Magnus; [setup](deployment/EMBERMEND.md) |
+| [**Cindertrace**](https://github.com/HiveMagnus/Cindertrace) | Security event collection and response |
+| [**ChatterMost**](https://github.com/HiveMagnus/ChatterMost) | Mattermost-compatible team chat for people and agents |
+| [**Emberfold**](https://github.com/HiveMagnus/Emberfold) | Context engine HTTP service |
+| [**Ardent Project Studio**](https://github.com/HiveMagnus/ArdentStudio) | Team projects for Ardent agents: team assignment, the conversation room and deliverable review |
 | [**Hive Registry**](docs/hive-registry-api.md) | Mandatory per-installation install catalog and lookup API (not the skills registry) |
 | **Hive Ingress** | The single HTTPS entry point, with explicit browser and native path mappings |
 
@@ -43,7 +43,7 @@ On a fresh Ubuntu 22.04/24.04 or Debian 12/13 host (amd64 or arm64), from a chec
 launcher:
 
 ```bash
-git clone https://github.com/ChefTaco/hive.git && cd hive
+git clone https://github.com/HiveMagnus/Hive.git hive && cd hive
 ./hive.sh --release latest
 ```
 
@@ -100,7 +100,7 @@ through Magnus, with its own HiveMem identity and your OpenAI-compatible model e
 See the [deployment guide](deployment/README.md) for fresh setup, the [full profile](deployment/FULL.md),
 [distributed](deployment/DISTRIBUTED.md) and [custom](deployment/CUSTOM.md) placements, existing
 installations ([`hive.sh migrate-native`](deployment/MIGRATE_NATIVE.md)) and native agents. Suite
-releases are listed on the [releases page](https://github.com/ChefTaco/hive/releases); how they are
+releases are listed on the [releases page](https://github.com/HiveMagnus/Hive/releases); how they are
 built and signed is in [docs/RELEASING.md](docs/RELEASING.md).
 
 ## The retired npm packages
@@ -109,9 +109,9 @@ Before the suite, this repository published Router, IAM, HiveMem and Skills as n
 (`@hivemagnus/hive`, `hive-router`, `hive-iam-server`, `hivemem-server`, `hive-skills` and
 `hive-iam-sdk`) with an `npx` launcher. That 1.x line is retired: 1.2.2 was its last release, and
 its source is no longer in this repository (it remains at the
-[`v1.2.2` tag](https://github.com/ChefTaco/hive/tree/v1.2.2)). The products now live in their own
+[`v1.2.2` tag](https://github.com/HiveMagnus/Hive/tree/v1.2.2)). The products now live in their own
 repositories, listed above. `@hivemagnus/hivemem-sdk` is maintained in the
-[HiveMem repository](https://github.com/ChefTaco/HiveMem). To move an existing native installation
+[HiveMem repository](https://github.com/HiveMagnus/HiveMem). To move an existing native installation
 onto the suite, see [UPGRADING.md](UPGRADING.md#retired-npm-1x-installations).
 
 ## Development

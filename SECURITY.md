@@ -12,7 +12,7 @@ their fixes there, and a suite release pins the fixed images.
 Please **do not** report security vulnerabilities through public GitHub issues.
 
 Report them privately through
-[GitHub private vulnerability reporting](https://github.com/ChefTaco/hive/security/advisories/new).
+[GitHub private vulnerability reporting](https://github.com/HiveMagnus/Hive/security/advisories/new).
 Please include:
 
 - the affected part (`hive.sh` and its scripts, the Hive Registry, the ingress, a suite image, or

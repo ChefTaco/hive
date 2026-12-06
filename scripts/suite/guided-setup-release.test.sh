@@ -78,7 +78,7 @@ if [[ " $* " == *" clone "* ]]; then
   target=${*: -1}; tag=''
   while (($#)); do if [[ $1 == --branch ]]; then tag=$2; fi; shift; done
   "$REAL_GIT" -c core.hooksPath=/dev/null clone -q --no-hardlinks --branch "$tag" "$TEST_REMOTE" "$target" 2>/dev/null
-  "$REAL_GIT" -C "$target" remote set-url origin https://github.com/ChefTaco/hive.git
+  "$REAL_GIT" -C "$target" remote set-url origin https://github.com/HiveMagnus/Hive.git
 else exec "$REAL_GIT" "$@"; fi
 SH
 chmod +x "$temporary/bin/"*

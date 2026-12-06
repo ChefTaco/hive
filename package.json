@@ -6,11 +6,11 @@
   "author": "ChefTaco",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ChefTaco/hive.git"
+    "url": "git+https://github.com/HiveMagnus/Hive.git"
   },
-  "homepage": "https://github.com/ChefTaco/hive#readme",
+  "homepage": "https://github.com/HiveMagnus/Hive#readme",
   "bugs": {
-    "url": "https://github.com/ChefTaco/hive/issues"
+    "url": "https://github.com/HiveMagnus/Hive/issues"
   },
   "type": "module",
   "engines": {
