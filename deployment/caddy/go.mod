@@ -1,4 +1,4 @@
-module github.com/cheftaco/hive/deployment/caddy
+module github.com/HiveMagnus/Hive/deployment/caddy
 
 go 1.26.10
 

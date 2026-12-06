@@ -107,7 +107,7 @@ Both run on the same runner image/Node pool and print CPU/image metadata. Baseli
 and its original JSON are retained in the workflow log; current runs also publish structured
 phase artifacts. Baseline mode is unavailable to normal CI/release callers.
 
-Baseline example: [the v2.4.0 exact-head run](https://github.com/ChefTaco/hive/actions/runs/42714552912)
+Baseline example: [the v2.4.0 exact-head run](https://github.com/HiveMagnus/Hive/actions/runs/42714552912)
 used Ubuntu image `20261101.360.1`. Its first online backup took **68.118 s** for **519 MiB**, with a
 **1.122 s** longest pause. The online rehearsal took **92.606 s**, stopped backup **92.666 s**, and
 restore controller commands **51.599 / 51.765 s**. Full-step time includes the other phases above.

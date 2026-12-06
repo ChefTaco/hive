@@ -293,7 +293,7 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 
 `--host` must be the node's inventory hostname or address. `list`, `rotate`, `extra` and `remove`
 reach the same CLI; see the gateway's
-[README](https://github.com/ChefTaco/magnus/blob/HEAD/services/fleet-gateway/README.md#trusting-a-host-key).
+[README](https://github.com/HiveMagnus/Magnus/blob/HEAD/services/fleet-gateway/README.md#trusting-a-host-key).
 Approvals live in the gateway's data directory, so they survive restarts and are part of backups,
 as the key in its configuration directory is. Restrict those backups accordingly.
 
@@ -315,7 +315,7 @@ hardware provisioning remain external. Full installation creates none of them.
 
 ## Ardent Project Studio
 
-[Ardent Project Studio](https://github.com/ChefTaco/ArdentStudio) (component `ardentstudio`) gives
+[Ardent Project Studio](https://github.com/HiveMagnus/ArdentStudio) (component `ardentstudio`) gives
 Ardent agents shared team projects. HiveXUI shows its **Studio** section, a fullscreen page at
 `/studio`, only when it is installed. A release offers it once its image is published
 (`ghcr.io/cheftaco/ardent-studio`), and no profile selects it, so an installation without it, and
@@ -1122,7 +1122,7 @@ An intentionally limited installation can still use `magnus-agent prepare-ardent
 That empty-node path enables only Ardent actions and leaves full enrollment pending. It is no
 longer the guided full-node default. Existing nodes outside installer provenance and distributed
 installations use Magnus's independent workflow in
-[command resource leases](https://github.com/ChefTaco/magnus/blob/main/docs/COMMAND_RESOURCE_LEASES.md).
+[command resource leases](https://github.com/HiveMagnus/Magnus/blob/main/docs/COMMAND_RESOURCE_LEASES.md).
 
 Running it again repairs the installation, or upgrades the agent in place to the version a newer
 release pins. `./hive.sh magnus-agent status --config FILE` prints one JSON document: the
@@ -1142,7 +1142,7 @@ gets a `tailscale cert` for the host's MagicDNS name and renews it itself.
 
 Magnus calls the agent back on port 4100 of its host name, so that name must resolve from the
 Magnus container. See the
-[agent README](https://github.com/ChefTaco/magnus/blob/HEAD/packages/agent/README.md) for every
+[agent README](https://github.com/HiveMagnus/Magnus/blob/HEAD/packages/agent/README.md) for every
 agent setting.
 
 ## Sending security events to Cindertrace
@@ -1169,7 +1169,7 @@ console origin. Cindertrace's own collector, `node services/security-collector/d
 in the Cindertrace image the release pins, reads `CINDERTRACE_API_URL=https://hive.example.com`,
 `SECURITY_FUSION_COLLECTOR_ID=edge` and `SECURITY_FUSION_INGEST_SECRET` from that file, plus its
 source settings, such as `TAILSCALE_LOCAL_ENABLED=true`; see Cindertrace's
-[integrations](https://github.com/ChefTaco/cindertrace/blob/HEAD/docs/INTEGRATIONS.md).
+[integrations](https://github.com/HiveMagnus/Cindertrace/blob/HEAD/docs/INTEGRATIONS.md).
 
 Any client can send a batch the same way. The signature is HMAC-SHA256, keyed with the
 credential, over `COLLECTOR_ID.TIMESTAMP.NONCE.BODY`. A test event from the Cindertrace host:

@@ -213,7 +213,7 @@ through the copy's Oathweave and confirm Cindertrace accepts the
 `hivexui-cindertrace` token and maps the linked account, then use the recovery
 sign-in with the copy's local administrator. Never reset an existing password or
 add links to make a rehearsal pass. Cindertrace's
-[browser authentication](https://github.com/ChefTaco/cindertrace/blob/main/docs/BROWSER_AUTH.md)
+[browser authentication](https://github.com/HiveMagnus/Cindertrace/blob/main/docs/BROWSER_AUTH.md)
 describes its session, permission and revocation contract.
 
 This documents available integration and an isolated review procedure. It does

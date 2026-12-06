@@ -41,7 +41,7 @@ preparation, and propose/publish recommendations. Broadening service or operator
 grants and enabling mutation require a separate explicit policy decision.
 Cindertrace, messaging, memory and skills remain optional.
 
-See [Embermend's acceptance ledger](https://github.com/ChefTaco/Embermend/blob/main/docs/ACCEPTANCE.md)
+See [Embermend's acceptance ledger](https://github.com/HiveMagnus/Embermend/blob/main/docs/ACCEPTANCE.md)
 for the AC-01–AC-24 reference journeys and explicit coverage limits. Production
 starts with scoped inventory and assessment, with mutation policies disabled.
 An empty findings list or a healthy container does not establish full assessment

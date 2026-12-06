@@ -102,7 +102,7 @@ hive_release_trust_key() (
 
 hive_release_checkout() (
   set -Eeuo pipefail
-  local version=$1 base checkout staging='' file head tag status
+  local version=$1 base checkout staging='' file head tag status origin
   base=${XDG_DATA_HOME:-${HOME:?HOME or XDG_DATA_HOME is required}/.local/share}/hive/releases
   mkdir -p -- "$base" || hive_die 'Could not create release directory'
   [[ ! -L "$base" && -O "$base" ]] || hive_die 'Release directory must be owned by the current user and not a symlink'
@@ -115,12 +115,16 @@ hive_release_checkout() (
   if [[ ! -e "$checkout" && ! -L "$checkout" ]]; then
     staging=$(mktemp -d "$base/.download-XXXXXX") || hive_die 'Could not stage release checkout'
     git -c core.hooksPath=/dev/null -c advice.detachedHead=false clone --quiet --depth 1 --single-branch --branch "v$version" \
-      https://github.com/ChefTaco/hive.git "$staging" >&2 || hive_die 'Could not download the requested Hive release'
+      https://github.com/HiveMagnus/Hive.git "$staging" >&2 || hive_die 'Could not download the requested Hive release'
     mv -- "$staging" "$checkout" || hive_die 'Could not retain release checkout'
     staging=''
   fi
   [[ -d "$checkout" && ! -L "$checkout" && -O "$checkout" && -d "$checkout/.git" && ! -L "$checkout/.git" ]] || hive_die 'Unsafe release checkout'
-  [[ $(git -C "$checkout" remote get-url origin) == https://github.com/ChefTaco/hive.git ]] || hive_die 'Release checkout has an unexpected origin'
+  origin=$(git -C "$checkout" remote get-url origin) || hive_die 'Cannot read release checkout origin'
+  case "$origin" in
+    https://github.com/HiveMagnus/Hive.git|https://github.com/ChefTaco/hive.git) ;;
+    *) hive_die 'Release checkout has an unexpected origin';;
+  esac
   head=$(git -C "$checkout" rev-parse HEAD) || hive_die 'Cannot read release checkout revision'
   tag=$(git -C "$checkout" rev-parse "refs/tags/v$version^{commit}") || hive_die 'Cannot read release tag'
   [[ $head == "$tag" ]] || hive_die 'Release checkout is not at the requested tag'
@@ -279,7 +283,7 @@ hive_release_launch() {
     hive_need curl; hive_need jq
     # GitHub excludes drafts and prereleases. Refuse legacy npm releases and malformed tags.
     tag=$(curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-      --connect-timeout 15 --max-time 60 https://api.github.com/repos/ChefTaco/hive/releases/latest | \
+      --connect-timeout 15 --max-time 60 https://api.github.com/repos/HiveMagnus/Hive/releases/latest | \
       jq -er 'select(.draft==false and .prerelease==false) | .tag_name | select(type=="string" and test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))') || hive_die 'Could not resolve the latest published Hive suite release; retry or specify an exact version'
     version=${tag#v}
     [[ ${version%%.*} -ge 2 ]] || hive_die 'GitHub latest is a legacy release; specify an exact Hive suite version'

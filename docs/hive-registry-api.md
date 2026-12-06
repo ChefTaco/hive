@@ -62,7 +62,7 @@ Every response is JSON with `Cache-Control: no-store`. Paths are native; add the
   "id": "emberpath",
   "displayName": "Emberpath",
   "description": "Model gateway: external providers, routing, aliases, quotas and inference telemetry.",
-  "links": { "repository": "https://github.com/ChefTaco/Emberpath", "documentation": "https://github.com/ChefTaco/Emberpath/blob/HEAD/README.md", "license": "https://github.com/ChefTaco/Emberpath/blob/HEAD/LICENSE", "licenseSpdx": "Apache-2.0" },
+  "links": { "repository": "https://github.com/HiveMagnus/Emberpath", "documentation": "https://github.com/HiveMagnus/Emberpath/blob/HEAD/README.md", "license": "https://github.com/HiveMagnus/Emberpath/blob/HEAD/LICENSE", "licenseSpdx": "Apache-2.0" },
   "consoleSection": "models",
   "required": false,
   "installed": true,
@@ -71,7 +71,7 @@ Every response is JSON with `Cache-Control: no-store`. Paths are native; add the
 ```
 
 ```json
-{ "id": "emberpath", "consolePath": null, "browserPrefix": "/api/emberpath", "nativeApis": { "model": "https://hive.example.com/v1" }, "documentation": "https://github.com/ChefTaco/Emberpath/blob/HEAD/README.md" }
+{ "id": "emberpath", "consolePath": null, "browserPrefix": "/api/emberpath", "nativeApis": { "model": "https://hive.example.com/v1" }, "documentation": "https://github.com/HiveMagnus/Emberpath/blob/HEAD/README.md" }
 ```
 
 ## Capabilities
@@ -80,7 +80,7 @@ A product, and its connection, may carry an optional `capabilities` object that 
 the installed product version serves to the browser. A product that offers none omits the field.
 
 ```json
-{ "id": "magnus", "consolePath": "/fleet", "browserPrefix": "/api/magnus", "nativeApis": {}, "documentation": "https://github.com/ChefTaco/magnus/blob/HEAD/README.md", "capabilities": { "events.v1": { "path": "/hive/events" } } }
+{ "id": "magnus", "consolePath": "/fleet", "browserPrefix": "/api/magnus", "nativeApis": {}, "documentation": "https://github.com/HiveMagnus/Magnus/blob/HEAD/README.md", "capabilities": { "events.v1": { "path": "/hive/events" } } }
 ```
 
 - `path` is relative to `browserPrefix` as the browser sees it, after the ingress mapping. It is
@@ -136,7 +136,7 @@ tell the product version apart; the public connection never carries them.
   "consolePath": null,
   "browserPrefix": "/api/emberpath",
   "nativeApis": { "model": "https://hive.example.com/v1" },
-  "documentation": "https://github.com/ChefTaco/Emberpath/blob/HEAD/README.md",
+  "documentation": "https://github.com/HiveMagnus/Emberpath/blob/HEAD/README.md",
   "inventoryHost": "control",
   "internalEndpoints": { "admin": "https://emberpath:9443", "model": "https://emberpath:4020" },
   "serviceCapabilities": [

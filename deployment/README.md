@@ -16,14 +16,14 @@ reference fragment. The local `candidate` image checks below change no installat
 Each suite release is a tag `vX.Y.Z` (2.0.0 and later) whose tree holds the signed manifest
 `releases/X.Y.Z.json`, its detached Ed25519 signature `releases/X.Y.Z.json.sig` and the publisher
 key `trust/publisher.pub`; the same three files are attached to its
-[GitHub release](https://github.com/ChefTaco/hive/releases). The manifest pins every product,
+[GitHub release](https://github.com/HiveMagnus/Hive/releases). The manifest pins every product,
 datastore and initialization image by multi-architecture digest (linux/amd64 and linux/arm64),
 lists the `core` and `full` profiles, the mandatory Hive Registry and the optional
 `magnus-gateway`, Ardent Project Studio and [Embermend](EMBERMEND.md), and pins the controller source with `controllerSHA256`, so install it from a
 checkout of the same tag. The launcher downloads that checkout for you:
 
 ```bash
-git clone https://github.com/ChefTaco/hive.git && cd hive
+git clone https://github.com/HiveMagnus/Hive.git hive && cd hive
 ./hive.sh --release latest
 ```
 

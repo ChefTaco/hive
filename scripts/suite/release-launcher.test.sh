@@ -58,7 +58,7 @@ done
 cat > "$temporary/bin/curl" <<'SH'
 #!/usr/bin/env bash
 printf 'api\n' >> "$TEST_LOG"
-[[ ${*: -1} == https://api.github.com/repos/ChefTaco/hive/releases/latest ]] || exit 91
+[[ ${*: -1} == https://api.github.com/repos/HiveMagnus/Hive/releases/latest ]] || exit 91
 [[ ${TEST_API_FAIL:-false} != true ]] || exit 22
 cat "$TEST_API"
 SH
@@ -68,11 +68,12 @@ set -euo pipefail
 if [[ " $* " == *" clone "* ]]; then
   printf 'clone\n' >> "$TEST_LOG"
   [[ ${TEST_CLONE_FAIL:-false} != true ]] || exit 1
+  [[ ${*: -2:1} == https://github.com/HiveMagnus/Hive.git ]] || exit 91
   target=${*: -1}
   tag=''
   while (($#)); do if [[ $1 == --branch ]]; then tag=$2; fi; shift; done
   "$REAL_GIT" -c core.hooksPath=/dev/null clone -q --no-hardlinks --branch "$tag" "$TEST_REMOTE" "$target" 2>/dev/null
-  "$REAL_GIT" -C "$target" remote set-url origin https://github.com/ChefTaco/hive.git
+  "$REAL_GIT" -C "$target" remote set-url origin https://github.com/HiveMagnus/Hive.git
 else exec "$REAL_GIT" "$@"; fi
 SH
 chmod +x "$temporary/bin/"*
@@ -89,6 +90,8 @@ bash "$TEST_ROOT/hive.sh" plan --config 'relative config.json' --release latest 
 [[ ! -s "$temporary/output" ]] || fail 'Launcher polluted controller stdout'
 [[ $(stat -c %a "$XDG_DATA_HOME/hive/releases") == 700 ]] || fail 'Release directory is not private'
 # Exact versions work offline and reuse the release controller.
+TEST_API_FAIL=true bash "$TEST_ROOT/hive.sh" --release 2.0.5 2>/dev/null
+"$REAL_GIT" -C "$XDG_DATA_HOME/hive/releases/2.0.5" remote set-url origin https://github.com/ChefTaco/hive.git
 TEST_API_FAIL=true bash "$TEST_ROOT/hive.sh" --release 2.0.5 2>/dev/null
 [[ $(grep -c clone "$TEST_LOG") == 1 ]] || fail 'A cached version was downloaded again'
 [[ $(grep -c api "$TEST_LOG") == 3 ]] || fail 'An exact version contacted the API'

@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+- The release launcher, installation links and suite catalog use the canonical HiveMagnus
+  repositories. Previously verified release caches remain usable.
+
 ## [3.25.2] - 2026-12-05
 
 - Pins Magnus 4.5.4 for the server, fleet gateway and host agent.
@@ -3776,6 +3781,6 @@ The first public release.
   server yourself, pass `--allow-scripts=better-sqlite3,argon2` to `npx` or `npm install -g`, or
   list them under `allowScripts` in your project's `package.json`.
 
-[2.0.0]: https://github.com/ChefTaco/hive/releases/tag/v2.0.0
-[1.0.1]: https://github.com/ChefTaco/hive/compare/v1.0.0...v1.0.1
-[1.0.0]: https://github.com/ChefTaco/hive/releases/tag/v1.0.0
+[2.0.0]: https://github.com/HiveMagnus/Hive/releases/tag/v2.0.0
+[1.0.1]: https://github.com/HiveMagnus/Hive/compare/v1.0.0...v1.0.1
+[1.0.0]: https://github.com/HiveMagnus/Hive/releases/tag/v1.0.0

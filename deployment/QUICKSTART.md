@@ -24,7 +24,7 @@ console name `hive.example.com` and the installation directory `/opt/hive`; use 
 
 ```bash
 sudo apt-get update && sudo apt-get install -y git    # only if git is missing
-git clone https://github.com/ChefTaco/hive.git
+git clone https://github.com/HiveMagnus/Hive.git hive
 cd hive
 ```
 
