@@ -4,7 +4,7 @@ name: CI images
 # (scripts/ci-image/sudo-host.Dockerfile), so routine CI runs pull it by digest instead of running
 # apt. Pull requests that change the recipe build and smoke-test it without publishing. On main
 # (and by hand from main) it is published once per recipe as
-# ghcr.io/cheftaco/hive-ci-sudo-host:recipe-<first 16 hex of the recipe SHA-256>; an existing tag
+# ghcr.io/hivemagnus/hive-ci-sudo-host:recipe-<first 16 hex of the recipe SHA-256>; an existing tag
 # is never rebuilt. The job summary prints the scripts/ci-image/sudo-host.json pin to commit.
 # Until that pin names the current recipe, sudo-host.sh builds the image locally with bounded apt.
 
@@ -38,7 +38,7 @@ jobs:
       contents: read
       packages: write
     env:
-      IMAGE: ghcr.io/cheftaco/hive-ci-sudo-host
+      IMAGE: ghcr.io/hivemagnus/hive-ci-sudo-host
       PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

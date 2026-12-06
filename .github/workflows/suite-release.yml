@@ -72,7 +72,7 @@ jobs:
       contents: read
       packages: read
     env:
-      IMAGE: ghcr.io/cheftaco/${{ matrix.image }}
+      IMAGE: ghcr.io/hivemagnus/${{ matrix.image }}
       VERSION: ${{ matrix.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -146,7 +146,7 @@ jobs:
       attestations: write
     env:
       DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
-      IMAGE: ghcr.io/cheftaco/${{ matrix.image }}
+      IMAGE: ghcr.io/hivemagnus/${{ matrix.image }}
       VERSION: ${{ matrix.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
